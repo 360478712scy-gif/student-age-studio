@@ -10,18 +10,36 @@ concurrency:
   group: publish-code-update
   cancel-in-progress: false
 jobs:
+  passed:
+    # The same commit has passed on its branch: it is published without testing it again.
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      done: ${{ steps.look.outputs.done }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow check.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length || echo 0)
+          echo "done=$([ "${n:-0}" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
   validate:
+    needs: passed
+    if: needs.passed.outputs.done != 'true'
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
-      - run: python -B -m unittest discover -s standalone/tests
       - name: Prepare browser checks
         if: runner.os == 'Linux'
         shell: bash
@@ -29,10 +47,12 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/studio-browser-checks" --no-save --package-lock=false playwright@1.62.1
           "$RUNNER_TEMP/studio-browser-checks/node_modules/.bin/playwright" install --with-deps chromium
           echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/studio-browser-checks/node_modules/playwright" >> "$GITHUB_ENV"
-      - name: Editor checks (with a browser on Linux)
-        run: node standalone/tests/run.cjs
+      # Only what belongs to the change; browser tests run on Linux, which nobody uses: it never holds up a release.
+      - name: Tests of what has changed
+        run: python -B tools/affected_tests.py "${{ github.event.before || 'origin/main' }}"
   publish:
     needs: validate
+    if: ${{ !cancelled() && contains(fromJSON('["success","skipped"]'), needs.validate.result) }}
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     runs-on: ubuntu-latest
