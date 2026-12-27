@@ -254,12 +254,15 @@ function glide(host, rows, { hover = true, list = host } = {}) {
 }
 /* 大窗口 ── 左右两块玻璃朝着人微微围拢：左边是名称和分组，右边是抬头、内容和底栏；没有分组时就是一整块。
    各处照旧写“抬头、分组、内容、底栏”四段，打开时在这里装配；整窗重画以后要再叫一次 */
+const watched = new WeakSet();
 function dress(d) {
   if (!d.classList.contains('fw')) return; const box = d.querySelector(':scope>form>.w-hd') ? d.querySelector(':scope>form') : d, hd = box.querySelector(':scope>.w-hd'); if (!hd) return; const nav = box.querySelector(':scope>.pick-groups,:scope>[data-events],:scope>.pb-side,:scope>.mg-l'), rest = [...box.children].filter(n => n !== nav), right = document.createElement('div'); right.className = 'pane deck-r';
   for (const n of [...rest, nav]) n?.classList.remove('pane'); const mid = rest.filter(n => n !== hd && !n.matches('.w-ft')); if (mid.length > 1) { const m = document.createElement('div'); m.className = 'deck-m'; mid[0].before(m); m.append(...mid); rest.splice(rest.indexOf(mid[0]), mid.length, m); }
   right.append(...rest); if (!right.querySelector(':scope>.w-ft')) right.insertAdjacentHTML('beforeend', `<footer class="w-ft deck-f"><span class="sp"></span>${d.querySelector('.pick-find') ? '<span class="desk-key"><kbd>Enter</kbd>选择首项</span>' : ''}<span class="desk-key"><kbd>Esc</kbd>关闭</span></footer>`);
   if (nav) { const left = document.createElement('div'), h = hd.querySelector('h2'); left.className = 'pane deck-l'; left.innerHTML = '<header class="w-hd"></header>'; if (h) left.firstElementChild.append(h.cloneNode(true)); left.append(nav); box.append(left); if (nav.matches('.pick-groups')) glide(left, 'button', { hover: false, list: nav }); }
   box.append(right); d.dataset.deck = nav ? 'two' : 'one'; if (d.open) lean();
+  // 内容整窗重写时（素材库换来源就是这样）在画出来之前重新装配
+  if (!watched.has(d)) { watched.add(d); new MutationObserver(() => { if (d.open) dress(d); }).observe(d, { childList: true }); }
 }
 /* 视差 ── 玻璃随鼠标轻轻漂移，左右两块的幅度不同。只在大窗口开着、鼠标在动的时候算 */
 let leanX = 0, leanY = 0, goX = 0, goY = 0, leaning = 0;
