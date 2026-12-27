@@ -5,6 +5,7 @@ those original rows that are actually pointed at, so a mod with tens of thousand
 Every finding: {level: bad|warn, table, id, name, problem, fix?}. Without the game's own data, content that might be the
 original's is never called missing.
 """
+import collections
 import os
 import re
 import threading
@@ -361,6 +362,91 @@ def _demands(ctx, found):
             found('bad', 'EvtCfg', key, '触发条件同时要求同一事件已发生和未发生，不会触发。')
 
 
+def waiting(events, links, begun=()):
+    """{event: why it can never come}: events that wait for each other, and those whose own time is over before what they wait for.
+
+    events: {key: row}, links: what bench_api.event_links found, begun: events that something starts directly, whatever they ask for."""
+    from studio_logic import round_text, when
+    asks, users = {}, {}
+    for l in links:
+        to = str(l['to'])
+        if l['kind'] not in ('after', 'option', 'line') or to not in events or str(l['from']) == to:
+            continue
+        for at in _list(l.get('at')):  # every place where it is written
+            if at.get('t') == 'EvtCfg' and at.get('x'):
+                asks.setdefault(to, {}).setdefault(repr(at['x']), set()).add(str(l['from']))
+                users.setdefault(str(l['from']), set()).add(to)
+    if not asks:
+        return {}
+    begun = {str(b) for b in begun} | {str(l['to']) for l in links if l['kind'] == 'next'}
+    first, title = {}, lambda k: '“' + str((events.get(k) or {}).get('title') or '未命名事件') + '”'
+    spans = {k: when(r.get('condition') if isinstance(r, dict) and isinstance(r.get('condition'), list) else []) for k, r in events.items()}
+
+    def known(froms):
+        """The first round in which one of these has come; events of the original game are taken to come."""
+        return min((1 if f not in events else first[f] for f in froms if f not in events or f in first), default=None)
+
+    queue = collections.deque(events)
+    while queue:
+        key = queue.popleft()
+        rounds, timed = spans[key]
+        needs = [] if key in begun else [known(froms) for froms in asks.get(key, {}).values()]
+        if None in needs:
+            continue
+        got = 1 if key in begun else next((r for r in (rounds if timed else range(1, 62)) if r >= max(needs, default=1)), None)
+        if got and got < first.get(key, 99):
+            first[key] = got
+            queue.extend(users.get(key, ()))
+    lost = {k: [froms for froms in asks[k].values() if known(froms) is None] for k in asks if k not in first and (spans[k][0] or not spans[k][1])}
+    holds = {k: {f for froms in steps for f in froms} for k, steps in lost.items()}
+
+    def behind(key):
+        seen, todo = set(), [key]
+        while todo:
+            for f in holds.get(todo.pop(), ()):
+                if f not in seen:
+                    seen.add(f)
+                    todo.append(f)
+        return seen
+    reach, out = {k: behind(k) for k in list(holds)[:400]}, {}
+    for key in reach:
+        ring = [k for k in reach[key] if k != key and key in reach.get(k, ())]
+        if ring:
+            out[key] = '与' + '、'.join(map(title, sorted(ring, key=lambda k: k not in holds[key])[:3])) + '互相等待，都不会触发。'
+        elif lost[key]:
+            out[key] = '要等' + '或'.join(map(title, sorted(lost[key][0])[:3])) + '先发生，而该事件不会触发。'
+        else:
+            late = max(asks[key].values(), key=lambda froms: known(froms))
+            out[key] = '要等' + '或'.join(map(title, sorted(late)[:3])) + f'先发生，最早在{round_text(known(late))}，晚于本事件的触发时间，不会触发。'
+    return out
+
+
+def _started(ctx):
+    """Events that an effect starts directly: [50, 100, event], in any table."""
+    for table in ctx.names():
+        for name, _, kind in ctx.orders(table):
+            if kind == 'effect':
+                for row in ctx.rows(table).values():
+                    for step in _list(row.get(name)) if isinstance(row, dict) else ():
+                        if isinstance(step, list) and step[:2] == [50, 100] and len(step) > 2:
+                            yield step[2]
+
+
+def _waiting(ctx, links):
+    events = {k: r for k, r in ctx.rows('EvtCfg').items() if isinstance(r, dict)}
+    return waiting(events, links, _started(ctx)) if waiting(events, links) else {}
+
+
+def stuck(store, project_id, api):
+    """The same for one mod as it is saved now."""
+    import bench_api
+    links = bench_api.event_links(store, project_id, api)['links']
+    with store.lock, store.catalog_scope():
+        ctx = Context(store, store.project(project_id), api)
+        ctx.load()
+        return _waiting(ctx, links)
+
+
 def _values(ctx, files):
     """Everything that shows only in the values themselves, in one pass over all of them: (whole numbers written with a
     fraction, pictures and sounds of this mod that a record names and the folder does not hold)."""
@@ -499,6 +585,9 @@ def _run(store, project_id, api):
         for table, key, field, got in broken:  # the game drops the whole row then, 5.0 included
             found('bad', table, key, f'“{field}”应为整数，当前写作 {got}，游戏会忽略整条内容。')
         _demands(ctx, found)
+        import bench_api
+        for key, text in _waiting(ctx, bench_api.event_links(store, project_id, api)['links']).items():
+            found('bad', 'EvtCfg', key, text)
         for table, key, text in lost:
             name = re.split(r'[\\/]', text)[-1]
             found('bad', table, key, f'文件“{name}”不在模组中，游戏中无法显示或播放。')

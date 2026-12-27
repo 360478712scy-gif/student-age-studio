@@ -30,7 +30,7 @@ from pathlib import Path
 WINDOWS = os.name == 'nt'
 HOME = Path.home()
 SOUND, SOUND_LIMIT = 'connector_openai_audiogen', 120 << 20  # Codex's own sound tool
-CLIENT = {'name': 'student-age-studio', 'title': '拾光工坊', 'version': '2.0.0'}
+CLIENT = {'name': 'student-age-studio', 'title': '拾光工坊', 'version': '2.0.1'}
 MCP = 'studio'  # the name our tools carry inside every AI tool
 
 

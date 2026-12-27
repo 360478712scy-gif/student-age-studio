@@ -60,7 +60,7 @@ python3 standalone/ai_guide.py --write
 | 素材与人物编号 | `list_persons`、`list_assets` |
 | 条件与效果 | `list_commands`、`explain_commands`、`list_switches`、`create_switch` |
 | 大纲 | `get_outline`、`save_outline`（编辑器内的助手改用 `propose` 提交，由作者确认） |
-| 剧情 | `create_events`、`add_lines`、`edit_line`、`set_options`、`update_event`、`adopt_original`、`organize_events` |
+| 剧情 | `create_events`、`add_lines`、`edit_line`、`set_options`、`update_event`、`order_events`、`adopt_original`、`organize_events` |
 | 音乐 | `score_event`、`set_music` |
 | 其他内容 | `describe_table`、`read_table`、`save_records`、`save_person`、`save_messages`、`save_post`、`list_external_dialogues`、`create_external_dialogue`、`import_assets` |
 | 模组 | `create_mod`、`backup_mod`、`json_file` |

@@ -100,8 +100,9 @@ options 选项数组：text、lines 选后的对话、effect、condition 出现�
 | `set_options` | 设置选项。设置一句之后的全部选项。保留的选项写 id，未写的内容不变；新选项写 goto 接到已有对话，或写 lines 新写对话。其余与 lines 中的 options 相同。没有列出的选项会被移除。rejoin_to 为分支接回的对话，默认接回原来的下一句。 |
 | `score_event` | 按原版规律配乐。写完一个事件后配乐：把全事件按气氛分段，工具依原版规律决定是否配乐、起点与曲目并写入。已有的音乐不变。 |
 | `set_music` | 设置背景音乐。给一段对话指定背景音乐，不写 music 为取消。music 写“恢复平时音乐”、line_ids 写结尾句时，剧情结束即换回平时音乐。已有的音乐仅在作者要求或刚由你设置时以 replace=true 改动。 |
-| `update_event` | 修改事件设置。修改事件，写法与 create_events 相同，只写要改的部分。condition 替换全部条件，time 只替换时间条件，非寒暑假保留；after、not_after、after_option 在原条件上追加。 |
+| `update_event` | 修改事件设置。修改事件，写法与 create_events 相同，只写要改的部分。condition 替换全部条件，time 只替换时间条件，非寒暑假保留；after、not_after、after_option 替换原有的同类前置，“无”为清除。 |
 | `adopt_original` | 修改原版事件。把原版事件放进模组以便修改。保存后游戏改用模组中的版本，原有的引用不受影响。 |
+| `order_events` | 排列触发顺序。让事件按给出的先后依次触发：每个的前置改为上一个，彼此间原有的前置去掉，其他条件不变。调换先后、修正触发顺序时用。 |
 | `organize_events` | 整理剧情线。新建或调整剧情线，标记事件的状态与备注。events 中的事件会加入该剧情线；写 only: true 时改为只保留这些事件。 |
 | `save_records` | 保存配置。一次新建或修改多张表的记录：物品、商店、目标、行动、新闻、结局、小游戏等。新建写 "new:代号"，其他记录里可用同一代号引用；只写要改的字段。先用 describe_table 看字段。 |
 | `save_person` | 设置人物。新建或修改人物：资料、是否可社交、成长、性格、送礼喜好、企鹅空间、服装名称与立绘。 |

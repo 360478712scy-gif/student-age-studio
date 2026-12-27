@@ -150,7 +150,7 @@ class Tools(Workspace):
 class ToolList(unittest.TestCase):
     def test_the_list_leaves_room_for_the_conversation(self):
         size = {n: len(json.dumps({k: t[k] for k in ('name', 'description', 'inputSchema')}, ensure_ascii=False)) for n, t in TOOLS.items()}
-        self.assertLess(sum(size.values()), 21000, 'every conversation carries this list')
+        self.assertLess(sum(size.values()), 21400, 'every conversation carries this list')
         self.assertLess(max(size.values()), 3000, max(size, key=size.get))
         self.assertLess(len(studio_mcp.INSTRUCTIONS), 900)
 
@@ -422,7 +422,7 @@ class Saving(Tools):
         (mod.parents[1] / 'manifest.json').write_text(json.dumps({'title': '订阅的'}), encoding='utf-8')
         line, files = [{'text': 'x'}], lambda: {p: p.read_bytes() for p in mod.parents[1].rglob('*') if p.is_file()}
         given = {'create_events': {'events': [{'title': 'x', 'when': '社交时', 'who': '罗晓', 'lines': line}]}, 'add_lines': {'event': 901001, 'lines': line}, 'edit_line': {'talk_id': 901001001, 'text': 'x'}, 'set_options': {'talk_id': 901001001, 'options': [{'text': 'x'}]}, 'set_music': {'line_ids': [901001001], 'music': 9}, 'score_event': {'event': 901001, 'beats': [{'mood': '平淡', 'scene': '谈心'}], 'always': True},
-                 'update_event': {'event': 901001, 'title': 'x'}, 'adopt_original': {'event_id': 1001}, 'organize_events': {'events': {'901001': {'state': '已完成'}}}, 'save_records': {'set': {'ItemCfg': {'new:a': {'name': 'x'}}}}, 'save_person': {'name': 'x'}, 'save_messages': {'sender': '罗晓', 'messages': ['x']}, 'save_post': {'by': '罗晓', 'text': 'x'},
+                 'update_event': {'event': 901001, 'title': 'x'}, 'order_events': {'events': [901001, 901002]}, 'adopt_original': {'event_id': 1001}, 'organize_events': {'events': {'901001': {'state': '已完成'}}}, 'save_records': {'set': {'ItemCfg': {'new:a': {'name': 'x'}}}}, 'save_person': {'name': 'x'}, 'save_messages': {'sender': '罗晓', 'messages': ['x']}, 'save_post': {'by': '罗晓', 'text': 'x'},
                  'create_external_dialogue': {'name': 'x', 'lines': line}, 'save_outline': {'title': 'x', 'events': [{'title': 'x', 'plot': 'x'}]}, 'create_switch': {'name': 'x'}, 'import_assets': {'items': [{'file': 'x'}]}, 'backup_mod': {}, 'delete_lines': {'talk_ids': [901001001]}, 'delete_event': {'event_id': 901001}, 'delete_records': {'remove': {'ItemCfg': [5]}}, 'json_file': {'path': 'Cfgs/zh-cn/EvtCfg.json', 'text': '{}', 'confirm_overwrite': True}}
         self.assertEqual(set(given), set(TOOLS) - READING - {'create_mod'})
         before = files()
@@ -880,6 +880,38 @@ class Records(Tools):
         self.assertEqual((self.talk(line)['bg'], self.side('audio-cues.json')['sfx'][str(line)][0]['audioId'], self.read('ItemCfg')[str(item)]['icon']), (found[1]['id'], found[3]['id'], found[4]['url']))
 
     # The state is written over the note when the event is given by name: the old record is looked up under the name.
+    def chain(self, *titles, **first):
+        """Events that follow one another: {title: number}."""
+        made = self.ask('create_events', events=[{'key': t, 'title': t, 'when': '社交时', 'who': '罗晓', 'lines': [{'text': t}], **({'after': titles[n - 1]} if n else first)} for n, t in enumerate(titles)])['events']
+        return dict(zip(titles, [e['id'] for e in made]))
+
+    def waits(self, *idents):
+        return [[c for c in self.read('EvtCfg')[str(i)]['condition'] if c[0] == 3] for i in idents]
+
+    def test_a_new_prerequisite_takes_the_place_of_the_old_one(self):
+        e = self.chain('甲', '乙', '丙'); a, b, c = e.values()
+        self.assertNotIn('problems', self.ask('update_event', event=c, after=a)); self.assertNotIn('problems', self.ask('update_event', event=b, after=c))
+        self.assertEqual(self.waits(a, b, c), [[], [[3, 1, c]], [[3, 1, a]]], 'nothing of the former order is left to hold them back')
+        self.assertEqual(self.ask('check_mod')['problems'], [])
+        self.ask('update_event', event=b, not_after=a); self.assertEqual(self.waits(b), [[[3, 1, c], [3, -1, a]]], 'only what was given is replaced')
+        self.ask('update_event', event=b, after='无', not_after='无'); self.assertEqual(self.waits(b), [[]])
+
+    def test_a_whole_order_is_set_in_one_step(self):
+        e = self.chain('甲', '乙', '丙', '丁', time={'from': 25}); a, b, c, d = e.values(); other, _ = self.event({'text': '另一条线'})
+        self.ask('update_event', event=c, after=[b, other])
+        got = self.ask('order_events', events=['丁', c, b, a]); self.assertEqual([o['title'] for o in got['order']], ['丁', '丙', '乙', '甲']); self.assertNotIn('problems', got)
+        self.assertEqual(self.waits(d, c, b, a), [[], [[3, 1, other], [3, 1, d]], [[3, 1, c]], [[3, 1, b]]], 'what they wait for outside the list stays')
+        self.assertIn([2, 100, 25], self.read('EvtCfg')[str(a)]['condition'])
+        for wrong in ([a], [a, a], [a, 1001]): self.assertTrue(self.refused('order_events', events=wrong))
+
+    def test_events_that_can_never_come_are_named(self):
+        e = self.chain('甲', '乙', '丙', '丁'); a, b, c, d = e.values()
+        self.assertRegex(self.ask('update_event', event=a, after=c)['problems'][0], '“甲”与“丙”.*互相等待')
+        said = {p['where']: p['problem'] for p in self.ask('check_mod')['problems']}
+        self.assertEqual(set(said), {'事件 甲', '事件 乙', '事件 丙', '事件 丁'}); self.assertRegex(said['事件 丁'], '要等“丙”先发生，而该事件不会触发')
+        self.ask('order_events', events=[a, b, c, d]); self.assertEqual(self.ask('check_mod')['problems'], [])
+        self.ask('update_event', event=a, time={'from': 40}); self.assertRegex(self.ask('update_event', event=b, time={'to': 10})['problems'][0], '晚于本事件的触发时间')
+
     def test_marking_an_event_by_name_keeps_its_note(self):
         event, _ = self.event({'text': '一'}, note='还差结尾')
         self.ask('organize_events', events={'天台': {'state': '已完成'}})

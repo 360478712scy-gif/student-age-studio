@@ -20,6 +20,7 @@ from studio_logic import ALWAYS, KIND, NEEDS_CONDITION, NO_LINES, WHEN, chance, 
 SIDE = ('SwitchNoteCfg', 'EventFolderCfg', 'EventNoteCfg', 'StoryOutlineCfg', 'PersonOutfitCfg', 'PersonRomanceCfg')
 STATES = {'草稿': 'draft', '编写中': 'doing', '待修改': 'fix', '已完成': 'done'}
 COLORS = ['#f0b053', '#5fa9dc', '#ef8fb4', '#8bbf6a', '#9a86d6', '#e8705f', '#57b8ab', '#9aa7b1']
+WAITS = {'after': [3, 1], 'not_after': [3, -1], 'after_option': [3, 2]}  # what an event waits for, and the condition that says so
 EVENT_KEYS = {'staging', 'key', 'title', 'when', 'who', 'place', 'time', 'after', 'after_option', 'not_after', 'condition', 'chance', 'times', 'lines', 'storyline', 'state', 'note', 'action', 'item', 'state_id', 'target', 'then'}
 STORY = {'TalkCfg': 'talks', 'OptionCfg': 'options', 'EvtCfg': 'events'}
 NO_PERSON = (62, 60, 30, 131)  # kinds of events whose `npc` is an item, a state, an object or a club
@@ -438,8 +439,10 @@ class Author(studio_agent.Studio):
                     if was and not any(a[0] == was and a[1] in ENTRY for a in acts(line)):  # the call had brought them in
                         line['roles'] = [[was, 1002, 1, 1, 0], [was, 3007, 0], *(line.get('roles') or [])]
         if {'condition', 'time', 'after', 'not_after', 'after_option'} & set(given):
-            # `condition` and `time` take the place of what was there; events to wait for are added to it.
-            kept = [] if 'condition' in given else [c for c in row.get('condition') or [] if c != ALWAYS and not ('time' in given and is_time(c) and c[:2] != [2, 8])]
+            # What is given takes the place of what was there of the same kind: an old prerequisite left behind would hold the event back for ever.
+            swept = [code_ for name, code_ in WAITS.items() if name in given]
+            given = {**given, **{name: [] for name in WAITS if name in given and given[name] in NOTHING}}
+            kept = [] if 'condition' in given else [c for c in row.get('condition') or [] if c != ALWAYS and c[:2] not in swept and not ('time' in given and is_time(c) and c[:2] != [2, 8])]
             more = self._demands(draft, given, names, lambda v, label: self._event_id(doc, v, label + ' 指向的事件'), {}, '')
             if not when([*more, *kept])[0]:  # “not in the holidays” stays, unless the new time is one
                 kept = [c for c in kept if c[:2] != [2, 8]]
@@ -455,6 +458,8 @@ class Author(studio_agent.Studio):
         result = self._save(draft, {'event': event, 'title': row.get('title'), 'when': kind_text(row), 'time': span_text(row.get('condition')) or '不限', 'condition': [logic().say('condition', r, names[0]) for r in row.get('condition') or []]})
         if int(row.get('type') or 0) in NEEDS_CONDITION and not row.get('condition'):
             result['problems'] = ['没有触发条件，不会自动触发。', *result.get('problems', [])]
+        if {'condition', 'time', *WAITS} & set(given):
+            self._stuck(draft.id, [event], result)
         return self._noted(self._one_sided(row) if {'after', 'condition'} & set(given) else [], result)
 
     def delete_event(self, mod, event_id):
@@ -1575,6 +1580,38 @@ class Author(studio_agent.Studio):
         return self._save_tables(pid, {'KZoneContentCfg': {'set': {str(ident): row}, 'remove': [], 'base': {str(ident): clone(rows[str(ident)])} if str(ident) in rows else {}}, 'KZoneCommentCfg': {'set': notes, 'remove': gone, 'base': {k: clone(said[k]) for k in notes if k in said}}}, {'post': ident, 'commentIds': [int(k) for k in notes]})
 
     # ── order in the workshop ──
+    def _stuck(self, pid, events, result):
+        """Say so when one of these events now waits for something that can never come."""
+        import mod_check
+        found = mod_check.stuck(self.store, pid, server)
+        said = [f'“{title}”{found[str(e)]}' for e in events if str(e) in found for title in [self.names(pid, self._load(pid)[1])[0]('EvtCfg', e)]]
+        if said:
+            result['problems'] = [*said, *result.get('problems', [])]
+        return result
+
+    def order_events(self, mod, events):
+        """One after the other: each event waits for the one before it, and no longer for others of this list."""
+        draft = self._draft(mod)
+        doc = draft.doc
+        chain = [self._event_id(doc, e) for e in listed(events)]
+        if len(chain) < 2 or len(set(chain)) != len(chain):
+            raise AgentError('events 按先后写至少两个不同的事件。')
+        alien = next((e for e in chain if str(e) not in doc['events'] or not self._own(doc, 'events', e)), None)
+        if alien:
+            raise AgentError(f'{alien} 是原版事件。请先用 adopt_original 放进模组，或只排列本模组的事件。')
+        inside, notes = set(chain), []
+        for before, event in zip([None, *chain], chain):
+            row = draft.row('events', event)
+            rows = [c for c in row.get('condition') or [] if c != ALWAYS and not (c[:2] in ([3, 1], [3, -1]) and inside & {int(v) for v in c[2:4] if is_number(v)})]
+            rows += [[3, 1, before]] if before else []
+            code = int(row.get('type') or 0)
+            if code in NEEDS_CONDITION and not rows:
+                rows = [list(ALWAYS)]
+                notes.append(f'“{row.get("title")}”没有其他触发条件，已设为随时可触发，请用 update_event 补上 time。')
+            row['condition'] = self._own_terms(code, row.get('npc'), rows)
+        result = self._save(draft, {'order': [{'id': e, 'title': doc['events'][str(e)].get('title')} for e in chain]})
+        return self._noted(notes, self._stuck(draft.id, chain, result))
+
     def organize(self, mod, storylines=None, events=None):
         """Storylines get the named events added; `only` makes the list complete. States and notes change one by one."""
         project, doc = self._writable(mod)

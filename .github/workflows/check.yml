@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false  # one system failing must not hide what the others say
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]  # Mac is tested on the author's own machine: its runners queue for a quarter of an hour
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
     steps:
