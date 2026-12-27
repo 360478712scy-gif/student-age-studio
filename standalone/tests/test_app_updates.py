@@ -7,6 +7,7 @@ import stat
 import tempfile
 import time
 import unittest
+import urllib.error
 from unittest.mock import patch
 import zipfile
 import sys
@@ -96,6 +97,27 @@ class UpdatesTest(unittest.TestCase):
         self.assertFalse(any('/releases' in u for u in self.calls))
         self.updater.activate();self.assertTrue(read_state(self.updater.root)['active'])
 
+    def lists(self, **feeds):
+        """An update branch with several lists; every payload is found under its own name."""
+        commit,files='b'*40,{}
+        def feed(version,name):
+            files[name]=archive(version)
+            return {'format':1,'runtimeAbi':1,'version':'v'+version,'asset':name,'commit':commit,'size':len(files[name]),'sha256':hashlib.sha256(files[name]).hexdigest(),'notes':'说明 '+version}
+        lists={('latest-2.json' if k=='two' else 'latest.json'):feed(v,k+'.zip') for k,v in feeds.items()}
+        def opener(url):
+            self.calls.append(url);name=url.rsplit('/',1)[1]
+            if '/updates/' in url:
+                if name not in lists:raise urllib.error.HTTPError(url,404,'missing',{},None)
+                return io.BytesIO(json.dumps(lists[name]).encode())
+            return io.BytesIO(files[name])
+        self.updater.config['sourceUpdates']=True;self.updater.opener=opener
+
+    def wait(self):
+        for _ in range(300):
+            status=self.updater.status()
+            if status['status']!='downloading':return status
+            time.sleep(.01)
+
     def test_official_fallback_recovers_blocked_raw_and_interrupted_download(self):
         import urllib.error
         self.updater.config['sourceUpdates']=True
@@ -163,6 +185,26 @@ class UpdatesTest(unittest.TestCase):
         second=subprocess.run([sys.executable,'-B',str(self.base/'update_bootstrap.py')],env=env,capture_output=True,text=True)
         self.assertEqual(second.returncode,0,second.stderr);self.assertIn('BUILTIN_BOOT_OK',second.stdout)
 
+
+    def test_next_generation_is_offered_and_never_fetched_by_itself(self):
+        self.lists(one='1.3.0-beta.1',two='2.0.0')
+        self.assertEqual(self.updater.check()['status'],'current');self.assertFalse([u for u in self.calls if 'latest-2' in u or u.endswith('.zip')])
+        offer=self.updater.newer();self.assertTrue(offer['available']);self.assertFalse(offer['quiet']);self.assertEqual((offer['version'],offer['notes']),('v2.0.0','说明 2.0.0'))
+        self.assertFalse([u for u in self.calls if u.endswith('.zip')]);self.assertEqual(self.updater.status()['status'],'current')
+        self.updater.keep_quiet(True);self.assertTrue(self.updater.newer()['quiet']);self.updater.keep_quiet(False);self.assertFalse(self.updater.newer()['quiet'])
+        self.updater.take_newer();self.assertEqual(self.wait()['status'],'ready');self.updater.activate()
+        self.assertTrue(read_state(self.updater.root)['active'].startswith('2.0.0-'))
+
+    def test_a_list_or_release_of_another_generation_is_no_update(self):
+        self.lists(one='2.0.0');self.assertEqual(self.updater.check()['status'],'current');self.assertFalse(self.updater.newer()['available'])
+        with self.assertRaises(ValueError):self.updater.take_newer()
+        self.updater.config['sourceUpdates']=False;self.release['tag_name']='v2.0.0'
+        self.updater.opener=lambda url:io.BytesIO(json.dumps([self.release]).encode());self.assertEqual(self.updater.check()['status'],'current')
+
+    def test_no_connection_means_no_offer(self):
+        self.lists(one='1.3.0-beta.1');self.assertFalse(self.updater.newer()['available'])
+        def broken(url):raise TimeoutError()
+        self.updater.opener=broken;before=self.updater.status()['message'];self.assertFalse(self.updater.newer()['available']);self.assertEqual(self.updater.status()['message'],before)
 
     def test_automatic_recheck_preserves_downloaded_update(self):
         self.stage();identifier=self.updater.staged;calls=len(self.calls)

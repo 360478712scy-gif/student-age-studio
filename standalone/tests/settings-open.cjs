@@ -25,7 +25,7 @@ const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);re
     'project-preferences':{ignoredProjectIds:[],projects:[],defaultProjectId:''},
     'ai-tools':{prompt:'',claudeCode:'',json:{},codex:'',cliExample:''},
     'display-settings':{idCheckExcludedProjects:[]},projects:[],updates:updateState(),
-    'updates/check':updateState(),'updates/download':updateState(),
+    'updates/next':{available:false,quiet:false},'updates/check':updateState(),'updates/download':updateState(),
    }[name];
    assert.notEqual(payload,undefined,'Unexpected request: '+name);
    return route.fulfill({contentType:'application/json',body:JSON.stringify(payload)});

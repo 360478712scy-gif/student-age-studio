@@ -22,6 +22,7 @@ const deferred=()=>{let resolve;const promise=new Promise(done=>resolve=done);re
      requests.check++;status='checking';response=data(status);
     }else if(url.pathname==='/api/updates/download'){
      requests.download++;status='downloading';response=data(status);
+    }else if(url.pathname==='/api/updates/next'){response={available:false,quiet:false};
     }else throw Error('Unexpected request: '+url.pathname);
     return route.fulfill({contentType:'application/json',body:JSON.stringify(response)});
    });

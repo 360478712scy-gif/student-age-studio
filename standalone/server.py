@@ -4104,7 +4104,7 @@ class ResourceJobs:
 class StudioServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
-    allow_reuse_address = False
+    allow_reuse_address = os.name != 'nt'  # the 2.0 window starts the service again on the same address
 
     def __init__(self, address, store, web_root=None, locations=None):
         super().__init__(address, StudioHandler)
@@ -4118,7 +4118,7 @@ class StudioServer(ThreadingHTTPServer):
         self.display_path = Path(os.environ.get('STUDIO_DISPLAY_SETTINGS') or settings_path().with_name('display-settings.json'))
         self.condition_presets = UserConditionPresets(self.display_path.with_name('condition-presets.json'), sys.modules[__name__])
         self.store = store
-        self.token = secrets.token_urlsafe(32)
+        self.token = os.environ.pop('STUDIO_SESSION_TOKEN', '') or secrets.token_urlsafe(32)
         self.web_root = Path(web_root or Path(__file__).parent).resolve()
         self.resources = ResourceJobs(store, self.web_root / "extract_game_assets.py")
         self.audio_resources = ResourceJobs(store, self.web_root / "extract_audio_assets.py")
@@ -4489,6 +4489,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                         mark_healthy();return self.send_json({'ok':True})
                     if route == '/api/updates/check':return self.send_json(self.server.updates.check())
                     if route == '/api/updates/download':return self.send_json(self.server.updates.download())
+                    if route == '/api/updates/next':return self.send_json(self.server.updates.newer())
+                    if route == '/api/updates/next-download':return self.send_json(self.server.updates.take_newer())
+                    if route in ('/api/updates/next-quiet','/api/updates/next-remind'):return self.send_json(self.server.updates.keep_quiet(route.endswith('-quiet')))
                     if route in ('/api/updates/restart','/api/updates/rollback'):
                         result=self.server.updates.activate(rollback=route.endswith('/rollback'))
                         self.send_json(result)
@@ -5111,7 +5114,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             # only the updater's own state/lock, never the active game or mod store.
             # Keep them outside both store gates so editing and settings stay usable.
             update_independent = (method == 'GET' and route == '/api/updates'
-                                  or method == 'POST' and route in {'/api/updates/check', '/api/updates/download'})
+                                  or method == 'POST' and route in {'/api/updates/check', '/api/updates/download', '/api/updates/next', '/api/updates/next-download'})
             independent = method == 'GET' and (
                 (not route.startswith('/api/') and route not in ('/', '/index.html'))
                 or route in {'/api/assets', '/api/social-image', '/api/video-file', '/api/talk-head', '/api/editor-music-file', '/api/asset-preview', '/api/background-status', '/api/preview-ui', '/api/minigame-image', '/api/phone-ui', '/api/goal-ui', '/api/talk-ui', '/api/cg-ui',
@@ -5251,7 +5254,8 @@ def main():
     parser.add_argument("--web-root")
     args = parser.parse_args()
     server = create_server(args)
-    ready = {"url": server.origin + "/#" + server.token, "port": server.server_port, "pid": os.getpid()}
+    from error_logs import APP_VERSION
+    ready = {"url": server.origin + "/#" + server.token, "port": server.server_port, "pid": os.getpid(), "version": APP_VERSION}
     if args.ready_file:
         destination = Path(args.ready_file).expanduser()
         atomic_write(destination, json_bytes(ready))
