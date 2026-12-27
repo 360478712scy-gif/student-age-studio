@@ -41,6 +41,7 @@ def select(files):
 
 
 def main():
+    sys.stdout.reconfigure(encoding='utf-8')  # the console of a Windows build machine knows no Chinese
     files = None if '--all' in sys.argv else changed(sys.argv[1])
     chosen = None if files is None else select(files)
     python = ['test_*.py'] if chosen is None else [t for t in chosen if t.endswith('.py')]
