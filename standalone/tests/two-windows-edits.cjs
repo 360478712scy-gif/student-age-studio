@@ -1,5 +1,7 @@
 'use strict';
 const PACE=process.env.CI?4:1; // a shared build machine is several times slower than a desk
+// Windows of one browser, as in life: a page with a browser context of its own takes its last message along when it is closed.
+let shared;const newPage=async browser=>(await (shared||=browser.newContext({viewport:{width:1440,height:900}}))).newPage();
 // What two windows can do to the same event at once besides writing lines: change its number, delete, undo, close and open
 // again. Every step is waited for, so each case is the same every time.
 const assert=require('node:assert/strict'),{launch,entered}=require('./editor-server.cjs');
@@ -7,7 +9,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const line=(id,content,next=[])=>({id,content,nextTalk:next,roleIds:[],option:[]});
 const tables=()=>({EvtCfg:{901001:{id:901001,title:'傍晚',type:1,talkId:[901001001],condition:[]}},TalkCfg:Object.fromEntries([1,2,3,4,5].map(n=>[901001000+n,line(901001000+n,'原'+n+'。',n<5?[901001001+n]:[])])),OptionCfg:{},PersonCfg:{}});
 async function window_(browser,url,errors){
- const page=await browser.newPage({viewport:{width:1440,height:900}});page.on('pageerror',error=>errors.push(error.stack||error.message));await page.goto(url);await entered(page);
+ const page=await newPage(browser);page.on('pageerror',error=>errors.push(error.stack||error.message));await page.goto(url);await entered(page);
  await page.evaluate(async()=>{Desk.state.set('guide',{welcome:1,off:true});document.querySelectorAll('dialog[open]').forEach(d=>d.close());await STUDIO_NAV.openPage('story');await STUDIO_ENTER_EVENT(Object.values(STUDIO_DOC.S.doc.events)[0].id);await STUDIO_SHOW_STAGE();
   window.at=text=>{const S=STUDIO_DOC.S,id=Object.keys(S.doc.talks).find(id=>STUDIO_DOC.Remote.summary(S.doc.talks[id]).startsWith(text));STUDIO_DOC.selectTalk(Number(id));return Number(id);};
   // A line that is still being read cannot be changed. No step may be left out without a word.

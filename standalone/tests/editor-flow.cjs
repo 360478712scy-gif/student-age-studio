@@ -1,5 +1,7 @@
 'use strict';
 const PACE=process.env.CI?4:1; // a shared build machine is several times slower than a desk
+// Windows of one browser, as in life: a page with a browser context of its own takes its last message along when it is closed.
+let shared;const newPage=async browser=>(await (shared||=browser.newContext({viewport:{width:1440,height:900}}))).newPage();
 // The whole editor in a browser, against its real server and a small made-up mod, without the game:
 // every page opens, a line can be written and saved, two windows keep each other's changes, and work
 // that was never saved is back after the window was closed.
@@ -12,7 +14,7 @@ const tables={
  OptionCfg:{},PersonCfg:{9001:{id:9001,name:'新同学',sex:2}},
 };
 async function open(){
- const page=await browser.newPage({viewport:{width:1440,height:900}});page.on('pageerror',error=>errors.push(error.stack||error.message));await page.goto(server.url);await entered(page);
+ const page=await newPage(browser);page.on('pageerror',error=>errors.push(error.stack||error.message));await page.goto(server.url);await entered(page);
  await page.evaluate(()=>{Desk.state.set('guide',{welcome:1,off:true});document.querySelectorAll('dialog[open]').forEach(d=>d.close());});return page;
 }
 const enter=page=>page.evaluate(async()=>{await STUDIO_NAV.openPage('story');await STUDIO_ENTER_EVENT(901001);STUDIO_WORKSHOP_NAV.hide();});
