@@ -9,6 +9,7 @@ import struct
 import tempfile
 import threading
 import time
+import sys
 import unittest
 import zlib
 from pathlib import Path
@@ -126,6 +127,7 @@ class Kept(unittest.TestCase):
         with patch.object(native_core, 'library', lambda game=None: Path('/core')): row = portraits.expression_status(self.game, 3, 1, 0)
         self.assertEqual(row['frame']['motion']['view'], [0, 0, 1, 1]); self.assertEqual(row['available'], [])
 
+    @unittest.skipUnless(sys.platform in ('darwin', 'win32'), 'figures are drawn on Mac and Windows only')
     def test_the_motion_alone_can_be_asked_for(self):
         """Somebody who enters later: no still pictures are drawn for them yet."""
         with patch.object(native_core, 'library', lambda game=None: Path('/core')), patch.object(portraits._pool, 'submit') as submit:
