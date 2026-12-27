@@ -2,11 +2,11 @@
 // The assistant's window puts a conversation together from what it reads and what is pushed meanwhile: nothing twice,
 // nothing missing, and a draft with its files stays where it is. The production script runs without a screen.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const source=fs.readFileSync(path.join(__dirname,'../desk-ai.js'),'utf8').replace('window.DeskAI = {','window.inside = { load, onEvent, send }; window.DeskAI = {');
+const source=fs.readFileSync(path.join(__dirname,'../desk-ai.js'),'utf8').replace('window.DeskAI = {','window.inside = { load, onEvent, send, visit, take, side: () => { root = { querySelector: () => null }; side(); root = null; return window.html; } }; window.DeskAI = {');
 const settle=()=>new Promise(setImmediate);
 function open(reply){
-  const asked=[],store={},window={STUDIO_CURRENT_PROJECT:()=>window.at,STUDIO_PROJECTS:()=>[{id:'m1'},{id:'m2'}],at:'m1',DeskMap:{sectionOf:()=>null,label:()=>''}};
-  window.Desk={esc:String,ico:()=>'',toast(){},fail(e){throw e;},menu(){},ask(){},morph(){},key:k=>k,tableLabel:t=>t,state:{get:(k,v)=>v,set(){}},save:{dirty:()=>false},api:async(url,data)=>{asked.push([url,data]);return reply(url,data);}};
+  const asked=[],store={},window={STUDIO_CURRENT_PROJECT:()=>window.at,STUDIO_PROJECTS:()=>window.mods,mods:[{id:'m1',name:'天台'},{id:'m2',name:'晚自习'}],at:'m1',STUDIO_NAV:{openProject:async id=>{window.at=window.stays?window.at:id;}},DeskMap:{sectionOf:()=>null,label:()=>''}};
+  window.Desk={esc:String,ico:()=>'',toast(){},fail(e){throw e;},menu(){},ask(){},morph:(_,html)=>{window.html=html;},key:k=>k,tableLabel:t=>t,state:{get:(k,v)=>v,set(){}},save:{dirty:()=>false},api:async(url,data)=>{asked.push([url,data]);return reply(url,data);}};
   vm.runInNewContext(source,{window,document:{hidden:false,querySelector:()=>null,querySelectorAll:()=>[]},sessionStorage:store,addEventListener(){},dispatchEvent(){},setInterval(){},setTimeout(){},clearTimeout(){},requestAnimationFrame(){},fetch:()=>new Promise(()=>{}),URL,URLSearchParams,TextDecoder,AbortController,Event,CustomEvent,console});
   const S=window.DeskAI.state;Object.assign(S,{ready:true,links:[{id:'l',name:'l',status:'ready',models:[{id:'m'}]}],settings:{last:{link:'l',model:'m'}}});
   window.inside.load(null);return{...window.inside,S,asked,window,store};
@@ -31,5 +31,18 @@ function open(reply){
   assert.deepEqual([w.S.sid,w.S.running,w.S.items.map(i=>i.text).join()],['n',false,'再来一次,好的']);
   assert.deepEqual([w.S.text,w.S.files.length,w.asked.find(x=>x[0]==='assistant/send')[1].files.length,w.asked.find(x=>x[0]==='assistant/send')[1].again],['写到一半',1,0,true]);
   assert.deepEqual(JSON.parse(w.store['studio-ai-talk']),{m1:'n'});
+  // Earlier conversations: nothing is claimed to be missing before the answer has come, and those of other mods are named.
+  const none='暂无历史对话',talk=(id,project,projectName)=>({id,project,projectName,title:'对话'+id,updated:1}),said=html=>[...html.matchAll(/<h4>([^<]*)<\/h4>|<span>([^<]*)<\/span>/g)].map(m=>m[1]||m[2]).slice(-3).join('、');
+  w=open(()=>({}));w.S.ready=false;assert.ok(!w.side().includes(none));w.S.ready=true;assert.ok(w.side().includes(none));
+  w.take({links:w.S.links,settings:{},keys:[],sessions:[talk('x','m2','晚自习')]});assert.ok(!w.side().includes(none));assert.equal(said(w.side()),'其他模组、对话x');
+  w.S.sessions=[talk('y','m1','天台'),talk('x','m2','晚自习')];assert.equal(said(w.side()),'对话y、其他模组、对话x');
+  // A folder that was renamed gives the mod another number: its conversations are known by the name. One without a mod can still be read.
+  w.S.sessions=[talk('z','old','天台')];assert.ok(!w.side().includes('其他模组'));assert.equal(said(w.side()).split('、').at(-1),'对话z');
+  // A conversation of another mod is continued in that mod, never while a different one is on the screen.
+  w=open((url,data)=>url==='assistant/session'?{id:data.id,running:false,items:[]}:{});w.S.sessions=[talk('x','m2','晚自习'),talk('gone','m9','旧模组')];
+  await w.visit('x');assert.deepEqual([w.window.at,JSON.parse(w.store['studio-ai-talk']).m2,w.S.sid],['m2','x',null],'the mod is opened first; the conversation follows as the one last seen there');
+  w=open((url,data)=>url==='assistant/session'?{id:data.id,running:false,items:[]}:{});w.S.sessions=[talk('x','m2','晚自习'),talk('gone','m9','旧模组')];w.window.stays=true;
+  await w.visit('x');assert.deepEqual([w.window.at,JSON.parse(w.store['studio-ai-talk']).m2,w.S.sid],['m1',undefined,null],'staying because of unsaved changes leaves everything as it was');
+  await w.visit('gone');assert.deepEqual([w.window.at,w.S.sid],['m1','gone']);
   console.log('desk-ai: ok');
 })().catch(e=>{console.error(e);process.exit(1);});

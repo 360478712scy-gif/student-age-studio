@@ -108,6 +108,7 @@ class Session:
         self.token = secrets.token_urlsafe(32)
         self.driver, self.thread, self.asks, self.ledger, self.allowed, self.used, self.pending = None, None, {}, None, False, time.monotonic(), []
         self.stopping, self.deleted, self.granted, self.saved = False, False, set(), 0
+        self.held = {}  # tool -> what it turned back last, so that a few words can be changed instead of writing everything again
         self.shown = {}  # line -> the words the assistant has read, to notice what the author changed since
 
     @property
@@ -138,7 +139,7 @@ class Assistant:
         self.lock, self.settings_lock = threading.RLock(), threading.RLock()
         self.sessions, self.tokens = {}, {}
         self.events, self.number, self.signal = deque(maxlen=6000), 0, threading.Condition()
-        self.found, self.probing, self.quotas, self._comfy, self._voice = None, None, {}, None, None
+        self.found, self.probing, self.quotas, self._comfy, self._voice, self._polish = None, None, {}, None, None, None
         threading.Thread(target=self._sweep, daemon=True).start()
 
     # ── settings ──
@@ -163,7 +164,7 @@ class Assistant:
                 if re.fullmatch(r'[a-z0-9:_-]{2,60}', name):
                     self.secrets.set(name, str(key or '').strip())
             _write(self.root / 'settings.json', json.dumps(value, ensure_ascii=False, indent=1).encode('utf-8'))
-        return self.overview()
+        return self.overview(change.get('project'))
 
     def _connection(self, custom, given):
         kind, name = given.get('kind'), str(given.get('name') or '').strip()[:40]
@@ -278,11 +279,12 @@ class Assistant:
 
     def overview(self, project=None, refresh=False):
         found = self.connections(refresh)
-        sessions = [_brief(d) for d in self._stored() if not project or d.get('project') in (None, project)]
-        sessions = [self.sessions[s['id']].brief() if s['id'] in self.sessions else s for s in sessions]
+        sessions = [_brief(d) for d in self._stored()]
+        sessions = sorted((self.sessions[s['id']].brief() if s['id'] in self.sessions else s for s in sessions), key=lambda s: -(s.get('updated') or 0))
+        own = [s for s in sessions if not project or s.get('project') in (None, project)]  # those of other mods are listed after them, never left out in silence
         settings, keys = self.settings(), self.secrets.all()
         return {'links': [{k: x.get(k) for k in ('id', 'name', 'kind', 'status', 'models', 'message', 'version', 'auto', 'url', 'text')} | {'where': ' '.join(map(str, x['command']))[:200], 'keyed': x['id'] in keys} for x in found],
-                'sessions': sorted(sessions, key=lambda s: -(s.get('updated') or 0))[:80], 'settings': settings, 'keys': sorted(keys), 'seq': self.number}
+                'sessions': own[:80] + [s for s in sessions if project and s.get('project') not in (None, project)][:80], 'settings': settings, 'keys': sorted(keys), 'seq': self.number}
 
     # ── conversations ──
     def _stored(self):
@@ -343,10 +345,23 @@ class Assistant:
         with self.lock:
             return self._keep(Session(self.root, data))
 
+    def _follow(self, s, ident):
+        """A mod whose folder was renamed or moved has another number. Its conversations go on with the mod of that name."""
+        store = self.server.store
+        if ident and s.data['project'] and ident != s.data['project']:
+            try:
+                store.project(s.data['project'])
+            except self.api.ApiError:
+                project = store.project(ident)
+                if project.name == s.data.get('projectName'):
+                    s.data['project'] = project.id
+                    s.save()
+
     def manage(self, given):
         action = given.get('action')
         if action == 'open':
             s = self.session(given.get('id'))
+            self._follow(s, given.get('project'))
             self.memory.mark(s)
             with s.lock:
                 return {**s.brief(), 'items': s.data['items'], 'seq': self.number}
@@ -414,9 +429,19 @@ class Assistant:
             self._voice = assistant_voice.Voice(self)
         return self._voice
 
+    def polish(self):
+        """Going over the author's own lines, for those who do not want anything written for them."""
+        with self.lock:  # two requests at once would each get one of their own, and neither would find the other's work
+            if self._polish is None:
+                import assistant_polish
+                self._polish = assistant_polish.Polish(self)
+            return self._polish
+
     def shutdown(self):
         if self._comfy:
             self._comfy.stop()
+        if self._polish:
+            self._polish.close()
         if self._voice:
             self._voice.close()
         with self.lock:
@@ -466,6 +491,8 @@ class Assistant:
     # ── one answer ──
     def send(self, given):
         s = self.session(given['id']) if given.get('id') else self.create(given)
+        if s.data['project']:
+            self.server.store.project(s.data['project'])  # a conversation whose mod is gone can be read, not continued
         text = str(given.get('text') or '').strip()
         waiting = [self._waiting(f) for f in given.get('files') or []]
         if not text and not waiting:
@@ -724,6 +751,15 @@ class Assistant:
             self.memory.missed(item)
         self._finish(s, failed)
 
+    def said(self, failed, where='AI 助手'):
+        """What went wrong, as the author can read it. The rest of it goes to the error log, without any key."""
+        for key in self.secrets.all().values():  # some services repeat the key in their complaint
+            failed = failed.replace(key, '……') if len(key) > 5 else failed
+        told = _plainly(failed)
+        if told != failed:
+            self.server.error_logs.write(detail=failed, operation=where)
+        return told
+
     def _finish(self, s, failed):
         """The end of an answer, whatever it was: the record of its changes, a word if it was cut short, everything saved."""
         stopped = s.stopping
@@ -736,12 +772,7 @@ class Assistant:
                 item['status'] = 'bad'
                 self.publish({'s': s.id, 'i': index, 'item': item})
         if failed and not stopped:
-            for key in self.secrets.all().values():  # some services repeat the key in their complaint
-                failed = failed.replace(key, '……') if len(key) > 5 else failed
-            said = _plainly(failed)
-            if said != failed:
-                self.server.error_logs.write(detail=failed, operation='AI 助手')
-            self._put(s, {'k': 'error', 'text': said})
+            self._put(s, {'k': 'error', 'text': self.said(failed)})
             self._close(s)
         if s.data['title'] == SPOKEN_ONLY:  # a recording has no words to be named after; the answer has
             said = next((i['text'] for i in s.data['items'] if i['k'] == 'text' and i['text'].strip()), '')
@@ -1129,7 +1160,10 @@ def handle(h, method, route):
             return h.send_json(a.scene(query.get('session'), query.get('event')))
         if name == 'file':
             return h.send_file(a.file(query.get('session'), query.get('path', '')))
-        if name == 'stream':
+        if name == 'polish' and 'id' not in query:
+            return h.send_json(a.polish().ways())
+        if name in ('stream', 'polish'):
+            job = a.polish().job(query['id']) if name == 'polish' else None
             h.settle_body()
             h.close_connection = True
             h.send_response(200)
@@ -1140,6 +1174,8 @@ def handle(h, method, route):
             def write(event):
                 h.wfile.write(json.dumps(event, ensure_ascii=False).encode('utf-8') + b'\n')
                 h.wfile.flush()
+            if job:
+                return a.polish().listen(job, int(query.get('after') or 0), write)
             write({'t': 'beat', 'n': int(query.get('after') or 0)})
             return a.stream(int(query.get('after') or 0), write)
     if method == 'POST':
@@ -1167,7 +1203,7 @@ def handle(h, method, route):
                 return h.send_json(assistant_media.check(a, 'audio' if given.get('what') == 'audio' else 'image'))
             except studio_agent.AgentError as error:
                 return h.send_json({'ok': False, 'message': _plainly(error.message, '服务返回错误，未能完成。')})
-        run = {'send': a.send, 'session': a.manage, 'answer': a.answer, 'undo': a.undo, 'settings': a.configure, 'memory': a.memory.change, 'stop': lambda g: a.stop(g.get('id')), 'login': lambda g: a.login(g.get('id'))}.get(name)
+        run = {'polish': lambda g: a.polish().stop(g['stop']) if g.get('stop') else a.polish().start(g), 'send': a.send, 'session': a.manage, 'answer': a.answer, 'undo': a.undo, 'settings': a.configure, 'memory': a.memory.change, 'stop': lambda g: a.stop(g.get('id')), 'login': lambda g: a.login(g.get('id'))}.get(name)
         if run:
             return h.send_json(run(given))
     raise api.ApiError('页面不存在。', 404)
