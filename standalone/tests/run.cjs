@@ -12,10 +12,10 @@ if(!files.length){console.error('No test matches '+wanted.join(', '));process.ex
 const total=queue.length;
 function next(){
  const file=queue.shift();if(!file)return;const start=Date.now();
- execFile(process.execPath,['--expose-gc',file],{cwd:root,timeout:180000,maxBuffer:32*1024*1024},(error,out,err)=>{
+ execFile(process.execPath,['--expose-gc',file],{cwd:root,timeout:process.env.CI?600000:180000,maxBuffer:32*1024*1024},(error,out,err)=>{
   done++;console.log((error?'✗ ':'✓ ')+file+'  '+((Date.now()-start)/1000).toFixed(1)+' s');if(error){failed.push(file);console.log((out+err).trim().split('\n').slice(-30).join('\n'));}
   if(done===total)finish();else next();
  });
 }
 function finish(){if(skipped.length)console.log('Skipped: '+skipped.join(', '));console.log(failed.length?failed.length+' of '+total+' failed: '+failed.join(', '):total+' passed');process.exitCode=failed.length?1:0;}
-if(!total)finish();for(let i=0;i<Math.min(4,os.cpus().length,total);i++)next();
+if(!total)finish();for(let i=0;i<Math.min(process.env.CI?2:4,os.cpus().length,total);i++)next();

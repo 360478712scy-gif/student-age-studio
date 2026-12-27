@@ -83,7 +83,8 @@ class ScopedSaveTests(unittest.TestCase):
    if args and args[0]=='rb':opened.append(path)
    return original_open(path,*args,**kwargs)
   target=self.cfg/'ItemCfg.json';stat=target.stat();target.write_bytes(target.read_bytes().replace(b'old.png',b'new.png'));os.utime(target,ns=(stat.st_atime_ns,stat.st_mtime_ns))
-  with patch.object(Path,'open',tracked):new=self.store.revision(self.project)
+  # Windows listings do not show such a change; pages see it after a few seconds, a save looks at the file itself.
+  with patch.object(Path,'open',tracked):new=self.store.revision(self.project,exact=True)
   self.assertNotEqual(old,new);self.assertNotIn(unchanged,opened);self.assertIn(target,opened)
   self.store._revision_cache.clear();self.store._revision_file_digests.clear();self.assertEqual(new,self.store.revision(self.project))
  def test_item_only_change_can_keep_story_generation_and_dirty_delta(self):

@@ -1,4 +1,5 @@
 'use strict';
+const PACE=process.env.CI?4:1; // a shared build machine is several times slower than a desk
 // 动态立绘：画出来的颜色、剪贴与正片叠底，眨眼与摆动，换表情、换服装、换图片时画面不断，看不见时停下，画不了时退回静态图。
 // 人物由 portrait_sample.py 现做，不需要游戏，也不需要 Live2D 运行库。
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright'), assert = require('node:assert/strict'), { execFileSync } = require('node:child_process'), fs = require('node:fs'), http = require('node:http'), os = require('node:os'), path = require('node:path');
@@ -29,7 +30,7 @@ let n = 0; const says = async (text, run) => { try { await run(); n++; } catch (
     };
     const near = (a, b, d = 14) => a.every((v, i) => Math.abs(v - b[i]) <= d), BLUE = [40, 80, 200], RED = [220, 30, 30], WHITE = [250, 250, 250], YELLOW = [240, 210, 40];
 
-    const { page, errors, read, shown } = await open(); await page.emulateMedia({ reducedMotion: 'reduce' }); await page.evaluate(() => look()); await shown(); await page.waitForTimeout(120);
+    const { page, errors, read, shown } = await open(); await page.emulateMedia({ reducedMotion: 'reduce' }); await page.evaluate(() => look()); await shown(); await page.waitForTimeout(120); for (let i = 0; i < PACE * 20 && (await read([.15, .3]))[0].slice(0, 3).every(v => v > 250); i++) await page.waitForTimeout(100);
     await says('静止时的颜色、先后、剪贴与正片叠底', async () => {
       const [body, iris, white, above, shade, beside, away] = await read([.15, .3], [0, .15], [.08, .15], [0, .225], [0, -.45], [-.25, -.45], [-.25, .3]);
       assert(near(body, BLUE), '身体 ' + body); assert(near(iris, RED), '虹膜 ' + iris); assert(near(white, WHITE), '眼白 ' + white); assert(near(above, BLUE), '虹膜超出眼白的部分不画 ' + above); assert(near(shade, [20, 40, 100]), '正片叠底 ' + shade); assert(near(beside, [128, 128, 128]), '落在人物以外的阴影也使背景变暗 ' + beside); assert(near(away, [255, 255, 255]), '空处透明 ' + away);

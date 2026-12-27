@@ -41,7 +41,7 @@ def strict_rows(raw):
 
     def constant(value):
         raise SegmentError('JSON 数值无效：' + value)
-    rows = json.loads(raw.decode('utf-8-sig'), strict=False, object_pairs_hook=pairs, parse_constant=constant)
+    rows = json.loads(raw.decode('utf-8-sig').replace('\r\n', '\n'), strict=False, object_pairs_hook=pairs, parse_constant=constant)
     if not isinstance(rows, dict):
         raise SegmentError('对话表结构不完整')
     for key, row in rows.items():

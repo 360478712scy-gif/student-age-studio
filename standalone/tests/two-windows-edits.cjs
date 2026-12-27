@@ -1,4 +1,5 @@
 'use strict';
+const PACE=process.env.CI?4:1; // a shared build machine is several times slower than a desk
 // What two windows can do to the same event at once besides writing lines: change its number, delete, undo, close and open
 // again. Every step is waited for, so each case is the same every time.
 const assert=require('node:assert/strict'),{launch,entered}=require('./editor-server.cjs');
@@ -60,7 +61,7 @@ const cases={
  // The other words came in before this window was closed without saving. Neither the draft nor its words may be lost.
  async 'the same line changed in both windows, one of them closed before it saved'(one,two,server,open){
   await two.evaluate(()=>retext('原3','原3，乙写。'));await one.evaluate(()=>retext('原3','原3，甲写。'));await save(one);await sync(two);await two.evaluate(()=>write('原3','乙写。'));await two.evaluate(()=>Desk.save.flush());await two.close();
-  const again=await open();await again.evaluate(()=>Desk.save.run({quiet:true}));await save(again);assert.deepEqual(story(server),[901001,'原1。 原2。 原3，乙写。 乙写。 原4。 原5。']);assert.deepEqual(await again.evaluate(()=>Desk.save.replaced().map(x=>x.others.map(o=>o.value))),[['原3，甲写。']]);
+  const again=await open();await again.waitForFunction(()=>Desk.save.dirty(),null,{timeout:20000*PACE});await again.evaluate(()=>Desk.save.run({quiet:true}));await save(again);assert.deepEqual(story(server),[901001,'原1。 原2。 原3，乙写。 乙写。 原4。 原5。']);assert.deepEqual(await again.evaluate(()=>Desk.save.replaced().map(x=>x.others.map(o=>o.value))),[['原3，甲写。']]);
  },
  // Words this window took back, or that turned out the same, replace nothing.
  async 'nothing is reported that was not replaced'(one,two,server){
@@ -87,10 +88,12 @@ const cases={
  },
  async 'a window closed with a new event number and opened again'(one,two,server,open){
   await two.evaluate(()=>STUDIO_DOC.renameEvent(901001,901555));await two.evaluate(()=>write('原1','乙写。'));await two.evaluate(()=>Desk.save.flush());await two.close();
-  await one.evaluate(()=>write('原3','甲写。'));await save(one);const again=await open();await again.evaluate(()=>Desk.save.run({quiet:true}));await save(again);assert.deepEqual(story(server),[901555,'原1。 乙写。 原2。 原3。 甲写。 原4。 原5。']);
+  await one.evaluate(()=>write('原3','甲写。'));await save(one);const again=await open();await again.waitForFunction(()=>Desk.save.dirty(),null,{timeout:20000*PACE});await again.evaluate(()=>Desk.save.run({quiet:true}));await save(again);assert.deepEqual(story(server),[901555,'原1。 乙写。 原2。 原3。 甲写。 原4。 原5。']);
  },
 };
 (async()=>{const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})}),wanted=process.argv[2];let failed=0;try{
- await Promise.all(Object.entries(cases).filter(([name])=>!wanted||name.includes(wanted)).map(async([name,run])=>{const server=await launch(tables()),errors=[],open=()=>window_(browser,server.url,errors);try{const [one,two]=await Promise.all([open(),open()]);await run(one,two,server,open);assert.deepEqual(errors,[]);console.log('ok '+name);}catch(error){failed++;console.error('✗ '+name+'\n'+(error.stack||error)+'\n'+String(server.log||'').slice(-300));}finally{await server.stop();}}));
+ const left=Object.entries(cases).filter(([name])=>!wanted||name.includes(wanted)),one=async([name,run])=>{const server=await launch(tables()),errors=[],open=()=>window_(browser,server.url,errors);try{const [one,two]=await Promise.all([open(),open()]);await run(one,two,server,open);assert.deepEqual(errors,[]);console.log('ok '+name);}catch(error){failed++;console.error('✗ '+name+'\n'+(error.stack||error)+'\n'+String(server.log||'').slice(-300));}finally{await server.stop();}};
+ // Each case has two windows of its own: a build machine cannot draw them all at once.
+ await Promise.all(Array.from({length:process.env.CI?3:left.length},async()=>{for(let next;(next=left.shift());)await one(next);}));
 }finally{await browser.close();}
 if(failed)process.exitCode=1;else console.log('TWO_WINDOWS_EDITS_OK');})().catch(error=>{console.error(error);process.exitCode=1;});

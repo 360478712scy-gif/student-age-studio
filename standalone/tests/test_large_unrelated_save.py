@@ -91,7 +91,7 @@ class LargeUnrelatedSaveTests(unittest.TestCase):
         external = self.talk_bytes.replace(b'A' * 5000, b'B' * 5000)
         self.talk.write_bytes(external)
         os.utime(self.talk, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-        self.assertNotEqual(self.store.revision(self.project), revision)
+        self.assertNotEqual(self.store.revision(self.project, exact=True), revision)  # what a save compares with
         rows = copy.deepcopy(self.gift)
         rows['1500000']['item'] = 1300001
         with self.assertRaises(b.ApiError) as caught:

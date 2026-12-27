@@ -1,4 +1,5 @@
 'use strict';
+const PACE=process.env.CI?4:1; // a shared build machine is several times slower than a desk
 // An AI program works on the event the author has open. It writes through studio_mcp.py, a process of its own that the
 // editor knows nothing about, while the window holds changes that are not saved yet. Nobody's words may get lost.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),{spawn,execFileSync}=require('node:child_process'),{launch,entered}=require('./editor-server.cjs');

@@ -1,4 +1,5 @@
 'use strict';
+const PACE=process.env.CI?4:1; // a shared build machine is several times slower than a desk
 // The whole editor in a browser, against its real server and a small made-up mod, without the game:
 // every page opens, a line can be written and saved, two windows keep each other's changes, and work
 // that was never saved is back after the window was closed.
@@ -23,7 +24,7 @@ const save=page=>page.evaluate(async()=>[await Desk.save.run(),Desk.save.dirty()
  const pages=await one.evaluate(()=>Object.keys(DeskMap.pages));assert(pages.length>30);
  for(const id of pages){
   await one.evaluate(id=>STUDIO_NAV.openPage(id),id);await one.waitForFunction(id=>DeskHost.feature===id&&!STUDIO_WORKSHOP_NAV.busy(),id,{timeout:20000});
-  for(const tab of await one.evaluate(()=>DeskHost.page?.def0?.tabs?.map(t=>t.id)||[])){await one.evaluate(tab=>DeskHost.page.showTab?.(tab),tab);await one.waitForTimeout(40);}
+  for(const tab of await one.evaluate(()=>DeskHost.page?.def0?.tabs?.map(t=>t.id)||[])){await one.evaluate(tab=>DeskHost.page.showTab?.(tab),tab);await one.waitForTimeout(PACE*40);}
   assert.deepEqual(errors,[],'page '+id);
  }
  // Write the next line at the bottom of the script and save. Fields the editor does not know stay.
@@ -35,7 +36,7 @@ const save=page=>page.evaluate(async()=>[await Desk.save.run(),Desk.save.dirty()
  assert.deepEqual(await save(one),[true,false,[]]);assert.deepEqual(await save(two),[true,false,[]]);assert.equal(read('TalkCfg')[901001001].content,'一号窗口。');assert.equal(read('EvtCfg')[901001].title,'二号窗口');assert.deepEqual(read('EvtCfg')[901001].future,{keep:[1]});
  await two.waitForFunction(()=>STUDIO_DOC.S.doc.talks[901001001].content==='一号窗口。',null,{timeout:20000});await one.waitForFunction(()=>STUDIO_DOC.S.doc.events[901001].title==='二号窗口',null,{timeout:45000});await two.close();
  // Closed without saving: the disk is untouched and the next window has the work again.
- await one.evaluate(()=>{const A=STUDIO_DOC;A.mutate('改对话',()=>{A.S.doc.talks[901001002].content='还没保存。';});});await one.waitForTimeout(2500);await one.close();assert.equal(read('TalkCfg')[901001002].content,'第二句。');
+ await one.evaluate(()=>{const A=STUDIO_DOC;A.mutate('改对话',()=>{A.S.doc.talks[901001002].content='还没保存。';});});await one.waitForTimeout(PACE*2500);await one.close();assert.equal(read('TalkCfg')[901001002].content,'第二句。');
  one=await open();await one.waitForFunction(()=>Desk.save.dirty(),null,{timeout:20000});await enter(one);assert.equal(await one.evaluate(()=>STUDIO_DOC.S.doc.talks[901001002].content),'还没保存。');assert.deepEqual(await save(one),[true,false,[]]);assert.equal(read('TalkCfg')[901001002].content,'还没保存。');
  assert.deepEqual(errors,[]);console.log('EDITOR_FLOW_OK '+pages.length+' pages without the game, writing, saving, two windows, recovery after closing');
 }finally{await browser?.close();await server?.stop();}

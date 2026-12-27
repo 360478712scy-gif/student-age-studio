@@ -1,4 +1,5 @@
 'use strict';
+const PACE=process.env.CI?4:1; // a shared build machine is several times slower than a desk
 // Two windows write into the same event without a pause while both keep saving. Every line must be on disk at the
 // end, once, and reachable from the first line. Several pairs run side by side, because what goes wrong here is timing.
 const assert=require('node:assert/strict'),{launch,entered}=require('./editor-server.cjs');
