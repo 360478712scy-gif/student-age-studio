@@ -25,6 +25,17 @@ class Guide(unittest.TestCase):
         self.assertEqual([t['name'] for t in studio_mcp.TOOLS if f"| `{t['name']}` |" not in text], [])
         self.assertEqual([k for k in assistant_rules.topic()['topics'] if f'- **{k}**' not in text], [])
 
+    def test_the_example_is_written_the_way_the_original_is(self):
+        """Weaker programs write what they are shown."""
+        import craft
+        from studio_agent import FACES
+        options = [o for line in ai_guide.EXAMPLE for o in line.get('options', ())]
+        lines = [*ai_guide.EXAMPLE, *[line for o in options for line in o['lines']]]
+        self.assertEqual([o['text'] for o in options if 'effect' in o or len(o['text']) > 10 or o['text'][-1] in '。！？'], [], 'one of 4 119 options ends with a full stop, 27 of 3 415 carry an effect')
+        self.assertEqual({line['expression'] for line in lines if 'expression' in line and FACES.index(line['expression']) not in craft.faces(105, '初中', 0)}, set())
+        self.assertEqual(([line['speaker'] for line in (ai_guide.EXAMPLE[0], ai_guide.EXAMPLE[-1])], set(ai_guide.EXAMPLE[0]['cast'])), (['旁白', '旁白'], {'主角', '肖清雅'}))
+        self.assertEqual([line for line in lines if 'music' in line or 'sound' in line], [], 'music comes from score_event, and sounds are played in two places of the whole game')
+
 
 class Connecting(unittest.TestCase):
     def test_a_client_can_start_list_and_call(self):

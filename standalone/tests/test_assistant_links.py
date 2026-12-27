@@ -890,6 +890,29 @@ class ModelsAndSessions(Case):
         self.assertIn('--disable-slash-commands', argv)
         self.assertTrue(json.loads(Path(argv[argv.index('--settings') + 1]).read_text(encoding='utf-8'))['disableAllHooks'])
 
+    def test_a_conversation_about_words_alone_has_no_tools_and_is_not_kept(self):
+        with patch(f'{__name__}.STUDIO', None):
+            own = {'config/read': {'config': {'mcp_servers': {'files': {'command': 'x'}}, 'plugins': {'p@q': {}}}}}
+            for thread in ({'thread': {'id': 't1'}}, [{'error': {'code': -32600, 'message': 'unknown configuration field `web_search`'}}, {'thread': {'id': 't1'}}]):  # the second is an older Codex
+                driver = self.talk('codex', 'echo()', {**own, 'thread/start': thread})
+                self.assertEqual(self.ask(driver), '')
+                start = [m['params'] for m in told(driver)['log'] if m['method'] == 'thread/start'][-1]
+                self.assertEqual((start['ephemeral'], start['approvalPolicy'], start['sandbox'], start['environments']), (True, 'never', 'read-only', []))
+                self.assertFalse([k for k, v in start['config']['mcp_servers'].items() if v.get('enabled', True)])
+            driver = self.talk('claude', 'echo()')
+            self.ask(driver)
+            argv = told(driver)['argv']
+            self.assertEqual((argv[argv.index('--tools') + 1], '--no-session-persistence' in argv, '--allowedTools' in argv, json.loads(Path(argv[argv.index('--mcp-config') + 1]).read_text(encoding='utf-8'))), ('', True, False, {'mcpServers': {}}))
+            for able, last in (({'delete': {}, 'close': {}}, 'session/delete'), ({'close': {}}, 'session/close'), ({}, None)):
+                with self.subTest(able):
+                    driver = self.talk('acp', 'echo()', {'initialize': {'agentCapabilities': {'sessionCapabilities': able}}}, before='def answer(name, usual={}, real=answer):\n    if name in ("session/delete", "session/close"): open("ended", "w").write(name)\n    return real(name, usual)')
+                    self.ask(driver)
+                    self.assertEqual(next(m['params']['mcpServers'] for m in told(driver)['log'] if m['method'] == 'session/new'), [])
+                    driver.close()
+                    ended = self.work / 'ended'
+                    self.assertEqual(ended.read_text() if ended.exists() else None, last)
+                    ended.unlink(missing_ok=True)
+
     def test_an_older_claude_code_works_without_the_newer_options(self):
         old = '''
             if "--tools" in sys.argv: complain("error: unknown option '--tools'\\n(Did you mean --agents?)\\n"); sys.exit(1)'''

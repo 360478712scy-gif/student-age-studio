@@ -128,7 +128,7 @@ class Assisted(Workspace):
     def begin(self, mode='auto', guides=False):
         self.session = self.helper.create({'project': self.project.id, 'link': 'tool', 'mode': mode})
         if not guides:  # they would hold back the first lines a test writes
-            self.session.data['sent'] = {'写作规范': 0, '剧情规则': 0, '人物 薛诗蕾': 0}
+            self.session.data['sent'] = dict.fromkeys((*assistant_rules.WRITING, '人物 薛诗蕾'), 0)
 
     def answer(self, work=lambda: None, text='好', **given):
         """One whole answer. Returns the record of what it changed, if it changed anything."""
@@ -185,6 +185,7 @@ class Assisted(Workspace):
 
 
 class Permission(Assisted):
+    GONE = [{'id': OPTION, 'remove': True}, {'id': OPTION + 1, 'remove': True}]
     DELETING = {'delete_event': {'event_id': EVENT}, 'delete_lines': {'talk_ids': [FIRST + 1, FIRST + 2]}, 'delete_records': {'remove': {'ItemCfg': [5001]}}, 'json_file': {'path': ITEMS, 'text': '{}', 'confirm_overwrite': True}}
 
     def test_every_tool_that_deletes_asks_first_and_a_no_changes_nothing(self):
@@ -207,7 +208,7 @@ class Permission(Assisted):
     def test_silence_a_stop_and_a_deleted_conversation_mean_no(self):
         before = self.mod()
         for leave in (lambda: None, lambda: self.helper.stop(self.session.id), lambda: self.helper.manage({'action': 'delete', 'id': self.session.id})):
-            for name, given in (('delete_event', {'event_id': EVENT}), ('set_options', {'talk_id': FIRST, 'options': []})):
+            for name, given in (('delete_event', {'event_id': EVENT}), ('set_options', {'talk_id': FIRST, 'options': self.GONE})):
                 self.begin()
                 self.reply = lambda question: leave() and None
                 self.answer(lambda: self.call(name, **given))
@@ -216,7 +217,7 @@ class Permission(Assisted):
 
     def test_what_other_tools_would_drop_is_put_back_unless_the_author_agrees(self):
         before = self.mod()
-        for name, given, lost in (('set_options', {'talk_id': FIRST, 'options': [{'text': '转身离开', 'goto': FIRST + 3}]}, '不说'), ('save_messages', {'sender': 3, 'messages': ['改成一条'], 'root': SMS}, '明天一起走？'), ('save_post', {'by': 3, 'text': '下雨了', 'post': POST, 'comments': []}, '带伞了吗')):
+        for name, given, lost in (('set_options', {'talk_id': FIRST, 'options': [{'text': '转身离开', 'goto': FIRST + 3}, *self.GONE]}, '不说'), ('save_messages', {'sender': 3, 'messages': ['改成一条'], 'root': SMS}, '明天一起走？'), ('save_post', {'by': 3, 'text': '下雨了', 'post': POST, 'comments': []}, '带伞了吗')):
             with self.subTest(name):
                 self.reply = 'deny'
                 self.assertIsNone(self.answer(lambda: self.assertEqual(self.call(name, **given)['code'], 'not_allowed')))
@@ -227,6 +228,17 @@ class Permission(Assisted):
                 self.assertGreater(sum(n['cut'] for n in record['counts'].values()), 0)
                 self.undo(record)
                 self.assertEqual(self.mod(), before)
+
+    # Ending passages follow each other by number: one put into the middle moves the rest, and that was taken for a loss.
+    def test_what_only_gets_another_number_is_not_lost_and_what_made_room_is(self):
+        self.write('EndingPartCfg', {1736001 + n: {'id': 1736001 + n, 'title': title, 'desc': title, 'step': 3 * (not n), 'type': 1, 'job': 0, 'cond': [], 'options': [], 'texture': ['a'] * n, 'effect': [], 'evt': [], 'date': [2015]} for n, title in enumerate(('灯', '个展', '巷口'))})
+        before = self.mod()
+        record = self.answer(lambda: self.assertTrue(self.call('save_records', set={'EndingPartCfg': {'new:s': {'title': '雪夜', 'desc': '停电了。', 'after': '灯'}}})['saved']))
+        self.assertEqual((self.questions, [r['title'] for r in self.read('EndingPartCfg').values()]), ([], ['灯', '雪夜', '个展', '巷口']))
+        self.answer(lambda: self.assertEqual(self.call('delete_records', remove={'EndingPartCfg': ['雪夜']})['code'], 'not_allowed'))
+        self.assertEqual([q['detail'].split('：')[-1] for q in self.questions], ['雪夜'])
+        self.undo(record)
+        self.assertEqual(self.mod(), before)
 
     def test_a_change_is_shown_in_the_words_of_the_author(self):
         self.begin('ask')
@@ -255,7 +267,7 @@ class Permission(Assisted):
             self.helper.manage({'action': 'change', 'id': self.session.id, 'mode': 'read'})  # in the middle of an answer
             for tool in studio_mcp.tools_for(self.helper, self.session):
                 if not tool['annotations']['readOnlyHint']:
-                    given = {**{k: sample(tool['inputSchema']['properties'][k]) for k in tool['inputSchema'].get('required', [])}, **({'path': ITEMS, 'text': '{}'} if tool['name'] == 'json_file' else {})}
+                    given = {**{k: sample(tool['inputSchema']['properties'][k]) for k in tool['inputSchema'].get('required', [])}, **({'path': ITEMS, 'text': '{}'} if tool['name'] == 'json_file' else {'replace': {'甲': '乙'}, 'apply': True} if tool['name'] == 'batch_edit' else {'event': EVENT, 'apply': True} if tool['name'] == 'suggest_staging' else {})}
                     self.assertEqual(self.call(tool['name'], **given).get('code'), 'not_allowed', tool['name'])
             self.assertIn('草莓', self.call('json_file', path=ITEMS)['text'], 'reading goes on')
         self.answer(work)
@@ -318,25 +330,25 @@ class Permission(Assisted):
 
     def test_nothing_is_gone_while_the_question_is_still_open(self):
         before = self.mod()
-        self.answer(lambda: self.call('set_options', talk_id=FIRST, options=[]))
+        self.answer(lambda: self.call('set_options', talk_id=FIRST, options=self.GONE))
         self.assertEqual(self.questions[0]['mod'], before)
 
     def test_what_the_author_saved_while_deciding_survives_the_no(self):
         old = self.read('TalkCfg')[str(FIRST)]
         self.reply = lambda question: self.author(TalkCfg={'set': {str(FIRST): {**old, 'content': '作者刚改的。'}}, 'base': {str(FIRST): old}}) or 'deny'
-        self.answer(lambda: self.call('set_options', talk_id=FIRST, options=[]))
+        self.answer(lambda: self.call('set_options', talk_id=FIRST, options=self.GONE))
         self.assertEqual((self.read('TalkCfg')[str(FIRST)]['content'], len(self.read('OptionCfg'))), ('作者刚改的。', 2))
 
     def test_tables_with_comments_are_protected_as_well(self):
         path = self.cfg / 'OptionCfg.json'
         path.write_text('// 手写的备注\n' + path.read_text(encoding='utf-8'), encoding='utf-8')
-        self.answer(lambda: self.call('set_options', talk_id=FIRST, options=[]))
+        self.answer(lambda: self.call('set_options', talk_id=FIRST, options=self.GONE))
         self.assertEqual((len(self.questions), len(self.read('OptionCfg'))), (1, 2))
 
     def test_a_tool_that_comes_too_late_changes_nothing(self):
         before = self.mod()
         self.answer(lambda: self.helper.stop(self.session.id) and self.call('save_records', set={'ItemCfg': {'5001': {'price': 9}}}))
-        self.helper.mcp(self.session.token, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'set_options', 'arguments': {'talk_id': FIRST, 'options': []}}})
+        self.helper.mcp(self.session.token, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'set_options', 'arguments': {'talk_id': FIRST, 'options': self.GONE}}})
         self.assertEqual(self.mod(), before)
 
     def test_a_removal_cannot_hide_behind_an_approved_one(self):
@@ -356,7 +368,7 @@ class Permission(Assisted):
                     waiting.pop()()
         self.server.location_lock = Turnstile()
         self.reply = lambda question: 'allow' if '樱桃' in question['detail'] else 'deny'
-        self.answer(lambda: self.call('set_options', talk_id=FIRST, options=[]))
+        self.answer(lambda: self.call('set_options', talk_id=FIRST, options=self.GONE))
         self.assertEqual(sorted(self.read('OptionCfg')), [str(OPTION), str(OPTION + 1)])
 
     def test_emptying_a_line_counts_as_deleting_it(self):
@@ -714,6 +726,28 @@ class Conversations(Assisted):
         with self.assertRaises(api.ApiError):
             self.undo(record)
 
+    def test_conversations_of_every_mod_are_listed_and_stay_with_theirs(self):
+        self.answer()
+        mine, other = self.session, self.store.mods / 'other'
+        (other / 'Cfgs/zh-cn').mkdir(parents=True)
+        (other / 'manifest.json').write_text(json.dumps({'title': '另一个模组'}), encoding='utf-8')
+        away = next(p for p in self.store.projects() if p.path == other)
+        there = self.helper.create({'project': away.id, 'link': 'tool'})
+        there.data['updated'] = mine.data['updated'] + 5
+        there.save()
+        listed = lambda project: [s['id'] for s in self.helper.overview(project)['sessions']]
+        self.assertEqual((listed(self.project.id), listed(away.id)), ([mine.id, there.id], [there.id, mine.id]), 'the mod that is open comes first')
+        self.assertEqual([s['id'] for s in self.helper.configure({'work': 'edit', 'project': self.project.id})['sessions']], [mine.id, there.id])
+        # its folder is renamed: another number, the same name
+        moved = self.store.mods / 'renamed'
+        other.rename(moved)
+        now = next(p for p in self.store.projects() if p.path == moved)
+        with self.assertRaises(api.ApiError):
+            self.helper.send({'id': there.id, 'text': '继续'})
+        self.assertEqual(self.helper.manage({'action': 'open', 'id': there.id, 'project': self.project.id})['project'], away.id, 'a mod of another name is not the one')
+        self.assertEqual(self.helper.manage({'action': 'open', 'id': there.id, 'project': now.id})['project'], now.id)
+        self.assertEqual(self.helper.manage({'action': 'open', 'id': mine.id, 'project': now.id})['project'], self.project.id, 'its own mod is still there')
+
     def test_a_damaged_conversation_hides_only_itself(self):
         self.answer()
         (self.helper.root / 'sessions' / ('0' * 32 + '.json')).write_text('{"id": "', encoding='utf-8')
@@ -864,6 +898,36 @@ class Guides(Assisted):
     def test_a_question_about_the_editor_brings_no_rules_for_writing(self):
         self.bring(('编辑器打不开事件页面怎么办', []))
 
+    def test_polishing_brings_its_own_rules_and_nothing_about_writing(self):
+        self.bring(('把这一幕润色一下', ['润色规范']), ('检查有没有错别字，顺序不要动', ['润色规范']), ('改掉薛诗蕾台词里的错字', ['润色规范']), ('薛诗蕾的台词改通顺一点', ['润色规范', '人物 薛诗蕾']), ('我写的这几句有点拗口', ['润色规范']),
+                   ('润色这一幕，再续写两句', ['润色规范', '剧情流程']), ('按原版的文风写一段剧情', ['剧情流程']), ('润色立绘的线条', []), ('目标点击后不触发', ['检查与修复']))
+        self.begin(guides=True)
+        self.session.data['work'] = 'edit'
+        self.assertEqual(self.topics(assistant_rules.for_message(self.session, '把薛诗蕾的好感对话润色一下', {'line': '901001001 肖清雅：今天的风好大呀。'})[1]), ['润色规范', '人物 薛诗蕾', '人物 肖清雅'])
+
+    def test_a_request_to_polish_says_that_no_line_is_added_or_removed(self):
+        self.answer(text='把这一幕润色一下')
+        self.assertIn('句子不增加、不删除、不合并', self.told[-1])
+        self.assertIn('edit_line', self.told[-1])
+        self.session.data['mode'] = 'read'
+        self.answer(text='再润色一遍')
+        self.assertIn('不写入模组', self.told[-1])
+        self.answer(text='谢谢')
+        self.assertNotIn('润色', self.told[-1])
+
+    def test_the_rules_for_polishing_stay_short_and_carry_the_measure_of_every_degree(self):
+        text = assistant_rules.topic('润色')['text']
+        self.assertEqual(assistant_rules.topic('帮忙改错字 校对')['topic'], '润色规范')
+        self.assertLess(len(text), 9000)
+        for word in ('校正', '通顺', '贴近原版', '不拆', '{0}', '<color', '"n"', '"why"', '程良', '短信', '选项'):
+            self.assertIn(word, text)
+        self.assertNotIn('润色', assistant_rules._book()['topics']['写作规范']['words'])
+
+    def test_somebody_outside_who_goes_over_lines_is_not_taught_to_write(self):
+        messages = {'sender': '薛诗蕾', 'messages': ['今天的风好大呀。', '你带伞了吗？']}
+        self.assertEqual(assistant_rules.first_time({'润色规范'}, 'save_messages', messages), '')
+        self.assertTrue(assistant_rules.first_time({'润色规范'}, 'add_lines', {'lines': [{'speaker': '薛诗蕾', 'text': '今天的风好大呀。'}, {'text': '树叶沙沙作响。'}]}))
+
     def test_first_lines_wait_for_the_guide_once(self):
         lines, before = [{'speaker': '薛诗蕾', 'text': '今天的风好大呀。'}, {'text': '树叶沙沙作响。'}], self.mod()
         def agreed():
@@ -871,7 +935,7 @@ class Guides(Assisted):
             work()
         def work():
             first = self.call('add_lines', event=EVENT, lines=lines)
-            self.assertEqual((first['code'], self.topics(first['error']), self.mod()), ('read_first', ['写作规范', '剧情规则', '人物 薛诗蕾'], before))
+            self.assertEqual((first['code'], self.topics(first['error']), self.mod()), ('read_first', [*assistant_rules.WRITING, '人物 薛诗蕾'], before))
             self.assertTrue(self.call('add_lines', event=EVENT, lines=lines)['saved'])
         self.assertEqual(self.answer(agreed)['counts']['TalkCfg']['add'], 2)
 
@@ -898,7 +962,7 @@ class Guides(Assisted):
     def test_a_guide_that_was_looked_up_does_not_come_again(self):
         def work():
             self.assertEqual(self.call('read_guide', topic='写作规范')['topic'], '写作规范')
-            self.assertEqual(self.topics(assistant_rules.before_writing(self.session, 'add_lines', {'lines': [{'speaker': '薛诗蕾', 'text': '今天的风好大呀。'}, {'text': '树叶沙沙作响。'}]})), ['剧情规则', '人物 薛诗蕾'])
+            self.assertEqual(self.topics(assistant_rules.before_writing(self.session, 'add_lines', {'lines': [{'speaker': '薛诗蕾', 'text': '今天的风好大呀。'}, {'text': '树叶沙沙作响。'}]})), [*assistant_rules.WRITING[1:], '人物 薛诗蕾'])
         self.answer(work)
 
     def test_messages_and_posts_wait_for_the_persons_card_too(self):
@@ -924,7 +988,7 @@ class Story(Assisted):
         rows = []
         for e in CHAPTERS:
             if e['key'] in keys:
-                lines = [{'speaker': '薛诗蕾', 'text': '雨下得好大。', **({'options': [{'key': 'share', 'text': '一起撑伞'}, {'text': '再等一会'}]} if e['key'] == 'rain' else {})}, {'text': '屋檐滴着水。'}]
+                lines = [{'speaker': '薛诗蕾', 'text': '雨下得好大。', **({'options': [{'key': 'share', 'text': '一起撑伞'}, {'text': '再等一会'}]} if e['key'] == 'rain' else {})}, {'text': '屋檐滴着水。'}, *({'text': f'又过了一会儿，雨小了 {n} 分。'} for n in range(45))]  # as long as a chapter is: a short one is asked about first
                 rows.append({**{k: v for k, v in e.items() if k in ('key', 'title', 'when', 'who', 'time') or k == 'after_option' and 'rain' in keys}, 'lines': lines})
         return self.call('create_events', events=rows)
 
@@ -998,6 +1062,12 @@ class Story(Assisted):
             self.assertTrue(self.call('add_lines', event=EVENT, lines=self.LINES)['saved'])
         self.answer(work, '把结尾改成两人一起走')
 
+    def test_polished_words_need_no_plan_and_new_lines_still_do(self):
+        def work():
+            self.assertNotEqual(self.call('save_messages', sender='薛诗蕾', messages=['今天的风好大呀。', '你带伞了吗？']).get('code'), 'not_agreed')
+            self.assertEqual(self.call('add_lines', event=EVENT, lines=self.LINES)['code'], 'not_agreed')
+        self.answer(work, '把这几条短信润色一下')
+
     def test_a_single_line_and_everything_but_text_never_waits(self):
         def work():
             self.assertTrue(self.call('edit_line', talk_id=FIRST + 3, text='上课铃声响了。')['saved'])
@@ -1009,7 +1079,7 @@ class Story(Assisted):
         self.session.data['sent'] = {}
         def work():
             first = self.call('add_lines', event=EVENT, lines=self.LINES)
-            self.assertEqual((first['code'], re.findall(r'^〈(.+)〉$', first['error'], re.M)), ('read_first', ['编辑惯例', '剧情规则', '人物 薛诗蕾']))
+            self.assertEqual((first['code'], re.findall(r'^〈(.+)〉$', first['error'], re.M)), ('read_first', ['编辑惯例', '剧情规则', '演出 要点', '人物 薛诗蕾']))
             self.assertTrue(self.call('add_lines', event=EVENT, lines=self.LINES)['saved'])
         self.answer(work, '结尾再长一点')
         self.assertIn('编辑模式', self.told[-1])
@@ -1064,7 +1134,7 @@ class Story(Assisted):
         topics = lambda text: re.findall(r'^〈(.+)〉$', text, re.M)
         self.reply = 'yes'
         self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '出一份大纲')
-        needed = ['写作规范', '剧情规则', '人物 主角', '人物 薛诗蕾']
+        needed = [*assistant_rules.WRITING, '人物 主角', '人物 薛诗蕾']
         for text, refusals in (('按大纲写第一章', 0), ('把伞还了吧', 1)):
             with self.subTest(text):
                 self.begin(guides=True)
@@ -1148,6 +1218,17 @@ class Story(Assisted):
         self.reply = 'yes'
         self.answer(lambda: self.propose(kind='大纲', outline=1, events=other), '还是换吧')
         self.assertEqual((self.outline()['events'][0]['plot'], 'next' in self.outline(), self.outline()['state']), ('改成在体育馆。', False, '已确认'))
+
+    def test_which_event_a_chapter_has_become_needs_no_yes(self):
+        import studio_author
+        event = studio_author.Author.around(self.store).create_events(self.project.id, [{'title': '还伞', 'when': '社交时', 'who': '薛诗蕾', 'time': '初一', 'lines': self.LINES}])['events'][0]['id']
+        self.reply = 'yes'
+        self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '出一份大纲')
+        self.assertEqual([e.get('link') for e in self.outline()['events']], [None, event])
+        self.assertIn('还伞', json.loads(self.answers[0])['linked'][0])
+        asked = len(self.questions)
+        self.answer(lambda: self.propose(kind='大纲', outline=1, events=[{'key': 'after', 'link': '无'}]), '解除关联')
+        self.assertEqual((self.outline()['events'][1].get('link'), self.outline()['state'], len(self.questions)), (None, '已确认', asked))
 
     def test_taking_an_answer_back_keeps_the_outline_the_author_agreed_to(self):
         self.reply = 'yes'

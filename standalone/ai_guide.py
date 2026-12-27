@@ -9,13 +9,15 @@ import sys
 from pathlib import Path
 
 
-EXAMPLE = [
-    {'speaker': '旁白', 'text': '放学后，夕阳把走廊染成了橘色。', 'background': 202172, 'music': '心动足迹'},
-    {'speaker': '肖清雅', 'text': '那个……你今天，要一个人回家吗？', 'enter': '中', 'expression': '害羞'},
-    {'speaker': '主角', 'text': '（她是在等我吗？）', 'options': [
-        {'text': '那就一起走吧。', 'effect': [[20, 1, 105, 5]], 'lines': [{'speaker': '肖清雅', 'text': '嗯！', 'expression': '高兴'}]},
-        {'text': '你是不是有话想说？', 'lines': [{'speaker': '肖清雅', 'text': '才、才没有！', 'expression': '窘迫'}]}]},
-    {'speaker': '旁白', 'text': '回家的路上，风里有桂花的味道。', 'background': 203052}]
+EXAMPLE = [  # a weaker program writes what it is shown: everybody there from the first line, short options, effects on lines, only faces somebody has, the narrator last
+    {'speaker': '旁白', 'text': '放学后，夕阳把走廊染成了橘色。肖清雅站在楼梯口，像是在等人。', 'background': 202172, 'cast': {'主角': '右', '肖清雅': '中'}},
+    {'speaker': '肖清雅', 'text': '那个……你今天，要一个人回家吗？', 'expression': '害羞'},
+    {'speaker': '旁白', 'text': '她的声音越来越小。你决定：', 'options': [
+        {'text': '一起走吧', 'lines': [{'speaker': '主角', 'text': '正好，我也想找人说说话。'}, {'speaker': '肖清雅', 'text': '嗯！', 'expression': '高兴'},
+                                   {'speaker': '旁白', 'text': '她小跑两步跟了上来，书包上的挂件叮当作响。', 'effect': [[20, 1, 105, 5]]}]},
+        {'text': '反问她', 'lines': [{'speaker': '主角', 'text': '你是不是有话想说？'}, {'speaker': '肖清雅', 'text': '才、才没有！', 'expression': '惊讶'},
+                                  {'speaker': '旁白', 'text': '她转过头去，脚步却慢了下来，等你跟上。'}]}]},
+    {'speaker': '旁白', 'text': '回家的路上，风里有桂花的味道。', 'background': 204032, 'cast': {'主角': '中', '肖清雅': '中'}}]
 
 
 def guide():
@@ -33,7 +35,7 @@ def guide():
              '- 编辑器窗口打开时也可以使用，窗口会自动显示新的内容；作者正在输入、尚未保存的内容不会被覆盖。', '',
              '## 一句对话的写法', '', studio_mcp.LINES['description'].replace('；演出：', '；\n\n演出：').replace('；声音：', '；\n\n声音：').replace('；options 选项数组', '；\n\noptions 选项数组'), '',
              '```json', '[', *[' ' + json.dumps(line, ensure_ascii=False) + ',' for line in EXAMPLE[:-1]], ' ' + json.dumps(EXAMPLE[-1], ensure_ascii=False), ']', '```', '',
-             '人物只需在第一次出场或换位置时写 `enter`；没有写的登场、主角的站位与左侧人物的转身会自动补上。换背景会让所有人退场。', '',
+             '人物只需在第一次出场或换位置时写 `enter`；没有写的登场、主角的站位与左侧人物的转身会自动补上。换背景会让所有人退场。效果写在台词上，不写在选项上；表情只写此人真正有的，配角只有一张立绘，不写表情。音乐留空，写完后用 `score_event` 处理。', '',
              '## 资料库', '', '调用 `read_guide` 并写 `topic` 查看：', '', *[f'- **{k}**：{v}' for k, v in topics.items()], '',
              '## 工具一览', '', '| 工具 | 用途 |', '|---|---|']
     lines += [f"| `{t['name']}` | {t['title']}。" + t['description'].replace('\n', ' ').replace('|', '\\|') + ' |' for t in studio_mcp.TOOLS]

@@ -77,6 +77,26 @@ class EndingRulesTests(unittest.TestCase):
         self.assertIn('直接跳到这一段', places[1400010])
         self.assertIn('接在段落 1400010 后面', places[1400011])
 
+    def test_the_parts_of_one_choice_do_not_run_into_those_of_the_next(self):
+        parts = {str(n): {'step': 5 * (n == 1400000), 'type': 1} for n in range(1400000, 1400005)}
+        parts['1400000']['options'] = [1, 2]
+        options = {'1': {'txt': '答应', 'part': 1400001}, '2': {'txt': '拒绝', 'part': 1400003}}
+        found = lambda **cond: ending_rules.crossed({k: {**r, 'cond': cond.get('c' + k[-1], [])} for k, r in parts.items()}, options)
+        self.assertEqual(found(), {n: ('“拒绝”', {'“答应”'}, [200, 7, 2]) for n in (1400003, 1400004)})
+        self.assertEqual(found(c3=[[200, 7, 2]]), {}, 'the original asks for the option, and what follows is for everybody')
+        options = {'1': {'txt': '答应', 'part': 1400001, 'cond': [[2, 100, 3]], 'part2': 1400002}}
+        self.assertEqual(set(found()), {1400002, 1400003, 1400004}); self.assertEqual(found(c2=[[200, -5, 1400001]]), {}, 'one option with two ways')
+        self.assertEqual(set(ending_rules.crossed(parts, {}, [{1400001: '画家 1 星', 1400003: '画家 2 星'}])), {1400003, 1400004}, 'two results of a job')
+        notes = ending_rules.problems(parts, parts, {1400001, 1400003}, (), None, {'1': {'txt': '答应', 'part': 1400001}, '2': {'txt': '拒绝', 'part': 1400003}})
+        self.assertEqual([(n['id'], n['fix']) for n in notes if 'cond' in n.get('fix', {})], [(1400003, {'cond': [[200, 7, 2]]}), (1400004, {'cond': [[200, 7, 2]]})])
+
+    def test_after_a_choice_the_next_number_is_not_shown(self):
+        mod = {'1400000': {'step': 3, 'type': 1, 'options': [1]}, '1400001': {'step': 0, 'type': 1}, '1400002': {'step': 0, 'type': 1}}
+        found, _ = notes(mod)
+        self.assertIn('带有选项', found[1400001]['problem'])
+        self.assertIn(1400002, found)
+        self.assertEqual(notes(mod, {1400001})[0], {}, 'unless the choice leads there')
+
     def test_a_new_stage_after_consecutive_ids_starts_its_own_story(self):
         found, places = notes({'1400000': {'step': 3, 'type': 1}, '1400001': {'step': 5, 'type': 1}})
         self.assertEqual(found, {})
@@ -100,6 +120,20 @@ class EndingCheckTests(unittest.TestCase):
 
     def write(self, name, rows):
         (self.cfgs / (name + '.json')).write_text(json.dumps(rows, ensure_ascii=False), encoding='utf-8')
+
+    def test_an_option_asks_the_question_and_leads_to_one_of_two_parts(self):
+        """Conditions on the parts themselves leave the second one unreachable: nothing leads to it."""
+        part = lambda ident, title, *cond, **more: {str(ident): {'id': ident, 'title': title, 'desc': title, 'step': 0, 'type': 1, 'cond': [list(c) for c in cond], **more}}
+        clever, slow = [4, 1, 2, 600], [4, 2, 2, 600]
+        self.write('EndingPartCfg', {**part(1500000, '第三张桌子', step=5, options=[1500900]), **part(1600000, '新招牌', [200, 7, 1500900], clever), **part(1700000, '转让启事', [200, 7, 1500900], slow)})
+        self.write('EndingOptionCfg', {'1500900': {'id': 1500900, 'txt': '接过来', 'part': 1600000}})
+        author = studio_author.Author.around(self.store)
+        with patch.object(self.store, 'catalog_rows', lambda name, catalog=None: ORIGINAL if name == 'EndingPartCfg' else {}):
+            fix = next(p['fix'] for p in author.check(self.mod)['problems'] if p.get('id') == 1700000)
+            author.save_records(self.mod, json.loads(fix.removeprefix('save_records '))['set'])
+            option, parts = json.loads((self.cfgs / 'EndingOptionCfg.json').read_text('utf-8'))['1500900'], json.loads((self.cfgs / 'EndingPartCfg.json').read_text('utf-8'))
+            self.assertEqual((option['cond'], option['part'], option['part2'], [parts[k]['cond'] for k in ('1600000', '1700000')]), ([clever], 1600000, 1700000, [[], []]))
+            self.assertFalse([p for p in author.check(self.mod)['problems'] if p.get('id') in (1600000, 1700000)])
 
     def test_check_reads_saved_parts_options_and_unsaved_rows(self):
         self.write('EndingPartCfg', {'1490563': {'id': 1490563, 'step': 0, 'type': 0}, '1500000': {'id': 1500000, 'step': 0, 'type': 0}})

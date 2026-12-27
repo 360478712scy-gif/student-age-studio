@@ -2,7 +2,8 @@
 
 An outline lives beside the mod (StudentAgeStudio/outlines.json), so the author can read, reorder and rewrite it in the
 editor, and whoever writes the chapters later works from the version the author agreed to. A chapter uses the same
-fields as create_events. Once it is written it carries the number of its event.
+fields as create_events. Once it is written it carries the number of its event (`link`); `marks` are the paragraphs of its
+plot the author has ticked off beside the writing page, each with the line it begins in. Both are the editor's own business.
 
 {id: {title, state, premise, tone, people, rules, events, next?}} — `next` is a changed version of a confirmed outline
 that waits for the author's yes; until then the confirmed one stays in force.
@@ -17,6 +18,8 @@ TEXT = {'key': 40, 'title': 200, 'when': 40, 'plot': 200000, 'gains': 200000, 's
 ANY = ('who', 'place', 'time', 'after', 'after_option', 'not_after', 'condition', 'chance', 'times', 'action', 'item', 'state_id', 'target', 'then', 'original')
 TRIGGER = ('when', 'who', 'place', 'time', 'after', 'after_option', 'not_after', 'condition', 'chance', 'times', 'action', 'item', 'state_id', 'target')
 HEAD = {'title': 200, 'premise': 200000, 'tone': 200000}
+OWN = ('link', 'marks')  # an outline reads the same with or without them
+READ_ONLY = ('written_as', 'differs', 'condition_says', 'time_says')  # what get_outline adds: it may come back and means nothing then
 EMPTY = (None, '', [], {})
 
 
@@ -35,7 +38,17 @@ def _plain(value, depth=0):
 
 def _choice(value):
     value = value if isinstance(value, dict) else {'text': value}
+    value = {**value, 'to': value['to'][0]} if isinstance(value.get('to'), list) and len(value['to']) == 1 else value
     return {k: _text(value.get(k), n) for k, n in (('key', 40), ('text', 2000), ('leads', 200000), ('to', 80)) if value.get(k) not in EMPTY}
+
+
+def _marks(value):
+    """[{key, text of the paragraph, at: its place, line: the dialogue it begins in, say: what that line said}]"""
+    out, whole = {}, lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+    for m in value if isinstance(value, list) else ():
+        if isinstance(m, dict) and _text(m.get('text'), 1) and _text(m.get('key'), 40):
+            out.setdefault(_text(m['key'], 40), {'key': _text(m['key'], 40), 'text': _text(m['text'], 200000), **{k: int(m[k]) for k in ('at', 'line') if whole(m.get(k))}, **({'say': _text(m['say'], 80)} if m.get('say') else {})})
+    return list(out.values())[:2000]
 
 
 def chapter(value, taken=()):
@@ -43,12 +56,16 @@ def chapter(value, taken=()):
     value = value if isinstance(value, dict) else {'title': value}
     out = {k: _text(value.get(k), n) for k, n in TEXT.items() if value.get(k) not in EMPTY}
     out.update({k: _plain(value[k]) for k in ANY if value.get(k) not in EMPTY})
+    out.update({'then': out['then'][0]} if isinstance(out.get('then'), list) and len(out['then']) == 1 else {})
     choices = [c for c in map(_choice, value.get('choices') or [] if isinstance(value.get('choices'), list) else []) if c]
     if choices:
         out['choices'] = choices[:60]
     link = value.get('link')
     if isinstance(link, (int, float)) and link > 0:
         out['link'] = int(link)
+    marks = _marks(value.get('marks'))
+    if marks:
+        out['marks'] = marks
     key, n = re.sub(r'[\s.，,]+', '-', out.get('key') or '') or 'c1', 1
     while key in taken:
         n += 1
@@ -69,8 +86,10 @@ def clean(row, ident=0):
            'rules': [_text(r, 200000) for r in (row.get('rules') if isinstance(row.get('rules'), list) else [])][:600], 'events': events[:2000]}  # an empty line stays: somebody is about to write in it
     out['title'] = out['title'] or '未命名大纲'
     out['order'] = row.get('order') if isinstance(row.get('order'), (int, float)) and not isinstance(row.get('order'), bool) else int(ident or 0)
+    if row.get('helped'):  # an assistant has worked on it: only then the author is asked to agree to it
+        out['helped'] = True
     if isinstance(row.get('next'), dict):
-        out['next'] = {k: v for k, v in clean({**row['next'], 'next': None}).items() if k not in ('state', 'order')}
+        out['next'] = {k: v for k, v in clean({**row['next'], 'next': None}).items() if k not in ('state', 'order', 'helped')}
     return out
 
 
@@ -85,11 +104,10 @@ def patched(row, given):
     events = {e['key']: e for e in row.get('events') or []}
     if given.get('events') is not None:
         if given.get('whole'):
-            links = {k: e.get('link') for k, e in events.items()}
-            events = {}
+            was, events = events, {}
             for value in given['events']:
-                one = chapter(value, events)
-                events[one['key']] = {**({'link': links[one['key']]} if links.get(one['key']) else {}), **one}
+                one = chapter(value, events)  # what has been written meanwhile counts, not what had been when this version was made
+                events[one['key']] = {**{k: v for k, v in one.items() if k not in OWN}, **{k: was[one['key']][k] for k in OWN if was[one['key']].get(k)}} if one['key'] in was else one
         else:
             for value in given['events']:
                 key = str((value if isinstance(value, dict) else {}).get('key') or '')
@@ -112,7 +130,7 @@ def changes(before, after):
     out += [{'key': k, 'title': e.get('title', ''), 'what': '新增'} for k, e in new.items() if k not in old]
     out += [{'key': k, 'title': e.get('title', ''), 'what': '移除'} for k, e in old.items() if k not in new]
     for key in [k for k in new if k in old]:
-        fields = [f for f in {**old[key], **new[key]} if f != 'link' and old[key].get(f) != new[key].get(f)]
+        fields = [f for f in {**old[key], **new[key]} if f not in OWN and old[key].get(f) != new[key].get(f)]
         if fields:
             out.append({'key': key, 'title': new[key].get('title', ''), 'what': '修改', 'fields': fields})
     if [k for k in old if k in new] != [k for k in new if k in old]:
@@ -125,7 +143,7 @@ def told(row, keys=None, doc=None):
     """An outline as the assistant reads it: only what is filled in, and which event a chapter has become."""
     events, there = [e for e in row.get('events') or [] if keys is None or e['key'] in keys], (lambda e: written(doc, e)) if doc else (lambda e: e.get('link'))
     row = {**row, 'rules': [r for r in row.get('rules') or [] if r]}
-    return {**{k: row[k] for k in ('title', 'state', 'premise', 'tone', 'people', 'rules') if row.get(k) not in EMPTY}, 'events': [{**{k: v for k, v in e.items() if k != 'link'}, **({'written_as': there(e)} if there(e) else {})} for e in events]}
+    return {**{k: row[k] for k in ('title', 'state', 'premise', 'tone', 'people', 'rules') if row.get(k) not in EMPTY}, 'events': [{**{k: v for k, v in e.items() if k not in OWN}, **({'written_as': there(e)} if there(e) else {})} for e in events]}
 
 
 # ── the outlines of one mod ──
@@ -153,6 +171,11 @@ def written(doc, e):
     return int(original) if str(original or '').isdigit() and str(original) in doc['_own'].get('events', ()) else 0
 
 
+def orphaned(author, pid, events):
+    """In words, the chapters whose events are being deleted."""
+    return [f'大纲《{r["title"]}》中的“{e.get("title")}”一章仍在，会显示为尚未编写。不再需要时用 save_outline 写 outline={k}、remove=["{e["key"]}"]。' for k, r in rows(author, pid).items() for e in r['events'] if e.get('link') in events]
+
+
 def brief(key, row, doc):
     done = sum(1 for e in row['events'] if written(doc, e))
     return {'id': int(key), 'title': row['title'], 'state': row['state'], 'chapters': len(row['events']), 'written': done, **({'waiting': True} if row.get('next') else {})}
@@ -166,22 +189,404 @@ def get(author, mod, outline=None):
     if key is None:
         return {'outlines': [brief(k, r, doc) for k, r in sorted(found.items(), key=lambda x: x[1]['order'])], **({} if found else {'note': '本模组还没有大纲。'})}
     row = found[key]
-    return {**brief(key, row, doc), **told(row, doc=doc), **({'waiting': changes(row, row['next'])} if row.get('next') else {})}
+    out = {**brief(key, row, doc), **told(row, doc=doc), **({'waiting': changes(row, row['next'])} if row.get('next') else {})}
+    plan = called(author, doc, found, key)
+    (apart_, around), say = _all_apart(author, project, doc, key, found, plan), _words(author, project['id'], plan)
+    for e in out['events']:
+        e.update({k: v for k, v in say(e).items() if v})
+        if apart_.get(e['key']):
+            e['differs'] = apart_[e['key']]
+    done = any(e.get('written_as') for e in out['events'])
+    return {**out, **({'differs': around} if around else {}), **({'note': ('differs 为写成的剧情与大纲不同的设置、选项与先后。以大纲为准时用 update_event、order_events 改事件；以事件为准时用 save_outline 写 from_events=true，一次更新全部章。' if around or any(apart_.values()) else '') + 'differs 不比较剧情梗概（plot、leads）与台词是否一致，需要读过事件后判断。'} if done else {})}
+
+
+def _words(author, pid, plan):
+    """What the numbers in a chapter say: its conditions and rounds in words."""
+    from studio_agent import AgentError, Draft
+    from studio_logic import logic, span_text, time_rows
+    story, numbers, picks_ = plan
+    names, draft = author.names(pid, story), Draft({'id': pid}, dict(story))
+    know = lambda value, label: numbers[str(value).strip()] if str(value).strip() in numbers else author._event_id(story, value, label)
+
+    def say(e):
+        out, time = {}, e.get('time')
+        try:
+            out['condition_says'] = [logic().say('condition', c, names[0]) for c in author._demands(draft, {'condition': e.get('condition')}, names, know, picks_, '')]
+            out['time_says'] = span_text(time_rows(time)) if isinstance(time, dict) and any(isinstance(time.get(k), int) for k in ('from', 'to', 'round')) else ''
+        except AgentError:  # the check of the outline says what is wrong with it
+            pass
+        return out
+    return say
+
+
+def _all_apart(author, project, doc, key, found, plan=None):
+    """({chapter: [where its event is another one than planned]}, [where the storyline as a whole is])."""
+    from studio_agent import Draft
+    draft, plan = Draft(project, {**doc}), plan or called(author, doc, found, key)
+    return {e['key']: apart(author, draft, e, written(doc, e), found, plan=plan) for e in found[key]['events'] if written(doc, e) and e.get('original') in EMPTY}, _around(author, doc, project['id'], key, found)
+
+
+def _bare(text):
+    """“去看看” and “去看看。” are one choice."""
+    return re.sub(r'<[^>]*>|[\W_]+', '', str(text or '')) or str(text or '').strip()
+
+
+def called(author, doc, found, at, fresh=None, options=None):
+    """How the chapters of one outline stand in the game: (the story, {key or title: event}, {“chapter.choice”: option}). A chapter that is no
+    event yet and a choice the dialogue does not offer have a stand-in there, so that whatever hangs on them can be compared and named.
+    `fresh`, `options`: {key: event} and {“key.choice”: option} of chapters that are being written in this very call."""
+    from studio_agent import choices
+    story, numbers, picks_ = {**doc, **{k: dict(doc[k]) for k in ('events', 'talks', 'options')}}, {}, {}
+
+    def stand_in(table, base, row):
+        ident = base + len(story[table])
+        story[table][str(ident)] = {'id': ident, **row}
+        return ident
+    for k in [*[k for k in found if k != at], *[k for k in found if k == at]]:  # its own come last: every outline counts its chapters from c1
+        for e in found[k]['events']:
+            name, event = e.get('title') or e['key'], (fresh or {}).get(e['key'], 0) if k == at else 0
+            event = event or stands_for(doc, e)
+            if k == at:
+                seen = doc if str(event) in doc['events'] else author._native(doc, event) if e.get('choices') and str(event) in author.store.catalog_rows('EvtCfg') else {}
+                there = {_bare((seen['options'].get(str(o)) or {}).get('content')): o for t in author._chain(seen, event) for o in choices(seen['talks'][str(t)])} if e.get('choices') and seen else {}
+                late = not event
+                event = event or stand_in('events', 15 * 10 ** 8, {'title': f'{name}（尚未写成事件）', 'condition': [], 'talkId': [stand_in('talks', 2 * 10 ** 9, {'content': f'“{name}”的开头', 'roleIds': []})]})
+                for n, c in enumerate(e.get('choices') or [], 1):
+                    spelled = f"{e['key']}.{c.get('key') or n}"
+                    o = (options or {}).get(spelled) or there.get(_bare(c.get('text'))) or stand_in('options', 10 ** 9, {'content': f'{name}.{c.get("text") or ""}（{"尚未写成事件" if late else "对话中没有"}）', 'talkId': [stand_in('talks', 2 * 10 ** 9, {'content': f'“{c.get("text") or ""}”之后', 'roleIds': []})]})
+                    picks_.update({f'{head}.{tail}': o for head in (e['key'], e.get('title')) if head for tail in (c.get('text'), c.get('key') or str(n)) if tail})
+            numbers.update({w: event for w in (e['key'], e.get('title')) if w and event})
+    return story, numbers, picks_
+
+
+def sentence(chapter, found):
+    return f'“{chapter.get("title") or chapter["key"]}”与大纲不同：' + '；'.join(text for _, text in found) + '。'
+
+
+def apart(author, draft, chapter, event, found, plan=None):
+    """Where a written chapter is not what the outline says, in one sentence for the assistant."""
+    out = differing(author, draft, chapter, event, found, plan)
+    return [sentence(chapter, out)] if out else []
+
+
+def differing(author, draft, chapter, event, found, plan=None):
+    """[(which setting, what differs in words)]: its title, its settings, its choices and where they lead, what it gives. `extra`: what only the
+    event has. `plan`: what `called` has found out about the outline of this chapter."""
+    import studio_plot
+    from studio_agent import NOTHING, AgentError, Draft, choices
+    from studio_author import WHEN, listed
+    from studio_logic import ALWAYS, chance, is_time, kind_text, logic, span_text, when
+    doc, row = draft.doc, draft.doc['events'].get(str(event))
+    if not row:
+        return []
+    at = next((k for same_ in (lambda e: e is chapter, lambda e: e == chapter) for k, r in found.items() if any(map(same_, r['events']))), None)
+    story, numbers, picks_ = plan or called(author, doc, found, at, {chapter['key']: event})
+    trial, names, out = Draft(draft.project, dict(story)), author.names(draft.id, story), []
+    name, say = names[0], lambda rows_: '、'.join(logic().say('condition', c, names[0]) for c in rows_)
+    know = lambda value, label: numbers[str(value).strip()] if str(value).strip() in numbers else author._event_id(story, value, label)
+
+    def read(work):
+        """What an unfinished outline does not say clearly is told by its own check."""
+        try:
+            return work()
+        except AgentError:
+            return None
+    given = {k: chapter[k] for k in TRIGGER if chapter.get(k) not in EMPTY}
+    if chapter.get('title') and str(row.get('title') or '').strip() not in ('', chapter['title'].strip()):
+        out.append(('title', f'标题：大纲为“{chapter["title"]}”，事件为“{row["title"]}”'))
+    # when, about whom, where
+    kind, code, npc = given.get('when'), int(row.get('type') or 0), int(row.get('npc') or 0)
+    led, place = not code and studio_plot.led(doc, event), code - 900 if 900 < code < 1000 else code - 800 if 800 < code < 900 else int(row.get('mapId') or 0)
+    if kind in WHEN and kind_text({'type': WHEN[kind][0] + (code % 100 if WHEN[kind][0] in (800, 900) else 0)}) != kind_text(row):
+        out.append(('when', f'触发时机：大纲为“{kind}”，事件为“{"由其他剧情引出" if led else kind_text(row)}”'))
+    elif kind == '由其他剧情引出' and not led:
+        out.append(('led', '触发时机：大纲为“由其他剧情引出”，目前没有剧情引出该事件'))
+    elif kind == '新回合开始时' and led:
+        out.append(('led', '触发时机：大纲为“新回合开始时”，事件由其他剧情引出'))
+    needs = (WHEN.get(kind_text(row)) or (0, None))[1]
+    if kind in WHEN and WHEN[kind][0] in (code, 800, 900) and needs in ('action', 'item', 'state', 'object', 'club'):
+        label, table = {'action': ('行动', 'ActionCfg'), 'item': ('物品', 'ItemCfg / BookCfg'), 'state': ('状态', 'PersonStateCfg')}.get(needs, ('对象', ''))
+        action = given.get('action')
+        want = read(lambda: author._named(draft.id, 'ActionCfg', action.get('action') if isinstance(action, dict) else action, '行动') if needs == 'action' else author._object(trial, kind, given)[1])
+        have = [r['id'] for _, r, _ in studio_plot.actions(author, draft.id, doc, event)] if needs == 'action' else [npc]
+        if want and want not in have:
+            out.append(('about', f'{label}：大纲为“{name(table, want) if table else want}”，事件为“{"、".join(str(name(table, v) if table else v) for v in have) or "未设置"}”'))
+    elif given.get('who') not in EMPTY:
+        want = read(lambda: author._speaker(story, given['who']))
+        if want and want > 0 and want != npc:
+            out.append(('who', f'人物：大纲为“{name("PersonCfg", want)}”，事件' + (f'为“{name("PersonCfg", npc)}”' if npc else '没有写')))
+    elif npc and needs in (None, 'person', 'place'):
+        out.append(('extra', f'人物：大纲没有写，事件为“{name("PersonCfg", npc)}”'))
+    want = read(lambda: author._place(draft.id, given.get('place'))) if code not in (22, 70, 71) else place
+    if want and want != place:
+        out.append(('place', f'地点：大纲为“{name("MapCfg", want)}”，事件' + (f'为“{name("MapCfg", place)}”' if place else '没有写')))
+    elif want == 0 and place and given.get('place') in EMPTY:
+        out.append(('extra', f'地点：大纲没有写，事件为“{name("MapCfg", place)}”'))
+    # what it waits for
+    more_ = given.get('condition') if isinstance(given.get('condition'), list) else []
+    parts = [{'time': given.get('time')}, *({k: [v]} for k in ('after', 'not_after', 'after_option') for v in listed(given.get(k))), *({'condition': [c]} for c in (more_ if any(isinstance(c, list) for c in more_) else [more_] if more_ else []))]
+    theirs = [c for part in parts for c in read(lambda: author._demands(trial, {**part, 'who': given.get('who')}, names, know, picks_, '')) or []]
+    mine = [c for c in row.get('condition') or [] if isinstance(c, list) and c]
+    if when(mine)[0] != when(theirs)[0]:
+        spans = [span_text(rows_) or '不限' for rows_ in (theirs, mine)]
+        spans = spans if spans[0] != spans[1] else [say([c for c in rows_ if is_time(c)]) or '不限' for rows_ in (theirs, mine)]  # the same years, with and without the holidays
+        out.append(('time', f'时间：大纲为{spans[0]}，事件为{spans[1]}'))
+    own = [e for r in ([found[at]] if at else []) for e in r['events']]  # what other chapters say about the way here: `then` and `to`
+    here = {w for w in (chapter['key'], chapter.get('title')) if w}
+    options_ = {picks_.get(f"{e['key']}.{c.get('key') or n}") for e in own for n, c in enumerate(e.get('choices') or [], 1) if c.get('to') in here}
+    ways = {numbers.get(e['key']) for e in own if any(t in here for t in _many(e.get('then')) if isinstance(t, str)) or any(c.get('to') in here for c in e.get('choices') or [])}
+    alike = lambda c: (tuple(c[:2]), frozenset(c[2:])) if c[0] == 3 else tuple(c)
+    rest = lambda rows_, than: [c for c in rows_ if not is_time(c) and c != ALWAYS and not studio_plot.luck(c) and not (code == 60 and c == [8, 1, npc]) and alike(c) not in {alike(x) for x in than}]
+    behind = set(studio_plot.direct(doc, event))
+    lack = [c for c in rest(theirs, mine) if not ((a := studio_plot.asked(c)) and a[:2] == (1, True) and set(a[2]) & behind)]  # whoever waits for a choice in it waits for the event as well
+    more = [c for c in rest(mine, theirs) if not ((a := studio_plot.asked(c)) and a[1] and set(a[2]) <= {1: ways, 2: options_}.get(a[0], set()))]
+    for label, fits in (('前置', studio_plot.asked), ('好感', studio_plot.favor), ('条件', lambda c: not studio_plot.asked(c) and not studio_plot.favor(c))):
+        less, plus = list(filter(fits, lack)), list(filter(fits, more))
+        if less:
+            instead = [c for c in filter(fits, rest(mine, theirs))]
+            out.append(('condition', f'{label}：大纲为{say(less)}，事件' + (f'为{say(instead)}' if instead else '没有这一项')))
+        elif plus:
+            out.append(('extra', f'{label}：事件多出{say(plus)}'))
+    share, odds = read(lambda: chance(given['chance'])) if 'chance' in given else None, studio_plot.odds(row)
+    if share is not None and abs(share - odds) > 1e-6:
+        out.append(('chance', f'概率：大纲为 {share * 100:g}%，事件为 {odds * 100:g}%'))
+    elif 'chance' not in given and odds < 1:
+        out.append(('extra', f'概率：大纲没有写，事件为 {odds * 100:g}%'))
+    turns, has = read(lambda: author._times(given['times'])) if 'times' in given else None, row.get('maxcount')
+    spelled = lambda n: '不限' if isinstance(n, int) and n >= 9999 else n
+    if turns and turns != has:
+        out.append(('times', f'次数：大纲为 {spelled(turns)}，事件为 {spelled(has)}'))
+    elif 'times' not in given and isinstance(has, int) and has > 1:
+        out.append(('extra', f'次数：大纲没有写，事件为 {spelled(has)}'))
+    # its choices, and what comes after it
+    chain = author._chain(doc, event)
+    asks = {o: t for t in chain for o in choices(doc['talks'][str(t)])}
+    offered, wanted = {o: doc['options'].get(str(o)) or {} for o in asks}, [c for c in chapter.get('choices') or [] if c.get('text')]
+    known, texts = {_bare(c['text']) for c in wanted}, {_bare(r.get('content')) for r in offered.values()}
+    lost, spot = [c['text'] for c in wanted if _bare(c['text']) not in texts], {asks[o] for o, r in offered.items() if _bare(r.get('content')) in known}
+    new = [str(r.get('content') or o) for o, r in offered.items() if _bare(r.get('content')) not in known and (not wanted or asks[o] in spot or not spot)]
+    quote = lambda texts_: '“' + '”“'.join(texts_[:6]) + '”'
+    if lost and chain:
+        out.append(('choices', f'选项：对话中没有大纲写明的{quote(lost)}' + (f'，另有{quote(new)}' if new else '')))
+    elif new:
+        out.append(('extra', f'选项：大纲没有写，对话中有{quote(new)}'))
+    onward, real = studio_plot.next_ones(author, doc, event) if chain else [], lambda n: n and str(n) in doc['events']
+    after = read(lambda: know(_many(chapter['then'])[0], '')) if chapter.get('then') not in (*NOTHING, []) else 0
+    if real(after) and after not in onward:
+        out.append(('then', f'结束后：大纲接着播放“{name("EvtCfg", after)}”，事件没有接上'))
+    for e in own:  # said where it can be put right: at the event the choice of an earlier one should lead to
+        for n, c in enumerate(e.get('choices') or [], 1):
+            option = picks_.get(f"{e['key']}.{c.get('key') or n}")
+            if c.get('to') in here and str(option) in doc['options'] and not _goes(author, doc, option, event):
+                out.append(('leads', f'前置：大纲中由“{e.get("title") or e["key"]}”的选项“{c.get("text") or ""}”引出，事件没有等待这个选项'))
+    loose = [t for t in onward if t != after and t not in {numbers.get(str(c.get('to') or '').strip()) for c in chapter.get('choices') or []}]
+    if loose:
+        out.append(('extra', f'结束后：大纲没有写，事件接着播放{quote([name("EvtCfg", t) for t in loose])}'))
+    gives = [e for r in [*[doc['talks'][str(t)] for t in chain], *offered.values()] for f in ('effect', 'effect2') for e in r.get(f) or [] if isinstance(e, list) and len(e) > 3 and e[:2] in ([20, 1], [1, 1], [1, 22])]
+    wanted = {int(re.sub(r'[＋+\s]', '', v).replace('−', '-')) for v in re.findall(r'好感\s*([+＋−-]\s*\d+)', chapter.get('gains') or '')}
+    short = sorted(v for v in wanted if v not in {e[3] for e in gives if e[:2] == [20, 1]})
+    if short:
+        out.append(('gains', '收获：大纲写有好感 ' + '、'.join(f'{v:+d}' for v in short) + '，对话的效果中没有'))
+    elif (chapter.get('gains') or '').strip().rstrip('。') == '无' and gives:
+        out.append(('gains', f'收获：大纲写的是“无”，对话中有{"、".join(dict.fromkeys(logic().say("effect", e, name) for e in gives[:4]))}'))
+    return out
+
+
+def _goes(author, doc, option, target):
+    """Whether an event comes because this option was chosen: it waits for it, for a line only heard behind it, or is brought up there."""
+    import studio_plot
+    from studio_agent import choices, ids
+    way = lambda o: set(author._walk(doc, [t for f in ('talkId', 'talkId2') for t in ids((doc['options'].get(str(o)) or {}).get(f))]))
+    beside = next((choices(r) for r in doc['talks'].values() if option in choices(r)), ())
+    lines = way(option) - {t for o in beside if o != option for t in way(o)}
+    waits = [a for c in doc['events'][str(target)].get('condition') or [] for a in [studio_plot.asked(c)] if a and a[1]]
+    row = {'talks': {str(t): doc['talks'][str(t)] for t in lines}, 'options': {str(option): doc['options'][str(option)]}}
+    return any(a[0] == 2 and option in a[2] or a[0] in (3, 30) and lines & set(a[2]) for a in waits) or bool(studio_plot.lit(row, target))
+
+
+def _around(author, doc, pid, key, found):
+    """Where a storyline as a whole is not what its outline says: another order, events without a chapter, chapters that have not been told their event."""
+    from studio_agent import ids
+    row, out, quote = found[key], [], lambda events: '、'.join(f'“{doc["events"][str(n)].get("title") or n}”' for n in events)
+    mine, taken = [n for e in row['events'] for n in [written(doc, e)] if n], {written(doc, e) for r in found.values() for e in r['events']}
+    line, stands = shelf(author, pid, doc, row), {n: f.get('name') for f in author._side(pid, 'EventFolderCfg').values() for n in ids(f.get('events'))}
+    if any(stands.get(n) == line for n in mine):
+        out += [f'“{doc["events"][str(n)].get("title") or n}”（{n}）不在剧情线“{line}”中' + (f'，目前在“{stands[n]}”' if n in stands else '') + '。用 organize_events 归入。' for n in mine if stands.get(n) != line]
+    for f in author._side(pid, 'EventFolderCfg').values():
+        there = [n for n in ids(f.get('events')) if str(n) in doc['events']]
+        inside = [n for n in there if n in mine]
+        if f.get('name') != row['title'] and (2 * len(inside) < max(len(there), 1) or any(r['title'] == f.get('name') for r in found.values())):
+            continue
+        if inside != [n for n in mine if n in inside]:
+            out.append(f'先后：大纲为{quote([n for n in mine if n in inside])}，剧情线“{f.get("name")}”中为{quote(inside)}。')
+        bare = {str(e.get('title') or '').strip(): e['key'] for e in row['events'] if not written(doc, e) and e.get('original') in EMPTY}
+        for n in [n for n in there if n not in taken]:
+            title = str(doc['events'][str(n)].get('title') or '').strip()
+            out.append(f'“{title}”一章尚未对应到剧情线中的同名事件（{n}）。用 save_outline 写 events={json.dumps([{"key": bare[title], "link": n}], ensure_ascii=False)}。' if bare.get(title) else f'剧情线“{f.get("name")}”中的“{title or n}”（{n}）不在大纲中。应当列入时用 save_outline 加一章，写 link={n}。')
+    return out
+
+
+# ── an outline that follows what has been written ──
+SCRIPT, SCRIPTS = 900, 9000  # letters of dialogue shown beside one chapter, and beside all of them
+
+
+def _span_as_written(rows_):
+    """(the time as a chapter says it, the rows about time it has no word for)."""
+    from studio_logic import GRADES, grade_of, when
+    seasons, holidays = {1: '春', 2: '夏', 3: '秋', 4: '冬', 5: '寒假', 6: '暑假'}, [c for c in rows_ if c[:2] == [2, 8]]
+    dates = [c for c in rows_ if c not in holidays]
+    rounds = when(dates)[0]
+    if not dates or not rounds or len(rounds) == 61:
+        return None, holidays
+    if len(dates) == 1 and dates[0][:2] == [2, 3] and dates[0][3] in seasons:
+        return {'year': dates[0][2], 'season': seasons[dates[0][3]]}, holidays
+    first, last = grade_of(rounds[0]), grade_of(rounds[-1])
+    if all(c[:2] == [1, 12] for c in dates) and rounds == [r for r in range(1, 62) if first <= grade_of(r) <= last]:
+        return {'grade': [GRADES[first], GRADES[last]] if first != last else GRADES[first]}, holidays
+    if rounds == list(range(rounds[0], rounds[-1] + 1)):
+        return {'from': rounds[0], 'to': rounds[-1]}, holidays
+    return None, rows_
+
+
+def _as_written(author, doc, pid, event, e, keys, options):
+    """The settings of a chapter as its event has them. `keys` {event: chapter}, `options` {option: “chapter.choice”} name what belongs to the same outline."""
+    import studio_plot
+    from studio_logic import ALWAYS, WHEN, is_time, kind_text
+    row, name = doc['events'][str(event)], author.names(pid, doc)[0]
+    code, npc, out = int(row.get('type') or 0), int(row.get('npc') or 0), {'title': str(row.get('title') or '').strip() or e.get('title')}
+    kind = '由其他剧情引出' if not code and studio_plot.led(doc, event) else kind_text(row)
+    if kind in WHEN:
+        out['when'] = kind
+    if (WHEN.get(kind) or (0, None))[1] in (None, 'person', 'place'):
+        out['who'] = author._person_name(doc, npc) if npc > 0 else None
+    place = code - 900 if 900 < code < 1000 else code - 800 if 800 < code < 900 else int(row.get('mapId') or 0)
+    out['place'] = name('MapCfg', place) if place else None
+    terms = [[int(v) if isinstance(v, float) and v == int(v) else v for v in c] for c in row.get('condition') or [] if isinstance(c, list) and c and c != ALWAYS and not studio_plot.luck(c) and not (code == 60 and c[:3] == [8, 1, npc])]
+    out['time'], undated = _span_as_written([c for c in terms if is_time(c)])
+    rest = []
+    called_ = lambda n: keys.get(n) or (doc['events'].get(str(n)) or {}).get('title') or n
+    waits = {'after': [], 'not_after': [], 'after_option': []}
+    for c in [c for c in terms if not is_time(c)]:
+        ask = studio_plot.asked(c)
+        if ask and ask[0] == 1:
+            found = [called_(n) for n in ask[2]]
+            waits['after' if ask[1] else 'not_after'] += [found if len(found) > 1 else found[0]]
+        elif ask and ask[:2] == (2, True) and len(ask[2]) == 1 and ask[2][0] in options:
+            waits['after_option'].append(options[ask[2][0]])
+        else:
+            rest.append(c)
+    out.update({k: (v[0] if len(v) == 1 and not isinstance(v[0], list) else v) if v else None for k, v in waits.items()}, condition=[*rest, *undated] or None)
+    share, turns = studio_plot.odds(row), row.get('maxcount')
+    out['chance'] = share if share < 1 else None
+    out['times'] = None if not isinstance(turns, int) or turns < 2 else '不限' if turns >= 9999 else turns
+    return out
+
+
+def _choices_as_written(doc, chain, e):
+    """The choices of a chapter with the words the dialogue has now; what the outline says about where they lead stays. Returns (choices, texts that are gone)."""
+    from studio_agent import choices
+    asks = {o: t for t in chain for o in choices(doc['talks'][str(t)])}
+    text = {o: str((doc['options'].get(str(o)) or {}).get('content') or '').strip() for o in asks}
+    said, taken = {}, set()
+    for n, c in enumerate(e.get('choices') or []):
+        hit = next((o for o in asks if o not in taken and _bare(text[o]) == _bare(c.get('text'))), None)
+        if hit:
+            said[n] = hit
+            taken.add(hit)
+    spot = {asks[o] for o in taken}
+    left = [o for o in asks if o not in taken and (not spot or asks[o] in spot)]
+    out, gone = [], []
+    for n, c in enumerate(e.get('choices') or []):
+        o = said.get(n) or (left.pop(0) if left else None)
+        if o:
+            out.append({**c, 'text': text[o]})
+        else:
+            gone.append(c.get('text') or c.get('key') or '')
+    return [*out, *({'text': text[o]} for o in left)], gone
+
+
+def followed(author, pid, given, ident):
+    """`from_events`: the chapters (all that are written, or those named by key) say what their events say now, in the order of the storyline, and
+    events of the storyline without a chapter get one. What is given beside it counts more. Returns (what to save, what was gone from the dialogue)."""
+    from studio_agent import AgentError, choices, ids
+    wanted = given.get('from_events')
+    if wanted in (*EMPTY, False):
+        return {k: v for k, v in given.items() if k != 'from_events'}, []
+    doc, found = author._load(pid)[1], rows(author, pid)
+    at = pick(found, ident if ident not in EMPTY else None)
+    if at is None:
+        raise AgentError('from_events 用于已有的大纲，请在 outline 中写明编号或标题。', code='bad_argument')
+    base = found[at]
+    row = patched({**base, **base['next']}, {'events': [], 'remove': given.get('remove') or []}) if base.get('next') else patched(base, {'events': [], 'remove': given.get('remove') or []})
+    only, mine = None if wanted is True else [str(k) for k in _many(wanted)], {e['key']: e for e in row['events']}
+    strange = [k for k in only or [] if k not in mine]
+    if strange:
+        raise AgentError(f'大纲中没有 key 为“{"、".join(strange)}”的章。现有：{"、".join(mine)}。', code='bad_argument')
+    keys, taken = {written(doc, e): e['key'] for e in row['events'] if written(doc, e)}, {written(doc, e) for r in found.values() for e in r['events']}
+    line = next((ids(f.get('events')) for f in author._side(pid, 'EventFolderCfg').values() if f.get('name') == shelf(author, pid, doc, row)), [])
+    line = [n for n in line if str(n) in doc['events'] and author._own(doc, 'events', n)]
+    if only is None:
+        for n in [n for n in line if n not in taken]:
+            key = next(k for i in range(1, 1000) for k in [f'c{i}'] if k not in mine and k not in keys.values())
+            mine[key], keys[n] = {'key': key, 'link': n}, key
+    chains = {n: author._chain(doc, n) for n in keys}
+    options = {o: f'{keys[n]}.{c.get("key") or i}' for n in keys for texts in [{_bare((doc['options'].get(str(o)) or {}).get('content')): o for t in chains[n] for o in choices(doc['talks'][str(t)])}] for i, c in enumerate(_choices_as_written(doc, chains[n], mine[keys[n]])[0], 1) for o in [texts.get(_bare(c['text']))] if o}
+    own, gone = {str(e.get('key')): e for e in given.get('events') or [] if isinstance(e, dict)}, []
+    events = []
+    for n, key in keys.items():
+        if only is not None and key not in only:
+            continue
+        e = mine[key]
+        picks_, lost = _choices_as_written(doc, chains[n], e)
+        new = {'key': key, 'link': n, **_as_written(author, doc, pid, n, e, keys, options), 'choices': picks_ or None}
+        gone += [f'“{new["title"]}”的选项“{w}”已不在对话中，从大纲去掉。' for w in lost]
+        events.append({**new, **own.pop(key, {})})
+    order = given.get('order')
+    if not order and only is None:
+        stands = {n: i for i, n in enumerate(line)}
+        order = [keys[n] for n in sorted(keys, key=lambda n: stands.get(n, len(line)))]
+        old = [e['key'] for e in row['events']]
+        for i, key in enumerate(old):  # what is not written yet stays behind the chapter it stood behind
+            if key not in order:
+                order.insert(order.index(old[i - 1]) + 1 if i else 0, key)
+    return {**{k: v for k, v in given.items() if k not in ('from_events', 'order')}, 'events': [*events, *own.values()], **({'order': order} if order else {})}, gone
+
+
+def compared(author, doc, row, keys=None):
+    """What each written chapter tells beside the lines of its event: only somebody who reads both can say whether they still fit."""
+    from studio_agent import SEVERAL, choices, ids
+    out, room = [], SCRIPTS
+    for e in row['events']:
+        event = written(doc, e)
+        if not event or e.get('original') not in EMPTY or keys is not None and e['key'] not in keys:
+            continue
+        said = []
+        for t in author._chain(doc, event):
+            line = doc['talks'][str(t)]
+            text = re.sub(r'<[^>]*>|\s+', ' ', str(line.get('content') or '')).strip()
+            if text:
+                said.append(f'{SEVERAL(author._person_name(doc, p) for p in ids(line.get("roleIds")) or [-1])}：{text}' + ''.join(f'【{(doc["options"].get(str(o)) or {}).get("content") or o}】' for o in choices(line)))
+        script = '\n'.join(said)
+        cut = min(SCRIPT, room)
+        room -= min(len(script), cut)
+        out.append({'key': e['key'], 'plot': e.get('plot') or '（未写）', **({'leads': {c.get('text') or '': c.get('leads') or '' for c in e['choices']}} if e.get('choices') else {}), 'script': script if len(script) <= cut else script[:cut] + f'……（共 {len(said)} 句，用 get_event 阅读全文）'})
+    return out
 
 
 def fields(value):
     """A field nobody knows would be lost without a word: name it instead."""
     from studio_agent import AgentError, near
-    known, head = {*TEXT, *ANY, 'choices', 'link', 'written_as'}, {*HEAD, 'people', 'rules', 'events', 'remove', 'order'}
+    known, head = {*TEXT, *ANY, 'favor', 'gender', 'after_line', 'exclude', 'choices', 'link', *READ_ONLY}, {*HEAD, 'people', 'rules', 'events', 'remove', 'order', 'from_events'}
     wrong = sorted(set(value) - head)
     if wrong:
         raise AgentError(f'大纲没有“{"、".join(wrong)}”这一项。' + near(wrong[0], head, 1) + f'可用：{"、".join(sorted(head))}。')
     for n, e in enumerate(value.get('events') or [], 1):
         if not isinstance(e, dict):
             raise AgentError(f'events 第 {n} 项应为对象，至少写 key、title、when 与 plot。')
+        e.pop('storyline', None)  # the outline itself is the storyline
         wrong = sorted(set(e) - known)
         if wrong:
-            raise AgentError(f'第 {n} 章有无法识别的内容“{"、".join(wrong)}”。' + near(wrong[0], known, 1) + f'可用：{"、".join(sorted(known - {"link"}))}。')
+            raise AgentError(f'第 {n} 章有无法识别的内容“{"、".join(wrong)}”。' + near(wrong[0], known, 1) + f'可用：{"、".join(sorted(known - {*READ_ONLY}))}。')
 
 
 def whole(ident, given):
@@ -201,11 +606,79 @@ def whole(ident, given):
     return ident, given
 
 
+def _tied(author, pid, e):
+    """`link` as a number, a title or “无”."""
+    from studio_agent import NOTHING, AgentError
+    if 'link' not in e:
+        return e
+    if e['link'] in NOTHING:
+        return {**e, 'link': None}
+    doc = author._load(pid)[1]
+    event = author._event_id(doc, e['link'], 'link 指向的事件')
+    if not author._own(doc, 'events', event):
+        raise AgentError(f'link 指向的“{e["link"]}”是原版事件。改写原版事件的一章写 original={event}。', code='bad_argument')
+    return {**e, 'link': event}
+
+
+def _spelled(author, pid, e):
+    """Conditions in the words of the tools as rows. What asks for the story keeps its names: a chapter that is no event yet has nothing else."""
+    from studio_agent import AgentError
+    from studio_logic import logic
+    names, out = author.names(pid, author._load(pid)[1]), []
+    for c in e['condition'] if isinstance(e['condition'], list) else [e['condition']]:
+        text = c if isinstance(c, str) else c[0] if isinstance(c, list) and len(c) == 1 and isinstance(c[0], str) else None
+        try:
+            out.append(c if text is None else next((r for r in logic().read('condition', text) if r[0] == 3), None) or author._worded('condition', text, names, 'condition '))
+        except AgentError as error:
+            raise AgentError(f'“{e.get("title") or e.get("key") or ""}”：{error.message}', code='bad_argument') from None
+    return out
+
+
+def usual(author, pid, e):
+    """One chapter in the words the outline page knows: 好感, sex, a line that was heard and unusual times become conditions there."""
+    from studio_agent import AgentError
+    from studio_logic import ANYTIME, time_rows, time_spec, when
+    if isinstance(e, dict) and isinstance(e.get('time'), str) and e['time'].strip():  # “初一” is a school year, not six rounds
+        e = {**e, 'time': None if e['time'].strip() in ANYTIME else time_spec(e['time'])}
+    if isinstance(e, dict) and (isinstance(e.get('condition'), str) or isinstance(e.get('condition'), list) and any(isinstance(c, str) or isinstance(c, list) and len(c) == 1 and isinstance(c[0], str) for c in e['condition'])):
+        e = {**e, 'condition': _spelled(author, pid, e)}
+    page = lambda t: isinstance(t, dict) and bool(t) and set(t) <= {'grade', 'round', 'from', 'to', 'year', 'season'} and all(isinstance(t[k], int) for k in ('round', 'from', 'to') if k in t) and not any(isinstance(t.get(k), list) for k in ('season', 'year'))
+    if not isinstance(e, dict) or not {'favor', 'gender', 'after_line', 'exclude'} & set(e) and (e.get('time') in EMPTY or page(e['time'])):
+        return e
+    e, more, doc = {**e}, [], author._load(pid)[1]
+    try:
+        time = e.get('time')
+        if time not in EMPTY and not page(time):
+            rows_ = time_rows(time)
+            rounds, off = when(rows_)[0], [r for r in rows_ if r[:2] == [2, 8]]
+            bare = {k: v for k, v in time.items() if k != 'holiday'} if isinstance(time, dict) else None
+            e['time'] = bare if page(bare) else {'from': rounds[0], 'to': rounds[-1]} if rounds and rounds == list(range(rounds[0], rounds[-1] + 1)) else {}
+            more += off if e['time'] else rows_
+        for key in ('favor', 'gender', 'after_line'):
+            if e.get(key) not in EMPTY:
+                more += author._demands(author._draft(pid), {key: e[key], 'who': e.get('who')}, author.names(pid, doc), lambda v, label: author._event_id(doc, v, label), {}, '')
+        if e.get('exclude') not in EMPTY:
+            e['not_after'] = [*(e.get('not_after') if isinstance(e.get('not_after'), list) else [e['not_after']] if e.get('not_after') not in EMPTY else []), *(e['exclude'] if isinstance(e['exclude'], list) else [e['exclude']])]
+    except AgentError as error:
+        raise AgentError(f'“{e.get("title") or e.get("key") or ""}”：{error.message}', code='bad_argument') from None
+    for key in ('favor', 'gender', 'after_line', 'exclude'):
+        e.pop(key, None)
+    if e.get('time') == {}:
+        e.pop('time')
+    if more:
+        e['condition'] = [*[c for c in e.get('condition') or [] if c not in more and not (isinstance(c, list) and c[:3] in [m[:3] for m in more if m[:2] == [7, 1]])], *more]
+    return e
+
+
 def laid(author, pid, given, ident=None):
     """(number, version before, version after) of what someone wants to save. Nothing is written yet."""
     from studio_agent import AgentError
     ident, given = whole(ident, given)
     fields(given)
+    given = followed(author, pid, given, ident)[0]
+    apart_ = [(e.get('key') or e.get('title'), str(x)) for e in given.get('events') or [] for x in _many(e.get('exclude'))]
+    if given.get('events'):
+        given = {**given, 'events': [usual(author, pid, _tied(author, pid, e)) for e in given['events']]}
     found = rows(author, pid)
     if not found and ident not in EMPTY and given.get('events'):  # there is none to change yet: it is the name of this one
         ident, given = None, {'title': str(ident).strip().strip('《》'), **given}
@@ -213,102 +686,412 @@ def laid(author, pid, given, ident=None):
     if key is None:
         if not given.get('events'):
             raise AgentError('没有收到章节，大纲尚未提交。请把每一章写成 events 中的一项，至少写 key、title、when 与 plot，不要写成一段文字；大纲的标题写在 title 中。' + ('修改已有大纲时在 outline 中写明编号。' if found else ''), code='bad_argument')
+        same_ = next((k for k, r in found.items() if str(given.get('title') or '').strip().strip('《》') == str(r.get('title') or '').strip().strip('《》') != ''), None)
+        if same_:
+            raise AgentError(f'已有大纲《{found[same_]["title"]}》（编号 {same_}），没有重复新建。修改它时写 outline={same_}；确实需要另一份时换一个标题。', code='exists')
         given = {**given, 'title': str(given.get('title') or '').strip() or '未命名大纲'}
         key = str(max([int(k) for k in found] or [0]) + 1)
-        return key, None, clean(given, key)
+        return key, None, _shut(clean(given, key), apart_)
     before = found[key]
-    return key, before, patched({**before, **before['next']} if before.get('next') else before, given)
+    return key, before, _shut(patched({**before, **before['next']} if before.get('next') else before, given), apart_)
+
+
+def _shut(row, pairs):
+    """`exclude` between two chapters: each of them is over when the other one has happened."""
+    by = {w: e for e in reversed(row['events']) for w in (e.get('title'), e['key']) if w}
+    for a, b in pairs:
+        if a in by and b in by and by[a] is not by[b] and not {by[a]['key'], by[a].get('title')} & {str(v) for v in _many(by[b].get('not_after'))}:
+            by[b]['not_after'] = [*_many(by[b].get('not_after')), by[a]['key']]
+    return row
 
 
 def put(author, pid, key, before, row, **more):
     """Write one outline, on top of what others may have changed in it meanwhile."""
-    return author._save_tables(pid, {TABLE: {'set': {key: {**row, 'id': int(key)}}, 'remove': [], **({'base': {key: {**before, 'id': int(key)}}} if before else {})}}, more)
+    return author._save_tables(pid, {TABLE: {'set': {key: {**row, 'id': int(key), 'helped': True}}, 'remove': [], **({'base': {key: {**before, 'id': int(key)}}} if before else {})}}, more)
+
+
+def tie(author, doc, pid, at, row, before=None):
+    """A new chapter whose event exists already is tied to it when there is only one of that title, in this storyline or in none. Returns (what was
+    tied, chapters somebody has to decide about), both in words."""
+    from studio_agent import ids
+    found = rows(author, pid)
+    old, shelf = {e['key'] for part in (before or {}, (before or {}).get('next') or {}) for e in part.get('events') or []}, {n: str(f.get('name') or '') for f in author._side(pid, 'EventFolderCfg').values() for n in ids(f.get('events'))}
+    taken, titles = {e['link'] for r in (*found.values(), row) for e in r['events'] if e.get('link')}, {}
+    for n in doc['_own'].get('events', ()):
+        titles.setdefault(str((doc['events'].get(n) or {}).get('title') or '').strip(), []).append(int(n))
+    there = {e['key']: [n for w in dict.fromkeys((str(e.get('title') or '').strip(), e['key'])) if w for n in titles.get(w, ()) if n not in taken] for e in row['events'] if not e.get('link') and e.get('original') in EMPTY}
+    shelves = [shelf[n] for hits in there.values() for n in hits if n in shelf]
+    mine = {row['title'], *(shelf[e['link']] for e in row['events'] if e.get('link') in shelf), *(s for s in shelves if shelves.count(s) > 1 and not any(r['title'] == s for k, r in found.items() if k != at))}  # a storyline may have another name than its outline
+    tied, loose = [], []
+    for e in row['events']:
+        hits, title = there.get(e['key']) or [], e.get('title') or e['key']
+        inside = [n for n in hits if shelf.get(n) in mine] or [n for n in hits if n not in shelf]
+        if len(inside) == 1 and e['key'] not in old:
+            e['link'] = inside[0]
+            tied.append(f'“{title}”已对应到现有的事件（{inside[0]}）。')
+        elif hits:
+            where = '、'.join(f'{n}' + (f'（剧情线“{shelf[n]}”）' if n in shelf else '') for n in hits[:4])
+            loose.append(f'“{title}”一章没有对应到事件，模组中有同名事件 {where}。是同一段剧情时写 events={json.dumps([{"key": e["key"], "link": inside[0] if len(inside) == 1 else hits[0]}], ensure_ascii=False)}。')
+    return tied, loose
+
+
+def settled(before, row, agreed=False):
+    """(an outline as it is kept, whether a new version of it waits beside it). What the author has agreed to is not changed behind their back;
+    which event a chapter has become is no part of that."""
+    if not before or before['state'] != AGREED or agreed:
+        return {**{k: v for k, v in row.items() if k != 'next'}, 'state': AGREED if agreed else DRAFT}, False
+    links, waits = {e['key']: e.get('link') for e in row['events']}, bool(changes(before, row))
+    now = lambda e: links.get(e['key'], e.get('link'))
+    same = [{**{k: v for k, v in e.items() if k != 'link' and (k != 'marks' or now(e) == e.get('link'))}, **({'link': now(e)} if now(e) else {})} for e in before['events']]
+    return {**{k: v for k, v in before.items() if k != 'next'}, 'events': same, **({'next': {k: v for k, v in row.items() if k not in ('state', 'order', 'next')}} if waits else {})}, waits
 
 
 def save(author, mod, outline, ident=None, confirmed=False):
     """save_outline. An outline the author has agreed to is not changed behind their back: the new version waits beside it."""
-    project = author._writable(mod)[0]
-    pid = project['id']
+    project, doc = author._writable(mod)
+    pid, follows = project['id'], (outline or {}).get('from_events') not in (*EMPTY, False)
+    lost = followed(author, pid, *reversed(whole(ident, outline)))[1] if follows else []
     key, before, row = laid(author, pid, outline, ident)
+    tied, loose = tie(author, doc, pid, key, row, before)
+    asked = [str(e.get('key') or '') for e in whole(ident, outline)[1].get('events') or [] if isinstance(e, dict)]
+    renamed = {e.get('title') or e['key']: e['key'] for e in row['events'] if e['key'] not in asked and not any(e['key'] == o['key'] for o in (before or {}).get('events') or [])}
     problems = check(author, pid, row)
-    waits = bool(before and before['state'] == AGREED and not confirmed)
-    if waits:
-        row = {**before, 'next': {k: v for k, v in row.items() if k not in ('state', 'order', 'next')}}
-    else:
-        row = {**{k: v for k, v in row.items() if k != 'next'}, 'state': AGREED if confirmed else DRAFT}
+    row, waits = settled(before, row, confirmed)
     out = put(author, pid, key, before, row, id=int(key), title=row['title'], state=row['state'], **({'waiting': True} if waits else {}))
-    return {**out, **({'problems': problems} if problems else {}), 'next': '这份大纲已经确认过，修改内容在大纲页等待作者确认，确认前仍以原来的版本为准。' if waits else '作者确认后再开始编写。' if not confirmed else '按这份大纲编写，每章写好后自动对应到大纲。'}
+    project, doc = author._load(mod)
+    apart_, around = ({}, []) if waits else _all_apart(author, project, doc, key, rows(author, pid))
+    differs = [*[d for found in apart_.values() for d in found], *around]  # what is written already does not change by itself
+    loose = [*lost, *loose]
+    if follows:
+        out['compare'] = compared(author, doc, {**row, **(row.get('next') or {})} if waits else row)
+        out['compareNote'] = '设置、选项与先后已按写成的事件更新。plot、leads 与 premise、people、rules 不会自动改写：逐章对照 script（台词，【】为选项），把不符的写进 events 再保存一次，新加的章补写 plot。'
+    return {**out, **({'keys': renamed} if renamed else {}), **({'linked': tied} if tied else {}), **({'problems': problems} if problems else {}), **({'notes': loose} if loose else {}), **({'differs': differs, 'differsNote': '已写成的事件不会随大纲改变。以大纲为准时用 update_event、order_events 改事件；以事件为准时写 from_events=true，一次更新大纲。'} if differs else {}), 'next': '这份大纲已经确认过，修改内容在大纲页等待作者确认，确认前仍以原来的版本为准。' if waits else '作者确认后再开始编写。' if not confirmed else '按这份大纲编写，每章写好后自动对应到大纲。'}
 
 
-def linked(found, events, numbers, storyline=''):
-    """Chapters that have just been written get the number of their event. Returns the outlines that changed."""
-    out, taken = {}, set()
-    for key, row in found.items():
+def meant(found, e, storyline=''):
+    """(outline, chapter) that an event which is being written stands for, or nothing. In the storyline of the outline its key
+    or its title is enough; an event of another storyline may be called “letter” or “尾声” as well without being that chapter."""
+    own, title, key = str(e.get('storyline') or storyline or '').strip().strip('《》'), str(e.get('title') or '').strip(), str(e.get('key') or '')
+    hits = []
+    for at, row in found.items():
         for part in (row, row.get('next') or {}):
-            for e in part.get('events') or []:
-                hits = [n for n, x in enumerate(events) if n not in taken and (str(x.get('title') or '').strip() == e.get('title') or str(x.get('key') or '') == e['key'] and (len(found) == 1 or str(x.get('storyline') or storyline or '') == row['title']))]
-                if hits and e.get('link') != numbers[hits[0]] and not e.get('original'):
-                    e['link'] = numbers[hits[0]]
-                    taken.add(hits[0])
-                    out[key] = row
+            for c in part.get('events') or []:
+                name, sign = bool(title) and title == c.get('title'), bool(key) and key == c['key']
+                if name and sign or (name or sign) and (own == row['title'] or not own) or name and own not in {r['title'] for r in found.values()}:
+                    hits.append((2 * name + sign + 4 * (own == row['title']), at, c))
+    best = [h for h in hits if h[0] == max(x[0] for x in hits)]
+    return best[0][1:] if len({(at, c['key']) for _, at, c in best}) == 1 else None
+
+
+def _many(value):
+    return value if isinstance(value, list) else [] if value in EMPTY else [value]
+
+
+def keyed(row):
+    """The chapters with every word on another one in one form: its key, and “key.choice” for what is chosen in it, whichever way it was called."""
+    events, by = row.get('events') or [], {}
+    for tails in (lambda e, c, n: (c.get('text'), f"{c.get('key') or n}"), None):  # keys and titles last: they say most
+        for e in reversed(events):
+            for head in (h for h in (e.get('title'), e['key']) if h):
+                by.update({f'{head}.{t}': f"{e['key']}.{c.get('key') or n}" for n, c in enumerate(e.get('choices') or [], 1) for t in tails(e, c, n) if t} if tails else {head: e['key']})
+
+    def turn(v):
+        if isinstance(v, dict):
+            return by.get(f'{v.get("event")}.{v.get("text")}', v)
+        return by.get(v.strip(), v) if isinstance(v, str) else [turn(x) for x in v] if isinstance(v, list) else v
+    return {**row, 'events': [{**e, **{k: turn(e[k]) for k in ('after', 'after_option', 'not_after', 'then') if e.get(k) not in EMPTY}, **({'condition': [[*c[:2], *map(turn, c[2:])] if isinstance(c, list) and c[:1] == [3] else c for c in e['condition']]} if isinstance(e.get('condition'), list) else {}),
+                                **({'choices': [{**c, 'to': turn(c['to'])} if c.get('to') else c for c in e['choices']]} if e.get('choices') else {})} for e in events]}
+
+
+def reached(row, e):
+    """A chapter with the choices that lead to it: `to` at an earlier one says as much as its own `after_option`, as long as it does not
+    name anything else that has to come before it."""
+    here = {w for w in (e['key'], e.get('title')) if w}
+    waits = e.get('after_option') not in EMPTY or any(isinstance(c, list) and c[:1] == [3] and len(c) > 2 and type(c[1]) in (int, float) and c[1] > 0 for c in _many(e.get('condition'))) or any(t in here for x in row['events'] for t in _many(x.get('then')) if isinstance(t, str))
+    from_ = [] if waits else [(x, c.get('key') or str(n)) for x in row['events'] for n, c in enumerate(x.get('choices') or [], 1) if c.get('to') in here]
+    if not 0 < len(from_) < 3 or any(v not in {w for x, _ in from_ for w in (x['key'], x.get('title'))} for v in _many(e.get('after')) if not isinstance(v, (list, dict))) or any(isinstance(v, (list, dict)) for v in _many(e.get('after'))):
+        return e
+    ways = [f'{x["key"]}.{c}' for x, c in from_]
+    return {**e, 'after_option': [ways] if len(ways) > 1 else ways[0]}
+
+
+def shelf(author, pid, doc, row):
+    """The storyline the events of an outline stand in: the one that has most of them already, else one of its name."""
+    from studio_agent import ids
+    there = {written(doc, e) for e in row['events']} - {0}
+    name, n = max(((f.get('name'), len(there & set(ids(f.get('events'))))) for f in author._side(pid, 'EventFolderCfg').values()), key=lambda x: x[1], default=('', 0))
+    return name if n else row['title'] if row['title'] != '未命名大纲' else ''
+
+
+def joins(author, doc, found, chapters, idents):
+    """[(event, option or None, new event)]: chapters written earlier after which the outline plays one of those that are being made now."""
+    import studio_plot
+    from studio_agent import choices
+    for n, (of, chapter) in chapters.items():
+        here = {w for w in (chapter['key'], chapter.get('title')) if w}
+        for x in found[of]['events']:
+            event = written(doc, x)
+            if not event or event in idents or not author._own(doc, 'events', event):
+                continue
+            chain = author._chain(doc, event)
+            if any(t in here for t in _many(x.get('then')) if isinstance(t, str)) and chain and not studio_plot.next_ones(author, doc, event):
+                yield event, None, idents[n]
+            asked = {_bare((doc['options'].get(str(o)) or {}).get('content')): o for t in chain for o in choices(doc['talks'][str(t)])} if chapter.get('when') == '由其他剧情引出' else {}
+            for c in x.get('choices') or []:
+                option = asked.get(_bare(c.get('text'))) if c.get('to') in here else None
+                if option and not any(isinstance(e, list) and e[:2] == [50, 100] for e in doc['options'][str(option)].get('effect') or []):
+                    yield event, option, idents[n]
+
+
+def placed(row, e, doc, coming=()):
+    """The settings of a chapter with those chapters of its outline that are written already named by the number of their event,
+    and their choices by event and words. Every outline counts its chapters from c1: outside of it a key says nothing.
+    `coming`: the keys of chapters that are written in the same call."""
+    row = keyed(row)
+    e = next((x for x in row['events'] if x['key'] == e['key']), e)
+    by = {k: c for c in reversed(row['events']) for k in (c.get('title'), c['key']) if k}
+
+    def there(value):
+        c = by.get(value) if isinstance(value, str) else None
+        if c is None and isinstance(value, str) and '.' in value:
+            head, choice = value.split('.', 1)
+            c = by.get(head)
+            text = next((o.get('text') for n, o in enumerate((c or {}).get('choices') or [], 1) if (o.get('key') or str(n)) == choice), None)
+            return {'event': written(doc, c), 'text': text} if text and c['key'] not in coming and written(doc, c) else value
+        return written(doc, c) or value if c and c['key'] not in coming else value
+    out = json.loads(json.dumps(reached(row, e)))
+    for k in ('after', 'after_option', 'not_after', 'then'):
+        if out.get(k) not in EMPTY:
+            out[k] = [[there(x) for x in v] if isinstance(v, list) else there(v) for v in out[k]] if isinstance(out[k], list) else there(out[k])
+    if isinstance(out.get('condition'), list):
+        out['condition'] = [[*c[:2], *map(there, c[2:])] if isinstance(c, list) and c[:1] == [3] else c for c in out['condition']]
     return out
 
 
-def number(found, value):
-    """The event a chapter of any outline has become, by its key or title; None when that is not one, or not yet."""
-    text = str(value).strip()
-    hits = {e['link'] for r in found.values() for e in r['events'] if e.get('link') and text in (e['key'], e.get('title'))}
-    return next(iter(hits)) if len(hits) == 1 else None
+def _unsaid(author, doc, own, given):
+    """The conditions of a chapter without those the event itself has a word for: its own 好感 takes the place of the outline's."""
+    from studio_agent import NOTHING, AgentError
+    from studio_logic import is_time
+    npc, liked = given.get('who') or own.get('who'), []
+    try:
+        liked = [c[2] for c in author._liked(doc, given.get('favor'), author._speaker(doc, npc) if npc not in NOTHING else 0, True)]
+    except AgentError:  # said where the event is made
+        pass
+    off = isinstance(given.get('time'), dict) and 'holiday' in given['time']
+    said = lambda c: isinstance(c, list) and (c[:2] == [7, 1] and c[2:3] and c[2] in liked or c[:2] == [1, 99] and given.get('gender') not in EMPTY or c[:2] == [3, 3] and given.get('after_line') not in EMPTY or given.get('time') not in EMPTY and is_time(c) and (off or c[:2] != [2, 8]))
+    return [c for c in own.get('condition') or [] if not said(c)]
 
 
-def option(found, value):
-    """“chapter.choice” of a written chapter, as the event and the words of the option."""
-    key, _, choice = str(value).partition('.')
-    for r in found.values():
-        for e in r['events']:
-            if e['key'] == key and e.get('link'):
-                text = next((c.get('text') for c in e.get('choices') or [] if c.get('key') == choice), None)
-                if text:
-                    return {'event': e['link'], 'text': text}
+def filled(author, found, events, storyline, doc):
+    """Events that are chapters of an outline get whatever sets them off from there, as far as it was not written again, and
+    the keys of its choices. Returns {place in `events`: (outline, chapter)}."""
+    out = {}
+    for n, e in enumerate(events):
+        hit = meant(found, e, storyline) if not e.get('copy_of') and not e.get('split_at') else None
+        if not hit or hit[1].get('original') not in EMPTY:
+            continue
+        out[n] = hit
+    for n, (at, chapter) in out.items():
+        e, own = events[n], placed(found[at], chapter, doc, {c['key'] for a, c in out.values() if a == at})
+        if isinstance(own.get('condition'), list):
+            own['condition'] = _unsaid(author, doc, own, e)
+        by = {k: c for c in reversed(found[at]['events']) for k in (c.get('title'), c['key']) if k}
+        ready = lambda name: by.get(name) and (written(doc, by[name]) or any(c['key'] == by[name]['key'] for a, c in out.values() if a == at))
+        if isinstance(own.get('then'), str) and own['then'] in by and not ready(own['then']):  # joined to this one as soon as it is written, see `joins`
+            own.pop('then')
+        e.update({k: own[k] for k in ('key', 'title', *TRIGGER, 'then') if e.get(k) in EMPTY and own.get(k) not in EMPTY})
+        keys = {_bare(c['text']): (c.get('key') or str(k), c.get('to')) for k, c in enumerate(chapter.get('choices') or [], 1) if c.get('text')}
+        for line in e.get('lines') or [] if isinstance(e.get('lines'), list) else ():
+            for option in line.get('options') or [] if isinstance(line, dict) else ():
+                if isinstance(option, dict) and _bare(option.get('text')) in keys:
+                    key, to = keys[_bare(option['text'])]
+                    option['key'] = option.get('key') or key
+                    if to in by and by[to].get('when') == '由其他剧情引出' and ready(to) and not option.get('next_event'):  # played at once: the option brings it up
+                        option['next_event'] = written(doc, by[to]) or by[to]['key']
+    return out
+
+
+def linked(found, events, numbers, storyline='', chapters=None):
+    """Chapters that have just been written get the number of their event. Returns the outlines that changed."""
+    out = {}
+    for n, x in enumerate(events):
+        hit = (chapters or {}).get(n) or meant(found, x, storyline)
+        for part in (found[hit[0]], found[hit[0]].get('next') or {}) if hit else ():
+            for e in part.get('events') or []:
+                if e['key'] == hit[1]['key'] and e.get('link') != numbers[n] and not e.get('original'):
+                    e['link'] = numbers[n]
+                    e.pop('marks', None)  # they lead into the event that was there before
+                    out[hit[0]] = found[hit[0]]
+    return out
+
+
+def stands_for(doc, e):
+    """The event other chapters mean by this one, or 0: the one it has become, or the original it changes."""
+    return written(doc, e) or (int(e['original']) if str(e.get('original') or '').isdigit() else 0)
+
+
+def number(found, doc, value, home=()):
+    """The event of a chapter that has this key or title, in the outlines `home` before all others. None when there is none."""
+    from studio_agent import AgentError
+    for near_ in ([k for k in found if k in home], found):
+        hits = {}
+        for r in (found[k] for k in near_):
+            hits.update({n: f'《{r["title"]}》的“{e.get("title") or e["key"]}”（{n}）' for e in r['events'] if value in (e['key'], e.get('title')) for n in [stands_for(doc, e)] if n})
+        if len(hits) > 1:
+            raise AgentError(f'“{value}”是多份大纲中的章，请写事件的标题或编号：{"；".join(hits.values())}。')
+        if hits:
+            return next(iter(hits))
     return None
 
 
+def waiting(found, doc, value):
+    """What to tell somebody who names a chapter that is no event yet."""
+    hit = next(((r, e) for r in found.values() for e in r['events'] if value in (e['key'], e.get('title')) and not stands_for(doc, e)), None)
+    return f'“{hit[1].get("title") or value}”是大纲《{hit[0]["title"]}》中尚未写成事件的一章。先用 create_events 写成事件，或在同一次调用中一起写。' if hit else None
+
+
+def picks(found, doc, event):
+    """{words of an option: its key} as the outline has them, for the chapter that has become this event."""
+    return {c['text']: c.get('key') or str(n) for r in found.values() for e in r['events'] if e.get('choices') and stands_for(doc, e) == event for n, c in enumerate(e['choices'], 1) if c.get('text')}
+
+
+def _along(row, keys, doc):
+    """These chapters and, as far as they are not written yet, all those their settings name."""
+    row = keyed(row)
+    by = {k: e for e in reversed(row['events']) for k in (e.get('title'), e['key']) if k}
+    out, queue = set(), [by[k] for k in keys if k in by]
+    while queue:
+        e = queue.pop()
+        if e['key'] in out:
+            continue
+        out.add(e['key'])
+        e = reached(row, e)
+        named = [v for f in ('after', 'after_option', 'not_after', 'then') for v in (e[f] if isinstance(e.get(f), list) else [e.get(f)])] + [v for c in e.get('condition') or [] if isinstance(c, list) and c[:1] == [3] for v in c[2:]]
+        queue += [x for v in named if isinstance(v, str) for x in [by.get(v) or by.get(v.split('.', 1)[0])] if x and not written(doc, x)]
+    return out
+
+
+class _Unsaved:
+    """Mixed into the author's own rules for the editor window: the mod as it stands there, with what is not saved yet. Nothing
+    is written. What a call would have saved is kept in `plan`; the window makes it one step of its own that can be undone."""
+    plan = None
+
+    def _load(self, mod, damaged=False):
+        project, doc = super()._load(mod, damaged)
+        for table, key in (('TalkCfg', 'talks'), ('OptionCfg', 'options'), ('EvtCfg', 'events')):
+            patch = self.unsaved.get(table) or {}
+            gone, fresh = {str(k) for k in patch.get('remove') or ()}, {str(k): v for k, v in (patch.get('set') or {}).items() if isinstance(v, dict)}
+            if gone or fresh:
+                doc[key] = {**{k: v for k, v in doc[key].items() if k not in gone}, **fresh}
+                doc['_own'][key] = (doc['_own'].get(key, set()) - gone) | set(fresh)
+        return project, doc
+
+    def _live(self, pid, table, found):
+        import save_all
+        from studio_agent import server
+        return save_all.live(self.store.project(pid), table, found, server)
+
+    def _side(self, pid, name):
+        return self._live(pid, name, super()._side(pid, name))
+
+    def _rows(self, pid, table):
+        return {k: r for k, r in self._live(pid, table, super()._rows(pid, table)).items() if isinstance(r, dict)}
+
+    def _save(self, draft, summary, tables=None):
+        import studio_lines
+        studio_lines.settle(self, draft)
+        self.plan = {k: v for k, v in (draft.changes() or {}).items() if k in ('rows', 'maps')}
+        return {'saved': True, **summary}
+
+
 def frame(author, mod, outline, keys=None):
-    """Events for chapters an author wants to write by hand: everything that sets them off is filled in, the choices are
-    there, and the plot stands in the event's remark. The dialogue is one empty line."""
+    """Events for chapters an author wants to write by hand: everything that sets them off is filled in. The dialogue is for them to
+    write; only choices stand on a line that is still empty. The plot stands beside the writing page. Chapters that have to
+    happen first and are not written yet come along, because a condition can only name an event that exists."""
     from studio_agent import AgentError
     from studio_author import EVENT_KEYS, LINES_SEEN
     project, doc = author._writable(mod)
     found = rows(author, project['id'])
-    row, events, adopted = found[pick(found, outline)], [], []
+    at = pick(found, outline)
+    row, events, adopted, seats = keyed(found[at]), [], [], {}
     asked = {v for e in row['events'] for c in e.get('condition') or [] if isinstance(c, list) and len(c) > 2 and c[0] == 3 and c[1] in LINES_SEEN for v in c[2:]}  # these ways need a line of their own
+    if keys is not None:
+        keys = _along(row, keys, doc)
     for e in row['events']:
         if keys is not None and e['key'] not in keys or written(doc, e):
             continue
         if e.get('original') not in EMPTY:
             adopted.append(author._event_id(doc, e['original']))
             continue
-        choices = [{'text': c['text'], **({'key': c['key']} if c.get('key') else {}), **({'lines': [{'text': ''}]} if f"{e['key']}.{c.get('key')}" in asked else {})} for c in e.get('choices') or [] if c.get('text')]
-        note = '\n'.join([e.get('plot') or '', *[f"{c['text']}：{c['leads']}" for c in e.get('choices') or [] if c.get('text') and c.get('leads')], *[f'{label}：{e[k]}' for k, label in (('gains', '收获'), ('staging', '演出')) if e.get(k)]]).strip()
-        events.append({**{k: v for k, v in e.items() if k in EVENT_KEYS and k not in ('staging', 'note', 'state')}, 'lines': [{'text': '', **({'options': choices} if choices else {})}], 'state': DRAFT, 'note': note})
+        seats[len(events)], at_once = (at, e), {x['key']: written(doc, x) or x['key'] for x in row['events'] if x.get('when') == '由其他剧情引出' and (written(doc, x) or keys is None or x['key'] in keys)}
+        choices = [{'text': c['text'], 'key': c.get('key') or str(n), **({'next_event': at_once[c['to']]} if c.get('to') in at_once else {}), **({'lines': [{'text': ''}]} if f"{e['key']}.{c.get('key') or n}" in asked else {})} for n, c in enumerate(e.get('choices') or [], 1) if c.get('text')]
+        events.append({**{k: v for k, v in placed(row, e, doc).items() if k in EVENT_KEYS and k not in ('staging', 'note', 'state')}, 'title': e.get('title') or f'第 {row["events"].index(e) + 1} 章', 'lines': [{'text': '', **({'options': choices} if choices else {})}], 'state': DRAFT})
     if not events and not adopted:
         raise AgentError('这些章都已写成事件。')
-    for ident in adopted:
-        author.adopt(mod, event_id=ident)
-    made = author.create_events(mod, events, storyline=row['title'], frame=True)['events'] if events else []
-    return {'events': [e['id'] for e in made] + adopted}
+    made = author.create_events(mod, events, storyline=row['title'], frame=seats)['events'] if events else []
+    story = author.plan if made else {}
+    lines, there = (story.get('rows') or {}).get('talks', {}).get('set') or {}, (story.get('rows') or {}).get('events', {}).get('set') or {}
+    asked = {v for r in there.values() for c in r.get('condition') or [] if isinstance(c, list) and c[:1] == [3] and c[1:2] and c[1] in LINES_SEEN for v in c[2:]}
+    for e, given in zip(made, events):  # an ordinary new event has no line either: the first one typed is its beginning
+        first = (there.get(str(e['id'])) or {}).get('talkId') or [0]
+        if not given['lines'][0].get('options') and first[0] not in asked:
+            lines.pop(str(first[0]), None)
+            there[str(e['id'])]['talkId'] = []
+    return {'events': [{'id': e['id'], 'key': e['key']} for e in made], 'adopt': adopted, 'story': story}
+
+
+def adjust(author, mod, outline, key):
+    """The settings of a written chapter put into its event, as far as the two differ. What only the event has stays."""
+    from studio_agent import AgentError, Draft
+    project, doc = author._writable(mod)
+    found = rows(author, project['id'])
+    at = pick(found, outline)
+    row = found[at]
+    e = next((e for e in row['events'] if e['key'] == str(key)), None)
+    event = e and written(doc, e)
+    if not event:
+        raise AgentError('这一章尚未写成事件。')
+    found = {at: row}
+    named = {'when': 'when', 'who': 'when', 'place': 'when', 'time': 'time', 'condition': 'condition'}
+    parts = {named[f] for f, _ in differing(author, Draft(project, {**doc}), e, event, found) if f in named}
+    fields_ = {'when': ('when', 'who', 'place', 'action', 'item', 'state_id', 'target'), 'time': ('time',), 'condition': ('after', 'after_option', 'not_after', 'condition')}
+    own, waits = placed(row, e, doc), {c['key']: c for c in row['events'] if not written(doc, c)}
+    given = {k: own[k] for part in parts for k in fields_[part] if own.get(k) not in EMPTY}
+    named_ = [v for k in ('after', 'after_option', 'not_after') if k in given for v in (given[k] if isinstance(given[k], list) else [given[k]])] + [v for c in given.get('condition') or [] if isinstance(c, list) and c[:1] == [3] for v in c[2:]]
+    late = next((waits[str(v).split('.')[0]] for v in named_ if str(v).split('.')[0] in waits), None)
+    if late:
+        raise AgentError(f'“{late.get("title") or late["key"]}”尚未写成事件，无法设为触发条件。')
+    if 'condition' in given:
+        given['add_condition'] = given.pop('condition')
+    if given:
+        author.update_event(mod, event, **given)
+    return {'event': event, 'story': author.plan or {}}
+
+
+def _span(row):
+    """[first, last round] in which an event may come, or nothing when they are not in one piece."""
+    from studio_logic import when
+    found = list(when(row.get('condition') or [])[0])
+    return [found[0], found[-1]] if found and found == list(range(found[0], found[-1] + 1)) else None
 
 
 def api(store, name, payload, lock, errors):
-    """The outline page: is this version playable, and make events of these chapters."""
-    from studio_agent import AgentError
+    """The outline page: is this version playable and are its events still what it says, make events of these chapters, and
+    bring the event of one of them up to date."""
+    from studio_agent import AgentError, Draft
     import studio_author
-    author = studio_author.Author.around(store)
+    author, pid = type('Window', (_Unsaved, studio_author.Author), {}).around(store), payload.get('projectId')
     try:
         if name == 'check':
-            return {'problems': check(author, payload.get('projectId'), clean(payload.get('outline')))}
+            row = clean(payload.get('outline'))
+            project, doc = author._load(pid)
+            found = {str(payload['outline'].get('id') or 0): row}
+            there, draft = [e for e in row['events'] if written(doc, e) and e.get('original') in EMPTY], Draft(project, {**doc})
+            plan = called(author, doc, found, next(iter(found))) if there else None
+            apart_ = {e['key']: [{'field': f, 'text': t, **({'span': _span(doc['events'][str(written(doc, e))])} if f == 'time' else {})} for f, t in differing(author, draft, e, written(doc, e), found, plan) if f in ('when', 'who', 'place', 'time', 'condition')] for e in there}
+            return {'problems': check(author, pid, row), 'apart': {k: v for k, v in apart_.items() if v}}
         with lock:
-            return frame(author, payload.get('projectId'), payload.get('outline'), payload.get('keys'))
+            return adjust(author, pid, payload.get('outline'), payload['adjust']) if payload.get('adjust') else frame(author, pid, payload.get('outline'), payload.get('keys'))
     except AgentError as error:
         raise errors(error.message) from None
 
@@ -390,7 +1173,8 @@ def check(author, mod, row):
     out, draft = [], author._draft(mod)
     people = author._rows(draft.id, 'PersonCfg')
     doc, numbers, options, rows = draft.doc, {}, {}, {}
-    events = row.get('events') or []
+    row = keyed(row)
+    events = [reached(row, e) for e in row['events']]
     say = lambda e, text: out.append({'event': e.get('title') or e['key'], 'key': e['key'], 'problem': text})
     lines = {}  # a chapter without dialogue still has a first line others may wait for
 
@@ -422,6 +1206,8 @@ def check(author, mod, row):
     doc['options'].update({str(v): {'id': v, 'content': '', 'talkId': [stand_in(k)]} for k, v in options.items()})
     doc['talks'].update({str(v): {'id': v, 'content': ''} for v in lines.values()})
     names = author.names(draft.id, doc)
+    for name in (t for e in events for t in (*_many(e.get('then')), *(c.get('to') for c in e.get('choices') or [])) if isinstance(t, str)):  # brought up by an earlier one: they need no condition of their own
+        draft.lit |= {numbers[k] for k in (name, titles.get(name)) if k in numbers}
     for e in events:
         for c in e.get('choices') or []:
             if c.get('to') and c['to'] not in numbers and c['to'] not in titles:

@@ -113,7 +113,6 @@ class Rules(unittest.TestCase):
         self.assertEqual(scoring.spread(chain, follows, {2: 9, 4: 9}), {2: 9, 3: 9, 4: 9, 5: 9, 6: 9})
         self.assertEqual(scoring.spread(chain, follows, {2: 9, 4: 10}), {2: 9, 3: 9, 4: 10, 5: 10})
         self.assertEqual(scoring.spread(chain, follows, {1: 9, 4: 10}), {1: 9, 2: 9, 3: 9, 4: 10, 5: 10})
-        self.assertEqual(scoring.entries(chain, follows, [2, 3, 4, 5, 6]), [2, 4])
         self.assertEqual(scoring.spread([1, 2], {1: [2], 2: [1]}, {1: 9}), {1: 9, 2: 9}, 'a story that runs in circles')
 
     def test_words_offered_to_the_model_are_those_of_the_data(self):

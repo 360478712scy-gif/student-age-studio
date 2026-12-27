@@ -1,7 +1,8 @@
 """Pack tools/knowledge/*.md into standalone/ai-knowledge.json, the assistant's handbook.
 
-Each topic is one Markdown file that starts with two comments: what it is about, and the words that lead to it. 人物.md holds
-one card per person (## 名字). The assistant never gets the whole file: assistant_rules.py hands out single topics when
+Each topic is one Markdown file that starts with two comments: what it is about, and the words that lead to it. What stands
+between <!-- 要点 --> and <!-- 要点完 --> is also kept by itself: the part that is handed over before anything is written.
+人物.md holds one card per person (## 名字). The assistant never gets the whole file: assistant_rules.py hands out single topics when
 they are needed. Run this after editing a topic; tests check that the packed file is up to date.
 """
 import json
@@ -26,7 +27,8 @@ def pack():
                 people[name] = {'names': names, 'text': body.strip()}
             continue
         about, words = (re.search(rf'<!-- {k}：(.*?) -->', text) for k in ('关于', '关键词'))
-        topics[path.stem] = {'about': about[1] if about else '', 'words': words[1] if words else '', 'text': re.sub(r'<!--.*?-->\n?', '', text).strip()}
+        bare, brief = lambda part: re.sub(r'<!--.*?-->\n?', '', part).strip(), re.search(r'<!-- 要点 -->(.*?)<!-- 要点完 -->', text, re.S)
+        topics[path.stem] = {'about': about[1] if about else '', 'words': words[1] if words else '', 'text': bare(text), **({'brief': bare(brief[1])} if brief else {})}
     return json.dumps({'topics': topics, 'people': people}, ensure_ascii=False, indent=1) + '\n'
 
 

@@ -159,10 +159,12 @@ def view_picture(h, a):
 
 # ── what a tool is about to write, for an author who wants to see it first ──
 SAID = {'title': '名称', 'name': '名称', 'storyline': '剧情线', 'when': '触发时机', 'who': '人物', 'place': '地点', 'time': '时间', 'after': '前置事件', 'not_after': '不得发生过', 'after_option': '前置选项', 'condition': '触发条件', 'chance': '触发概率', 'times': '触发次数', 'action': '行动', 'item': '物品', 'target': '目标',
-        'speaker': '说话人', 'displayName': '显示名称', 'text': '内容', 'enter': '登场', 'cast': '登场人物', 'expression': '表情', 'expressions': '表情', 'outfit': '服装', 'exit': '退场', 'background': '背景', 'sound': '音效', 'music': '背景音乐', 'cg': 'CG', 'screen': '屏幕效果', 'actions': '动作', 'effect': '效果', 'reward': '奖励', 'check': '成功判定', 'next': '下一句', 'next_if_failed': '判定失败后的下一句', 'after_line': '接在此句之后',
+        'speaker': '说话人', 'displayName': '显示名称', 'text': '内容', 'enter': '登场', 'cast': '登场人物', 'expression': '表情', 'expressions': '表情', 'feelings': '情绪', 'outfit': '服装', 'exit': '退场', 'background': '背景', 'sound': '音效', 'music': '背景音乐', 'cg': 'CG', 'screen': '屏幕效果', 'actions': '动作', 'effect': '效果', 'reward': '奖励', 'check': '成功判定', 'next': '下一句', 'next_if_failed': '判定失败后的下一句', 'after_line': '须听过的台词', 'favor': '好感要求', 'exclude': '互斥事件', 'before': '插在此事件之前', 'then': '结束后播放', 'copy_of': '复制自', 'replace': '替换文字', 'split_at': '拆分起点', 'merge': '并入本事件', 'add_condition': '增加条件', 'remove_condition': '去掉条件',
+        'switch_as': '各处按开关一直', 'off': '不再出现', 'instead': '由此事件代替', 'fit': '理顺年级与好感', 'only': '只保留这些事件', 'remove': '删除', 'add_note': '补写备注', 'order': '先后', 'year': '年份', 'season': '季节', 'month': '月份', 'round': '回合', 'holiday': '寒暑假', 'event': '事件', 'any': '其一',
+        'love_nickname': '恋爱后的称呼', 'social': '社交', 'personality': '性格', 'gifts': '送礼喜好', 'grow_like': '成长参照', 'start': '初始属性', 'speciality': '初始特性', 'trait': '至交特质', 'focus': '欣赏的属性', 'minigame': '共同游玩', 'space': '企鹅空间', 'signature': '签名', 'outfits': '服装', 'option': '按钮文字', 'uses': '播放位置', 'switch': '原开关',
         'person': '人物', 'gender': '性别', 'introduction': '介绍', 'nickname': '昵称', 'birthday': '生日', 'telephone': '电话', 'sender': '发送人', 'by': '发布人', 'comments': '评论', 'pictures': '图片', 'likes': '点赞', 'replies': '回复', 'note': '备注', 'state': '状态', 'rename': '新名称', 'file': '文件', 'from': '自', 'to': '至', 'grade': '年级', 'volume': '音量', 'loop': '循环', 'views': '浏览次数', 'leads': '走向', 'path': '文件'}
 ASSETS = {'background': '背景', 'cg': 'CG', 'icon': '物品图标', 'action_icon': '行动图标', 'avatar': '头像', 'picture': '图片', 'music': '背景音乐', 'sound': '音效', 'ambient': '环境音', 'portrait': '立绘', 'video': '视频'}
-RULES = {'condition': 'condition', 'check': 'condition', 'effect': 'effect', 'reward': 'effect'}
+RULES = {'condition': 'condition', 'add_condition': 'condition', 'remove_condition': 'condition', 'check': 'condition', 'effect': 'effect', 'reward': 'effect'}
 
 
 def told(assistant, session, name, given, limit=60):
@@ -191,22 +193,32 @@ def told(assistant, session, name, given, limit=60):
     def walk(value, deep):
         pad = '　' * deep
         for k, v in value.items():
-            if v in (None, '', [], {}) or k in ('mod', 'expect', 'key', 'id', 'talk_id', 'line_ids', 'root', 'post', 'rejoin', 'rejoin_to', 'goto'):
+            if v in (None, '', [], {}) or k in ('mod', 'expect', 'key', 'id', 'talk_id', 'line_ids', 'root', 'post', 'rejoin', 'rejoin_to', 'goto', 'goto_if_failed'):
                 continue
             if k in ('who', 'speaker', 'person', 'sender', 'by', 'place', 'item'):
                 table = {'place': 'MapCfg', 'item': 'ItemCfg'}.get(k, 'PersonCfg')
                 out.append(f"{pad}{SAID[k]}：{'、'.join(str(title(table, x)) for x in (v if isinstance(v, list) else [v]))}")
             elif k == 'time' and isinstance(v, dict):
                 import studio_logic
-                out.append(f"{pad}时间：" + '，'.join(filter(None, [f"{SAID[n]}{studio_logic.round_text(int(v[n]))}" if str(v.get(n) or '').isdigit() else '' for n in ('from', 'to')] + [short({n: x for n, x in v.items() if n not in ('from', 'to')})])))
+                out.append(f"{pad}时间：" + '，'.join(filter(None, [f"{SAID[n]}{studio_logic.round_text(int(v[n]))}" if str(v.get(n) or '').isdigit() else f"{SAID[n]}{short(v[n])}" if v.get(n) else '' for n in ('from', 'to')] + [short({n: x for n, x in v.items() if n not in ('from', 'to')})])))
+            elif k == 'events' and name == 'order_events' and isinstance(v, list):
+                more = lambda x: '、'.join(f'{SAID[n]} {short(x[n])}' for n in ('time', 'favor') if x.get(n) not in (None, ''))
+                out.append(f"{pad}先后：" + ' → '.join(f"{title('EvtCfg', x.get('event') or x.get('id') or x.get('title'))}{f'（{more(x)}）' if more(x) else ''}" if isinstance(x, dict) else str(title('EvtCfg', x)) for x in v))
             elif k == 'events' and isinstance(v, (list, dict)) and not (isinstance(v, list) and any(isinstance(x, dict) for x in v)):
                 out.append(f"{pad}事件：" + '、'.join(f"{title('EvtCfg', x)}{'（' + short(v[x]) + '）' if isinstance(v, dict) else ''}" for x in v))
+            elif k in ('after', 'to') and name in ('save_messages', 'save_post'):  # behind which message, after how many seconds, under which comment
+                out.append(f"{pad}{'回复评论' if k == 'to' else '接在短信之后' if name == 'save_messages' else '延迟秒数'}：{short(v)}")
+            elif k in ('after', 'not_after', 'exclude', 'before', 'copy_of', 'merge') or k == 'then' and not isinstance(v, (list, dict)):
+                called = lambda x: '或'.join(map(called, x)) if isinstance(x, list) else '或'.join(map(called, x.get('any') or [])) if isinstance(x, dict) else str(title('EvtCfg', x))
+                out.append(f"{pad}{SAID[k]}：{'、'.join(map(called, v if isinstance(v, list) else [v]))}")
             elif k == 'as':
                 out.append(f"{pad}用途：{ASSETS.get(v, v)}")
             elif k == 'into' and isinstance(v, dict):
                 schema = assistant._schema(str(v.get('table')))
                 out.append(f"{pad}填入：{schema['label']}“{title(str(v.get('table')), v.get('id'))}”的{schema['fields'].get(v.get('field'), '对应位置')}")
-            elif k in RULES and isinstance(v, list) and all(isinstance(x, list) for x in v):
+            elif k in RULES and isinstance(v, str):
+                out.append(f'{pad}{SAID[k]}：{v}')
+            elif k in RULES and isinstance(v, list) and all(isinstance(x, (list, str)) for x in v):
                 out.append(f"{pad}{SAID[k]}：{rule(RULES[k], v) or '共 ' + str(len(v)) + ' 项'}")
             elif k in ('lines', 'then', 'fail_lines', 'messages') and isinstance(v, list):
                 for x in v:
@@ -220,12 +232,25 @@ def told(assistant, session, name, given, limit=60):
             elif isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
                 for x in v:
                     head = next((n for n in ('title', 'name', 'text', 'file') if x.get(n)), None)
-                    out.append(f"{pad}{ {'events': '事件', 'options': '选项', 'replies': '回复', 'storylines': '剧情线', 'comments': '评论', 'items': '素材', 'beats': '配乐段落'}.get(k, '内容')}：{short(x[head]) if head else ''}")
+                    out.append(f"{pad}{ {'events': '事件', 'options': '选项', 'replies': '回复', 'storylines': '剧情线', 'comments': '评论', 'add_comments': '添加评论', 'add': '添加短信', 'uses': '播放位置', 'items': '素材', 'beats': '配乐段落'}.get(k, '内容')}：{short(x[head]) if head else ''}")
                     walk({n: y for n, y in x.items() if n != head}, deep + 1)
             else:
                 out.append(f"{pad}{SAID.get(k, '其他设置')}：{short(v)}")
     if name == 'json_file':
+        if given.get('repair'):
+            return '修复 JSON 文件的格式错误，原文件先备份'
+        if given.get('set'):
+            stem = str(given.get('path') or '').rsplit('/', 1)[-1].removesuffix('.json')
+            return '\n'.join([f"{assistant._schema(stem)['label']}：{title(stem, k)}\n　{short({assistant._schema(stem)['fields'].get(f, f): v for f, v in row.items()} if isinstance(row, dict) else row)}" for k, row in list(given['set'].items())[:limit]])
         return f"文件：{given.get('path')}\n整体替换为 {len(str(given.get('text') or ''))} 字的新内容"
+    if name == 'batch_edit':
+        where = f"剧情线“{given['storyline']}”" if given.get('storyline') else f"{len(given['events'])} 个事件" if given.get('events') else '整个模组'
+        if given.get('amounts') or given.get('swap'):
+            table = {'music': 'AudioCfg', 'background': 'BgCfg', 'place': 'MapCfg', 'person': 'PersonCfg', 'item': 'ItemCfg', 'cg': 'CGCfg', 'action': 'ActionCfg', 'state': 'PersonStateCfg'}
+            said = [f'“{k}”{"增加的数值" if not isinstance(v, dict) or not v.get("of") else "的数值（" + str(v["of"]) + "）"}：{short({ {"max": "最多", "min": "最少", "change": "改为"}.get(a, a): b for a, b in v.items() if a != "of"}) if isinstance(v, dict) else v}' for k, v in (given.get('amounts') or {}).items()]
+            said += [f'{ASSETS.get(k) or SAID.get(k, k)}“{title(table.get(k, ""), a)}”换成“{title(table.get(k, ""), b)}”' for k, pairs in (given.get('swap') or {}).items() if isinstance(pairs, dict) for a, b in pairs.items()]
+            return f'范围：{where}\n' + '\n'.join([*said, *(f'“{a}”改为“{b}”' for a, b in (given.get('replace') or {}).items())])
+        return f'范围：{where}\n' + ('\n'.join(f'“{a}”改为“{b}”' for a, b in (given.get('replace') or {}).items()) if given.get('replace') else f"时间与台词中的年份、年级{'推迟' if int(given.get('shift_years') or 0) > 0 else '提前'} {abs(int(given.get('shift_years') or 0))} 年") + (f"\n保留不变：{'、'.join(map(str, given['keep']))}" if given.get('keep') else '')
     if name == 'save_records':
         for table, rows in (given.get('set') or {}).items():
             schema = assistant._schema(table)
@@ -238,10 +263,11 @@ def told(assistant, session, name, given, limit=60):
         talks = store.editing_rows(store.project(project), 'TalkCfg') if given.get('talk_id') or given.get('line_ids') else {}
         for ident in [given['talk_id']] if given.get('talk_id') else (given.get('line_ids') or [])[:3]:
             out.append(f"原句：{(talks.get(str(ident)) or {}).get('content') or ident}")
-        if given.get('event') and name != 'create_events':
+        about = given.get('event') or given.get('event_id')
+        if about and name != 'create_events':
             events = store.editing_rows(store.project(project), 'EvtCfg')
-            out.append(f"事件：{(events.get(str(given['event'])) or {}).get('title') or title('EvtCfg', given['event'])}")
-        walk({k: v for k, v in given.items() if k != 'event'}, 0)
+            out.append(f"事件：{(events.get(str(about)) or {}).get('title') or title('EvtCfg', about)}")
+        walk({k: v for k, v in given.items() if k not in ('event', 'event_id')}, 0)
     return '\n'.join(out[:limit]) + (f'\n……共 {len(out)} 行' if len(out) > limit else '')
 
 

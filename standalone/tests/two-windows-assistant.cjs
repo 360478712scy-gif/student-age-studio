@@ -22,7 +22,8 @@ async function assistant(temp){
  const ask=(method,params)=>new Promise((ok,no)=>{const id=++n,late=setTimeout(()=>no(Error(method+' got no answer: '+log.slice(-600))),30000);waiting.set(id,answer=>{clearTimeout(late);ok(answer);});child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');});
  await ask('initialize',{protocolVersion:'2025-06-18',capabilities:{}});const list=(await ask('tools/call',{name:'list_mods',arguments:{}})).result.structuredContent,mod=(list.mods||list.items||list)[0].id;
  /* One call, once: {wrong, …answer}. */
- const once=async(name,given)=>{const r=(await ask('tools/call',{name,arguments:{mod,...given}})).result;return {wrong:r.isError,...(r.structuredContent||{error:r.content[0].text})};};
+ const once=async(name,given,read)=>{const r=(await ask('tools/call',{name,arguments:{mod,...given}})).result,found={wrong:r.isError,...(r.structuredContent||{error:r.content[0].text})};
+  return found.code==='read_first'&&!read?once(name,given,true):found;}; // what has to be known comes with the first call that would write, which is then made again
  /* As an assistant would: when somebody has saved in the same moment it tries again. */
  const call=async(name,given)=>{for(let k=0;;k++){const r=await once(name,given);if(!r.wrong)return r;if(r.code!=='conflict'||k>40)throw Error(name+': '+r.error);await wait(20+Math.random()*60);}};
  return {once,call,stop:()=>new Promise(r=>{child.once('exit',r);child.kill();})};
@@ -75,9 +76,9 @@ const cases={
  },
  // Without a pause: the window writes and saves, the assistant adds lines wherever it finds one, and both read what the other has written.
  async 'both write without a pause'(page,ai,server){
-  const texts=[];let stop=false;const other=(async()=>{for(let n=1;!stop;n++){const have=Object.values(server.read('TalkCfg')),at=have[Math.floor(Math.random()*have.length)],text='助'+n+'。';const r=await ai.once('add_lines',{event:901001,after:at.id,lines:[{text}]});if(!r.wrong)texts.push(text);else assert(r.code==='conflict'||/找不到对话|不属于/.test(r.error),JSON.stringify(r));await wait(500+Math.random()*500);}})();
+  const texts=[],refused=[];let stop=false;const other=(async()=>{for(let n=1;!stop;n++){const have=Object.values(server.read('TalkCfg')),at=have[Math.floor(Math.random()*have.length)],text='助'+n+'。';const r=await ai.once('add_lines',{event:901001,after:at.id,lines:[{text}]});if(!r.wrong)texts.push(text);else{refused.push(r.error);assert(r.code==='conflict'||/找不到对话|不属于/.test(r.error),JSON.stringify(r));}await wait(500+Math.random()*500);}})();
   for(let n=1;n<=LINES;n++){const text='窗'+n+'。';await page.evaluate(()=>{const l=STUDIO_DOC.visibleIds();STUDIO_DOC.selectTalk(l[Math.floor(Math.random()*l.length)]);});await page.evaluate(()=>ready());await page.locator('#write-text').pressSequentially(text,{delay:6});await page.press('#write-text','Enter');texts.push(text);await wait(30);if(n%2)await page.evaluate(()=>Desk.save.run({quiet:true}));}
-  stop=true;await other;await save(page);const all=Object.values(server.read('TalkCfg')).map(t=>t.content),count=t=>all.filter(x=>x===t).length;assert.deepEqual(texts.filter(t=>count(t)!==1).map(t=>t+count(t)),[],'lost or doubled');story(server);assert(texts.some(t=>t[0]==='助'),'the assistant never got a word in');
+  stop=true;await other;await save(page);const all=Object.values(server.read('TalkCfg')).map(t=>t.content),count=t=>all.filter(x=>x===t).length;assert.deepEqual(texts.filter(t=>count(t)!==1).map(t=>t+count(t)),[],'lost or doubled');story(server);assert(texts.some(t=>t[0]==='助'),'the assistant never got a word in: '+refused.join(' | '));
  },
 };
 (async()=>{const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})}),wanted=process.argv[2],list=Object.entries(cases).filter(([name])=>!wanted||name.includes(wanted));let failed=0;

@@ -157,6 +157,22 @@ def _alike(row):
     return json.dumps({k: v for k, v in row.items() if k not in OWN and filled(v)}, sort_keys=True, ensure_ascii=False)
 
 
+def shifted(changed):
+    """Where records follow each other by number, one put into the middle moves all behind it: ({keys whose row only has another
+    number now}, {keys whose row has made room for one of these and is nowhere any more})."""
+    said = lambda row: {k: v for k, v in row.items() if isinstance(v, str) and v.strip()}
+    goes_on = lambda a, b: isinstance(a, dict) and isinstance(b, dict) and (_alike(a) == _alike(b) or bool(said(a)) and said(a) == said(b) and not emptied(a, b))
+    new = [k for k, c in changed.items() if isinstance(c[1], dict) and not goes_on(c[0], c[1])]
+    moved, taken = set(), set()
+    for key, change in changed.items():
+        if isinstance(change[0], dict) and not goes_on(change[0], change[1]):
+            there = next((k for k in new if k != key and k not in taken and goes_on(change[0], changed[k][1])), None)
+            if there is not None:
+                moved.add(key)
+                taken.add(there)
+    return moved, {k for k in taken - moved if isinstance(changed[k][0], dict) and filled(changed[k][0])}
+
+
 class Step:
     """One tool call. `allowed` holds the losses the author has agreed to; with `confirm` any write at all is asked about."""
 
@@ -191,6 +207,7 @@ class Step:
             self.ledger.add(found)
 
     def losses(self, found):
+        from studio_records import FOLLOWING
         out, gone = [], self.gone | {(name, key) for name, changed in found.items() for key, change in changed.items() if change[1] is None}
         deleted = {key for name, key in gone if name.startswith('Cfgs/')}
         for name, changed in found.items():
@@ -203,9 +220,14 @@ class Step:
             held = {n for change in changed.values() if isinstance(change[1], dict) for f in ('option', 'options', 'talkId', 'talkId2', 'nextTalk', 'nextTalk2') for n in _numbers(change[1].get(f))}
             both = [c for c in changed.values() if isinstance(c[0], dict) and isinstance(c[1], dict)]
             fewer = {f for f in PICKED.get(table, ()) if sum(bool(c[1].get(f)) for c in changed.values() if isinstance(c[1], dict)) < sum(bool(c[0].get(f)) for c in both)}  # not when it only moves to another line
+            elsewhere, buried = shifted(changed) if table in FOLLOWING and TEXT not in changed else ((), ())
             for key, change in changed.items():
                 old, new = change[0], change[1]
-                if key == TEXT:
+                if key in elsewhere:
+                    continue
+                if key in buried:
+                    out.append({'mark': (name, key, ''), 'file': name, 'key': key, 'row': old, 'field': ''})
+                elif key == TEXT:
                     if old and old.strip():
                         out.append({'mark': (name, key, ''), 'file': name, 'key': '', 'row': None, 'field': ''})
                 elif new is None:

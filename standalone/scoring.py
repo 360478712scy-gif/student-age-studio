@@ -344,15 +344,6 @@ def restores(track):
     return done * 2 > whole
 
 
-def entries(chain, follows, group):
-    """一段音乐从哪几句开始响：前面有不属于它的句子，或前面没有句子。"""
-    group, before = {int(t) for t in group}, {int(t): set() for t in chain}
-    for t, after in follows.items():
-        for x in after:
-            before[x].add(t)
-    return [int(t) for t in chain if int(t) in group and (not before[int(t)] or before[int(t)] - group)]
-
-
 def _reach(chain, follows):
     out = {}
     for t in chain:

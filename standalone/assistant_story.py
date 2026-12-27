@@ -120,12 +120,11 @@ def _cast(row):
 
 
 # ── before lines are written ──
-def _chapters(found, events):
+def _chapters(found, events, storyline=''):
     """{outline: chapters} the events of one call belong to, or None when one of them belongs to no agreed outline."""
     out = {}
     for x in events:
-        title, key = str(x.get('title') or '').strip(), str(x.get('key') or '')
-        hit = next(((k, e) for k, r in found.items() for e in r['events'] if e.get('title') == title), None) or next(((k, e) for k, r in found.items() for e in r['events'] if key and e['key'] == key and (len(found) == 1 or x.get('storyline') == r['title'])), None)
+        hit = outlines.meant(found, x, storyline)
         if not hit:
             return None
         out.setdefault(hit[0], []).append(hit[1])
@@ -137,10 +136,12 @@ def gate(h, tool, given):
     s = h.session
     if not s.data['project'] or tool not in assistant_rules.SPEECH or sum(len(t.strip()) > 3 for t in assistant_rules.spoken(given)[0]) < 2:
         return ''
+    if tool in assistant_rules.GOES_OVER and assistant_rules.only_polish(s):  # their own words gone over: nothing new to agree on
+        return ''
     agreed, known = s.data.get('agreed') or {}, {}
     if tool == 'create_events':
         known = {k: r for k, r in _rows(h.assistant, s).items() if r['state'] == outlines.AGREED}
-        mine = _chapters(known, [e for e in given.get('events') or [] if isinstance(e, dict)]) if known else None
+        mine = _chapters(known, [e for e in given.get('events') or [] if isinstance(e, dict)], given.get('storyline')) if known else None
         old = [k for k in mine or {} if not _current(s, k, known[k])]
         if old:
             for k in old:
@@ -220,6 +221,8 @@ def _outline(h, a):
     given = {k: a[k] for k in (*outlines.HEAD, 'people', 'rules', 'events', 'remove', 'order', 'text') if a.get(k) is not None}
     with helper.server.location_lock:
         key, before, row = outlines.laid(author, pid, given, a.get('outline'))
+        tied, loose = outlines.tie(author, author._load(pid)[1], pid, key, row, before)
+        ties = {**({'linked': tied} if tied else {}), **({'notes': loose} if loose else {})}
         problems = outlines.check(author, pid, row)
         s.tries = getattr(s, 'tries', 0) + 1 if problems else 0
         if problems and s.tries < 3:
@@ -230,10 +233,11 @@ def _outline(h, a):
                     e['time'] = {k: v for k, v in e['time'].items() if k not in ('from', 'to') or str(v).isdigit()}
             problems = outlines.check(author, pid, row)
         s.tries = 0
-        waits = bool(before and before['state'] == outlines.AGREED)
-        kept = {**before, 'next': {k: v for k, v in row.items() if k not in ('state', 'order', 'next')}} if waits else {**{k: v for k, v in row.items() if k != 'next'}, 'state': outlines.DRAFT}
+        kept, waits = outlines.settled(before, row)
         outlines.put(author, pid, key, before, kept)
     _show(h)
+    if kept['state'] == outlines.AGREED and not waits and kept['events'] != before['events']:  # only events were tied to their chapters: nothing to agree to
+        return {'answer': '大纲内容没有改变，已确认的版本仍然有效。', 'outline': int(key), **ties}
     answer = helper.ask(s, {'form': 'outline', 'kind': '大纲', 'title': row['title'], 'outline': int(key), 'row': row, **({'was': outlines.changes(before, row)} if waits else {}), **({'problems': problems} if problems else {}), 'options': YES, 'free': True})
     with helper.server.location_lock:  # as it is now: the author may have edited every chapter meanwhile
         now = outlines.rows(author, pid).get(key)
@@ -252,11 +256,11 @@ def _outline(h, a):
         if answer != 'no':
             seen(s, key, shown)
         _show(h)
-        return _not_yet(answer, {'outline': int(key), **({'author_changed': changed, 'latest': outlines.told(shown, {c['key'] for c in changed if c.get('key')})} if changed else {})})
+        return _not_yet(answer, {'outline': int(key), **ties, **({'author_changed': changed, 'latest': outlines.told(shown, {c['key'] for c in changed if c.get('key')})} if changed else {})})
     _show(h)
     seen(s, key, final)
     _agree(s, True, key)
-    return _reply({'answer': '作者已确认大纲。', 'outline': int(key), **({'author_changed': changed, 'latest': outlines.told(final, {c['key'] for c in changed if c.get('key')})} if changed else {}),
+    return _reply({'answer': '作者已确认大纲。', 'outline': int(key), **ties, **({'author_changed': changed, 'latest': outlines.told(final, {c['key'] for c in changed if c.get('key')})} if changed else {}),
                    'next': '按大纲逐批编写，标题与 key 与大纲一致；作者改过的地方以 latest 为准。'}, _writing(s, _cast(final)))
 
 

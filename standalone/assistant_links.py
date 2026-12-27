@@ -349,7 +349,8 @@ class Driver:
     PATIENCE = 6  # seconds a tool has to end its answer after it was asked to
 
     def __init__(self, link, emit, *, cwd, studio, rules, model=None, effort=None, native=None, asker=None):
-        self.link, self.emit, self.cwd, self.studio, self.rules = link, emit, Path(cwd), studio, rules
+        self.link, self.emit, self.cwd, self.studio, self.rules = link, emit, Path(cwd), studio or {}, rules
+        self.bare = not studio  # only words are wanted: no tools at all, and nothing is kept on the tool's side where that is offered
         self.model, self.effort, self.native, self.ask = model, effort, native, asker
         self.stopping, self.fresh, self.models, self.ended = False, False, [], threading.Event()
         self.ended.set()
@@ -424,6 +425,7 @@ class CodexDriver(Driver):
     # Newer models reach tools through small programs of their own and print only the beginning of an answer: the handbooks were never read.
     WHOLE = {'omit_tools_from': ['code_mode', 'deferred']}
     BUILT_IN = ('cua_repl', 'node_repl')  # tool servers Codex adds by itself
+    HANDS = ('shell_tool', 'unified_exec', 'view_image', 'image_generation', 'apps', 'sleep_tool', 'plugins')  # what it could act with
 
     def _start(self):
         self.done, self.turn, self.thread, self.fetches, self.taken, self.files = queue.Queue(), None, None, [], set(), {}
@@ -454,6 +456,10 @@ class CodexDriver(Driver):
         except LinkError:
             own = {}
         others, plugins = own.get('mcp_servers') or {}, own.get('plugins') or {}
+        if self.bare:
+            least = {'mcp_servers': {name: {'enabled': False} for name in others}, 'project_doc_max_bytes': 0}
+            return [{**least, **self.ALONE, 'features': {**self.ALONE['features'], **{k: False for k in self.HANDS}}, 'web_search': 'disabled', 'plugins': {name: {'enabled': False} for name in ('_default', *plugins)},
+                     'mcp_servers': {**{name: {'command': 'none', 'enabled': False} for name in self.BUILT_IN if name not in others}, **least['mcp_servers']}}, {**least, **self.ALONE}, least]
         servers = {**{name: {'enabled': False} for name in others}, MCP: {'url': self.studio['url'], 'http_headers': {'Authorization': 'Bearer ' + self.studio['token']}, 'tool_timeout_sec': 1800, 'startup_timeout_sec': 30, 'default_tools_approval_mode': 'approve'}}
         least = {'mcp_servers': servers, 'project_doc_max_bytes': 0}
         alone = {**least, **self.ALONE, 'plugins': {name: {'enabled': False} for name in ('_default', *plugins)}, 'mcp_servers': {**{name: {'command': 'none', 'enabled': False} for name in self.BUILT_IN if name not in others}, **servers, MCP: {**servers[MCP], **self.WHOLE}}}
@@ -480,7 +486,8 @@ class CodexDriver(Driver):
                 pass  # history cleaned up on that side; the editor still has the old messages
         self.fresh = not self.thread
         if self.fresh:
-            self.thread = self._open('thread/start', {**common, 'serviceName': 'student-age-studio'}, configs)
+            alone = {'approvalPolicy': 'never', 'sandbox': 'read-only', 'ephemeral': True, 'environments': []} if self.bare else {}
+            self.thread = self._open('thread/start', {**common, 'serviceName': 'student-age-studio', **alone}, configs)
         self.emit({'t': 'native', 'id': self.thread})
 
     def _answer(self, parts):
@@ -643,11 +650,12 @@ class ClaudeDriver(Driver):
     # The author's settings are read because an address or a key may stand in there. Skills, plugins, hooks and notes for programming
     # stay out: they cost allowance with every message. Without the search for tools our own are all in view from the start.
     ALONE = ['--disable-slash-commands', '--tools', 'Read,Glob,Grep,Bash,Write,WebSearch,WebFetch,AskUserQuestion']
+    WORDS = ['--disable-slash-commands', '--tools', '', '--no-session-persistence']
     SETTINGS = {'disableAllHooks': True, 'claudeMdExcludes': ['**'], 'autoMemoryEnabled': False, 'includeGitInstructions': False, 'attribution': {'commit': '', 'pr': ''}}
 
     def _start(self):
         config = self.cwd / '.studio-mcp.json'
-        config.write_text(json.dumps({'mcpServers': {MCP: {'type': 'http', 'url': self.studio['url'], 'headers': {'Authorization': 'Bearer ' + self.studio['token']}, 'timeout': 1800000}}}), encoding='utf-8')
+        config.write_text(json.dumps({'mcpServers': {} if self.bare else {MCP: {'type': 'http', 'url': self.studio['url'], 'headers': {'Authorization': 'Bearer ' + self.studio['token']}, 'timeout': 1800000}}}), encoding='utf-8')
         if not WINDOWS:
             config.chmod(0o600)
         rules, settings = self.cwd / '.studio-rules.md', self.cwd / '.studio-settings.json'
@@ -655,13 +663,13 @@ class ClaudeDriver(Driver):
         settings.write_text(json.dumps(self.SETTINGS), encoding='utf-8')  # as a file: quotation marks do not survive every way through cmd
         # The author's own settings may switch the questions off or allow whole groups of commands; in here every command is asked about.
         command = [*self.link['command'], '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', 'default', '--strict-mcp-config', '--mcp-config', str(config),
-                   '--system-prompt-file', str(rules), '--allowedTools', f'mcp__{MCP},Read,Glob,Grep,WebSearch,WebFetch', '--setting-sources', 'user']
+                   '--system-prompt-file', str(rules), *([] if self.bare else ['--allowedTools', f'mcp__{MCP},Read,Glob,Grep,WebSearch,WebFetch']), '--setting-sources', 'user']
         if self.model and self.model != 'default':
             command += ['--model', self.model]
         if self.effort:
             command += ['--effort', self.effort]
         env = environment({'CLAUDE_CODE_ENTRYPOINT': 'student-age-studio', 'MCP_TOOL_TIMEOUT': '1800000', **(self.link.get('env') or {})}, drop=('CLAUDECODE', 'CLAUDE_CODE_SSE', 'CLAUDE_CODE_CHILD', 'CLAUDE_CODE_SESSION'))
-        alone = [*self.ALONE, '--settings', str(settings)]
+        alone = [*(self.WORDS if self.bare else self.ALONE), '--settings', str(settings)]
         while True:
             self.done, self.blocks, self.spoken, self.waiting, self.number, self.tools = queue.Queue(), {}, set(), {}, 0, {}
             self.wire = Wire([*command, *alone, *(['--resume', self.native] if self.native else [])], self.cwd, env, self._message, jsonrpc=False)
@@ -828,6 +836,8 @@ class AcpDriver(Driver):
         self.can = self.info.get('agentCapabilities') or {}
 
     def _servers(self):
+        if self.bare:
+            return []
         http = (self.can.get('mcpCapabilities') or self.can.get('mcp_capabilities') or {}).get('http')
         if http:
             return [{'type': 'http', 'name': MCP, 'url': self.studio['url'], 'headers': [{'name': 'Authorization', 'value': 'Bearer ' + self.studio['token']}]}]
@@ -1054,6 +1064,18 @@ class AcpDriver(Driver):
             except LinkError:
                 pass
 
+    def close(self):
+        """A conversation that was only about words is not left behind in the tool's own list, where the tool can take it out."""
+        able = (getattr(self, 'can', None) or {}).get('sessionCapabilities') or {}
+        way = next((m for m in ('delete', 'close') if m in able), None)
+        if self.bare and way and getattr(self, 'session', None) and not self.wire.closed:
+            try:
+                self.wire.call('session/' + way, {'sessionId': self.session}, 3)
+            except LinkError:
+                pass
+            self.session = None
+        super().close()
+
 
 class ApiDriver(Driver):
     """A plain model API. There is no agent on the other side, so the tool loop runs here."""
@@ -1097,7 +1119,7 @@ class ApiDriver(Driver):
                 content.append({'type': 'image_url', 'image_url': {'url': f"data:{mimetypes.guess_type(part['path'])[0] or 'image/png'};base64," + base64.b64encode(Path(part['path']).read_bytes()).decode()}})
         self.fresh, start, wasted = False, len(self.messages), 0
         self.messages.append({'role': 'user', 'content': content if any(c['type'] != 'text' for c in content) else '\n\n'.join(c['text'] for c in content)})
-        tools = [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'], 'parameters': t['inputSchema']}} for t in self.studio['tools']()]
+        tools = [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'], 'parameters': t['inputSchema']}} for t in (self.studio.get('tools') or list)()]
         try:
             for _ in range(self.ROUNDS):
                 reply, end = self._round(tools)
@@ -1184,7 +1206,7 @@ class ApiDriver(Driver):
     def _round(self, tools):
         """One request. Returns the reply as the service wants it back, and how it ended: stop, length, broken …"""
         ident, text, thought, calls, other, end, whole = uuid.uuid4().hex, [], [], {}, [], '', False
-        body = {'model': self.model, 'messages': [{'role': 'system', 'content': self.rules}, *self.messages], 'tools': tools, 'stream': True, **({'reasoning_effort': self.effort} if self.effort else {})}
+        body = {'model': self.model, 'messages': [{'role': 'system', 'content': self.rules}, *self.messages], **({'tools': tools} if tools else {}), 'stream': True, **({'reasoning_effort': self.effort} if self.effort else {})}
         self.news = news = queue.Queue()
         threading.Thread(target=self._listen, args=(body, news), daemon=True).start()
 
