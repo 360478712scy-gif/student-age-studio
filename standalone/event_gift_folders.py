@@ -3,7 +3,7 @@
 Only editor metadata is synthesized. Native entries remain the single source of
 truth; no duplicate gift rules or synthetic sequential dialogue chains are made.
 """
-import copy
+from plain import clone
 
 
 def sync(state, maps, touched, *, external_edit=False, previous=None):
@@ -41,11 +41,11 @@ def sync(state, maps, touched, *, external_edit=False, previous=None):
                     continue
                 slot = row['npc'].index(npc)
                 if roots is None:
-                    roots = copy.deepcopy(row['talkId'][slot])
+                    roots = clone(row['talkId'][slot])
                 binding = dict(id=row['id'], index=slot, npc=npc)
                 if binding not in bindings:
                     bindings.append(binding)
-            before = copy.deepcopy(event)
+            before = clone(event)
             event['studioGiftBindings'] = bindings
             if roots is not None:
                 event['talkId'] = roots
@@ -55,7 +55,7 @@ def sync(state, maps, touched, *, external_edit=False, previous=None):
                 probability=event.get('rate',1);probability=probability if isinstance(probability,(int,float)) else 1
                 counter = [111, -1, event['id'], event.get('studioGiftCounterSlot'), max(0,count)-1]
                 rate = [0, 1, probability if probability>0 else -1] if probability<1 else None
-                event['condition'] = [copy.deepcopy(c) for c in cond if c != counter and c != rate]
+                event['condition'] = [clone(c) for c in cond if c != counter and c != rate]
             if event != before:
                 touched.add('EvtCfg.json')
     for event in events.values():
@@ -102,12 +102,12 @@ def sync(state, maps, touched, *, external_edit=False, previous=None):
                     continue
                 path = ['talkId', slot] + ([] if index is None else [index])
                 written = [entry] if index is None else entry
-                params = {k: copy.deepcopy(row[k]) for k in ('cond', 'redpoint') if k in row}
+                params = {k: clone(row[k]) for k in ('cond', 'redpoint') if k in row}
                 modes = row.get('type') or []
                 uses.append(dict(id=f"event-gift-{row['id']}-{slot}-{gender}", kind='gift', eventGiftBinding=True,
                                  npc=row['npc'][slot], item=row['item'], recordId=row['id'], entryId=entry,
                                  gender=gender, giftMode=modes[slot] if slot<len(modes) else 0,
-                                 params=params, baseParams=copy.deepcopy(params),
-                                 _target=dict(recordId=row['id'], path=path, previous=copy.deepcopy(written), written=written)))
+                                 params=params, baseParams=clone(params),
+                                 _target=dict(recordId=row['id'], path=path, previous=clone(written), written=written)))
         folder['uses'] = uses
         groups[key] = folder

@@ -1,7 +1,6 @@
 """UP owns social stage registration; CampusMinigames only supplies implementations."""
 import copy
 import math
-import secrets
 from pathlib import Path
 
 UP='sa.EC2B.UnofficialPatch'

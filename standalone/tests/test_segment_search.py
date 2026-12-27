@@ -8,6 +8,7 @@ class SearchParity(unittest.TestCase):
   node=shutil.which('node')
   if not node:self.skipTest('Node required for frontend parity')
   root=Path(__file__).resolve().parents[1]
+  if not (root/'search-pinyin.js').is_file():self.skipTest('The pronunciation dictionary is not in this checkout')
   values=['重庆银行女儿','Ｈｅｌｌｏ café','Straße','女儿绿树','长安快乐',0,None,'a_b-c d','中文😀']
   queries=['cqyh','chongqing','yin','nv','hello','cafe','strasse','straße','lvs','chang','zhang','快乐','0','','abcd','😀','不存在']
   cases=[[q,v] for q in queries for v in values]

@@ -1,7 +1,6 @@
 // Synthetic rows only: never open or copy a user's project or original game data.
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const source=fs.readFileSync('standalone/app.js','utf8');
-const take=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+const {app}=require('./app-parts.cjs');
 function fixture(original=false){
  const S={event:'12',project:{},autoRenumber:true,order:[71,70],branchFolders:{},
   catalogAll:{events:new Set(original?['12']:[]),talks:new Set(),options:new Set()},
@@ -9,7 +8,7 @@ function fixture(original=false){
   localIds:{events:[12],talks:[70,71],options:[90]},pinned:{talks:new Set(),options:new Set()},
   doc:{events:{12:{id:12,talkId:[71]}},talks:{70:{id:70},71:{id:71,option:[90]}},options:{90:{id:90,next:70}},talkOwners:{70:[12],71:[12]}}};
  const c={S,ids:v=>(v||[]).map(Number),values:Object.values,Timeline:{internals:()=>new Set()},conditionFolderIndex:()=>new Map(),branchBlock:()=>[],Remote:{info:()=>null},IndexedTalks:{keysWithField:(table,key)=>Object.keys(table).filter(id=>table[id][key])},renumberWarned:new Set(),toast(){},document:{querySelector:()=>null},conditionEditing:()=>false,editable:()=>true,renumberPending:false,renumberDeferred:false,runRenumber:async()=>{throw Error('original IDs must never reach mapping API');}};
- vm.createContext(c);vm.runInContext(take('function eventTraversal(', 'async function renameEvent(')+take('async function renumberEvent(', 'function conditionEditing(')+take('function renumberableEvent(', '// ---- Speakers:'),c);return c;
+ vm.createContext(c);vm.runInContext(app('eventTraversal','localStoryIds','talkOptionLists','renumberPlan','renumberEvent','renumberableEvent'),c);return c;
 }
 (async()=>{
  // An original event remains original even after its override becomes local on save/reopen.

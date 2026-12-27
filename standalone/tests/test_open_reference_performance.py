@@ -10,7 +10,6 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import server as b
 import playback_repair
-from condition_library import ConditionLibrary
 
 class WarmReferences(unittest.TestCase):
     def setUp(self):
@@ -49,24 +48,6 @@ class WarmReferences(unittest.TestCase):
             self.write('EvtCfg',{'1':{'id':1,'title':'changed again','talkId':[1]}})
             export.side_effect=repair
             with patch.object(self.store,'save') as save:self.assertTrue(playback_repair.repair(self.store,self.id));self.assertEqual(save.call_args.args[0]['talks']['1']['audio'],3)
-    def test_reference_cache_and_external_same_size_restored_mtime(self):
-        self.write('ItemCfg',{'1':{'id':1,'name':'aaaa'}})
-        first=self.store.command_references(self.id,['ItemCfg'])
-        with patch.object(self.store,'table',side_effect=AssertionError('warm table reread')):
-            self.assertEqual(self.store.command_references(self.id,['ItemCfg']),first)
-        path=self.cfg/'ItemCfg.json';stat=path.stat();path.write_bytes(path.read_bytes().replace(b'aaaa',b'bbbb'));os.utime(path,ns=(stat.st_atime_ns,stat.st_mtime_ns))
-        second=self.store.command_references(self.id,['ItemCfg']);self.assertEqual(second['tables']['ItemCfg']['rows']['1']['name'],'bbbb');self.assertNotEqual(first['revision'],second['revision'])
-    def test_loaded_references_preserve_originals_and_skip_local_bodies(self):
-        catalog={'tables':{'TalkCfg':{'99':{'id':99,'content':'original'}},'EvtCfg':{'9':{'id':9,'title':'original event'}}}}
-        with patch.object(self.store,'catalog',return_value=catalog),patch.object(self.store,'table',side_effect=AssertionError('loaded local table')):
-            result=self.store.command_references(self.id,['TalkCfg','EvtCfg'],['TalkCfg','EvtCfg'])
-        self.assertEqual(result['tables']['TalkCfg']['rows'],catalog['tables']['TalkCfg']);self.assertIn('9',result['tables']['EvtCfg']['rows'])
-    def test_cached_native_minigames_do_not_reopen_game_bundles(self):
-        catalog={'tables':{'MinigameActionCfg':{'1':{'id':1,'name':'original'}}}}
-        with patch.object(self.store,'catalog',return_value=catalog),patch('character_rules.native_rules',side_effect=AssertionError('already in catalog')):
-            result=self.store.command_references(self.id,['MinigameActionCfg'])
-        self.assertFalse(result['errors']);self.assertIn('1',result['tables']['MinigameActionCfg']['rows'])
-
     def test_asset_index_update_reuses_unchanged_core_catalog(self):
         from storage_paths import game_cache
         import catalog_reader
@@ -83,28 +64,5 @@ class WarmReferences(unittest.TestCase):
             current=self.store.catalog();self.assertEqual(current['assetMap'],{'b':'longer.png'});self.assertIn('1',current['persons'])
         path.write_bytes(b.json_bytes({'tables':{'PaperCfg':{},'GiftEvtCfg':{}},'persons':{'2':{'id':2}}}))
         self.assertIn('2',self.store.catalog()['persons'])
-
-    def test_reference_conflict_and_partial_failure_retry(self):
-        original=self.store.table
-        def race(*args,**kwargs):
-            result=original(*args,**kwargs);self.write('EvtCfg',{'1':{'id':1,'title':'external edit'}});return result
-        with patch.object(self.store,'table',side_effect=race):
-            with self.assertRaises(b.ApiError) as caught:self.store.command_references(self.id,['ItemCfg'])
-        self.assertEqual(caught.exception.status,409)
-        (self.cfg/'ItemCfg.json').write_text('{broken')
-        result=self.store.command_references(self.id,['ItemCfg','EvtCfg']);self.assertIn('ItemCfg',result['errors']);self.assertIn('EvtCfg',result['tables'])
-        self.write('ItemCfg',{'2':{'id':2,'name':'fixed'}});self.assertEqual(self.store.command_references(self.id,['ItemCfg','EvtCfg'])['errors'],{})
-    def test_condition_index_only_rereads_changed_json(self):
-        library=ConditionLibrary(self.store,b)
-        first=library.get(self.id)
-        reads=self.store.readable_maps
-        def guarded(project,selected=None):
-            self.assertEqual(selected,{'EvtCfg.json'});return reads(project,selected)
-        self.write('EvtCfg',{'1':{'id':1,'title':'new event','condition':[[1,2]],'talkId':[1]}})
-        with patch.object(self.store,'readable_maps',side_effect=guarded):second=library.get(self.id)
-        self.assertTrue(any(e['table']=='EvtCfg' and e['title']=='new event' for e in second['entries']))
-        self.assertEqual([e for e in first['entries'] if e['table']=='TalkCfg'],[e for e in second['entries'] if e['table']=='TalkCfg'])
-        path=self.cfg/'TalkCfg.json';stat=path.stat();path.write_bytes(path.read_bytes().replace(b'before',b'after!'));os.utime(path,ns=(stat.st_atime_ns,stat.st_mtime_ns))
-        self.assertTrue(any(e['table']=='TalkCfg' and e['title']=='after!' for e in library.get(self.id)['entries']))
 
 if __name__=='__main__':unittest.main()

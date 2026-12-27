@@ -1,7 +1,6 @@
 import save_review
 """Character workspace: related records are validated and committed together."""
-import copy
-import json
+from plain import clone
 from pathlib import Path
 
 TABLES=('PersonCfg','PersonGrowCfg','ModFaceCfg','KZoneAvatarCfg','KZoneProfileCfg')
@@ -10,7 +9,7 @@ def migrate_outfits(outfits):
     """Outfits keep only their names. The game picks the outfit worn on the map by its own rule (school
     building and sports field: outfit 2, elsewhere: default), the same for every character, so earlier
     per-outfit 'backgrounds'/'places' could never take effect and are dropped."""
-    outfits = {k: copy.deepcopy(v) for k, v in outfits.items() if str(k).lstrip('-').isdigit()} if isinstance(outfits, dict) else {}
+    outfits = {k: clone(v) for k, v in outfits.items() if str(k).lstrip('-').isdigit()} if isinstance(outfits, dict) else {}
     for person in outfits.values():
         for outfit in person.values() if isinstance(person, dict) else ():
             if isinstance(outfit, dict):
@@ -18,20 +17,6 @@ def migrate_outfits(outfits):
                 outfit.pop('places', None)
     return outfits
 
-
-def load(store, project_id):
-    with store.lock:
-        result={name:store.table(project_id,name) for name in TABLES}
-        project=store.project(project_id)
-        from asset_labels import asset_name
-        from headshots import scene_location
-        outfits=json.loads((project.path/'StudentAgeStudio/character-outfits.json').read_text(encoding='utf-8-sig')) if (project.path/'StudentAgeStudio/character-outfits.json').exists() else {}
-        outfits=migrate_outfits(outfits)
-        from goal_workbench import IMAGE_META
-        image_path = project.path / IMAGE_META
-        image_ids = list(json.loads(image_path.read_text(encoding='utf-8-sig'))) if image_path.is_file() else []
-        from character_rules import references
-        return {'tables':result,'outfits':outfits,'rules':references(store, project),'goalImageIds':image_ids,'revision':result['PersonCfg']['revision'],'romance':store.api_romance(project)}
 
 def save(store, payload, api):
     with store.lock:
@@ -45,14 +30,14 @@ def save(store, payload, api):
         rows={n:api.validate_map(supplied[n],n,allow_zero='0' in old[n] or '0' in base[n]) for n in TABLES}
         rows={n:store.preserve_editing_rows(project,n,v) for n,v in rows.items()}
         from native_character import normalize_growth, default_growth
-        rows['PersonGrowCfg']={k:normalize_growth({**old['PersonGrowCfg'].get(k,{}),**v}) if v!=old['PersonGrowCfg'].get(k) else copy.deepcopy(v) for k,v in rows['PersonGrowCfg'].items()}
+        rows['PersonGrowCfg']={k:normalize_growth({**({} if payload.get('complete') else old['PersonGrowCfg'].get(k,{})),**v}) if v!=old['PersonGrowCfg'].get(k) else clone(v) for k,v in rows['PersonGrowCfg'].items()}
         # Native social sorting indexes every social person's growth record.
         for key, person in rows['PersonCfg'].items():
             if person!=old['PersonCfg'].get(key) and (person.get('init') or [0])[0] in (2,3,4) and key not in rows['PersonGrowCfg'] and key not in base['PersonGrowCfg']:
                 rows['PersonGrowCfg'][key]=default_growth(store,key)
         for n in TABLES:
             store.validate_fields(n,rows[n],{**base[n],**old[n]})
-            rows[n]={k:{**old[n].get(k,{}),**copy.deepcopy(v)} for k,v in rows[n].items()}
+            if not payload.get('complete'): rows[n]={k:{**old[n].get(k,{}),**clone(v)} for k,v in rows[n].items()}
         people={**base['PersonCfg'],**rows['PersonCfg']}
         removed=set(old['PersonCfg'])-set(rows['PersonCfg'])-set(base['PersonCfg'])
         for table in ('PersonGrowCfg','KZoneProfileCfg'):
@@ -83,7 +68,7 @@ def save(store, payload, api):
         if refs: save_review.warn(api.ApiError, '以下内容仍被引用，保存删除后相关功能可能失效：'+'；'.join(refs),409,'referenced')
         outfit_path='StudentAgeStudio/character-outfits.json'
         old_outfits=api.read_json(api.safe_path(project.path,outfit_path),{})
-        outfits=copy.deepcopy(payload.get('outfits',old_outfits))
+        outfits=clone(payload.get('outfits',old_outfits))
         outfits=migrate_outfits(outfits)
         if not isinstance(outfits,dict): raise api.ApiError('服装配置无效。')
         for key in list(outfits):

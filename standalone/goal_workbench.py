@@ -1,8 +1,7 @@
 """Native objectives and user-provided head images, saved in one transaction."""
 import save_review
 import base64
-import copy
-from pathlib import Path
+from plain import clone
 
 IMAGE_META = 'StudentAgeStudio/goal-images.json'
 FIELD_LABELS = {'id':'目标编号','name':'目标标题','desc':'目标描述','npc':'目标图像',
@@ -11,11 +10,6 @@ FIELD_LABELS = {'id':'目标编号','name':'目标标题','desc':'目标描述',
                 'before':'前置目标','next':'后续目标组','group':'目标组','renshengguan':'优先匹配的人生观',
                 'tag':'目标分类','targetRound':'截止回合','weight':'同组随机权重'}
 
-def load(store, project_id, api):
-    with store.lock:
-        project = store.project(project_id)
-        return {'goals':store.table(project_id,'IntentCfg'), 'people':store.table(project_id,'PersonCfg'),
-                'images':api.read_json(api.safe_path(project.path,IMAGE_META), {}), 'revision':store.revision(project)}
 
 def save(store, payload, api):
     with store.lock, store.catalog_scope():
@@ -25,14 +19,16 @@ def save(store, payload, api):
         goal_path = 'Cfgs/zh-cn/IntentCfg.json'
         old = store.preserve_editing_rows(project,'IntentCfg',store.editing_rows(project,'IntentCfg'))
         base = store.catalog_rows('IntentCfg')
-        rows = api.validate_map(payload.get('rows'), 'IntentCfg', allow_zero='0' in old or '0' in base)
+        # `partial`: only the goals named here change; the rest stays as it is on disk right now.
+        sent = {**old, **payload['rows']} if payload.get('partial') and isinstance(payload.get('rows'), dict) else payload.get('rows')
+        rows = api.validate_map(sent, 'IntentCfg', allow_zero='0' in old or '0' in base)
         rows = store.preserve_editing_rows(project, 'IntentCfg', rows)
         store.validate_fields('IntentCfg', rows, {**base, **old})
         people_path = 'Cfgs/zh-cn/PersonCfg.json'
         local_people = api.read_json(api.safe_path(project.path,people_path), {})
-        people = copy.deepcopy(local_people)
+        people = clone(local_people)
         images = api.read_json(api.safe_path(project.path,IMAGE_META), {})
-        old_images = copy.deepcopy(images)
+        old_images = clone(images)
         changes = {}
         uploads = payload.get('images', [])
         if not isinstance(uploads,list) or len(uploads)>100:raise api.ApiError('目标图像列表无效。')
@@ -53,7 +49,7 @@ def save(store, payload, api):
             for suffix in ('','_head','_half'):
                 changes[stem+suffix+extension] = normalized
             schema = store.table_schema('PersonCfg')
-            person = {f['name']:copy.deepcopy(f.get('default', [] if f.get('type','').startswith('list') else '' if f.get('type')=='string' else 0)) for f in schema.get('fields',[])}
+            person = {f['name']:clone(f.get('default', [] if f.get('type','').startswith('list') else '' if f.get('type')=='string' else 0)) for f in schema.get('fields',[])}
             person.update(id=ident,name=('目标配图 · '+str(upload.get('name') or '图像'))[:120],init=[1],gender=1,url=[url],url2=[url],l2d=[],l2d2=[])
             people[key] = person
             images[key] = {'name':person['name'], 'url':url,'head':url[:-len(extension)]+'_head'+extension}
@@ -67,7 +63,7 @@ def save(store, payload, api):
             for field in ('round','targetRound'):
                 if type(row.get(field,0)) is not int or row.get(field,0)<0:save_review.warn(api.ApiError, '目标回合数应为非负整数。')
             before = row.get('before',0)
-            if before and (str(before) == key or str(before) not in {**base,**rows}):save_review.warn(api.ApiError, '请选择存在且不同于自己的前置目标。')
+            if before and (str(before) == key or str(before) not in {**base,**rows}):save_review.warn(api.ApiError, '前置目标不存在或为当前目标，请重新选择。')
             if row.get('weight',0)<0:save_review.warn(api.ApiError, '同组随机权重不能小于零。')
         proposed = {filename:api.read_json(path,{}) for filename,path in store.cfg_table_files(project).items()}
         proposed['IntentCfg.json'] = rows;proposed['PersonCfg.json'] = people

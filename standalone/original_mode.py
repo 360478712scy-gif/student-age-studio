@@ -1,5 +1,5 @@
 """Request-local original-resource view, saved as overrides in the selected mod."""
-import copy
+from plain import clone
 import json
 import re
 import threading
@@ -58,7 +58,7 @@ def visible_rows(store, project, table, local, warnings=None):
         return local
     native = store.catalog_rows(table)
     keys = set(native) | set(_tolerant(store, project, warnings).get(table, []))
-    return {**copy.deepcopy(native), **{k:v for k,v in local.items() if k in keys}}
+    return {**clone(native), **{k:v for k,v in local.items() if k in keys}}
 
 
 def preserve_rows(store, project, table, rows, warnings=None):
@@ -76,7 +76,7 @@ def preserve_rows(store, project, table, rows, warnings=None):
 def compact_changes(store, project, changes, api):
     result = dict(changes)
     state = owned(store, project)
-    updated = copy.deepcopy(state)
+    updated = clone(state)
     for relative, data in changes.items():
         match = re.fullmatch(r'Cfgs/zh-cn/([A-Za-z][A-Za-z0-9_]*Cfg)\.json', relative)
         if not match:

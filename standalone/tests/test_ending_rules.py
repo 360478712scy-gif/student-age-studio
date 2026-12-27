@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ending_rules
 import server
-import studio_agent
+import studio_author
 
 # Shaped like the original table: NPC endings (type 1) in stages 2, 3 and 5, job stories (type 0) in stages 4 and 6.
 ORIGINAL = {
@@ -110,10 +110,8 @@ class EndingCheckTests(unittest.TestCase):
             self.assertIn('1500000', result['places'])
             unsaved = ending_rules.check(self.store, {'projectId': self.mod, 'rows': {'1490563': {'id': 1490563, 'step': 3, 'type': 1}}}, server)
             self.assertEqual(unsaved['notes'], [])
-            studio = studio_agent.Studio.__new__(studio_agent.Studio)
-            studio.store = self.store
-            issues = [issue for issue in studio.check_mod(self.mod)['issues'] if 'ending' in issue]
-            self.assertEqual([issue['ending'] for issue in issues], [1490563])
+            told = studio_author.Author.around(self.store).check(self.mod)['problems']
+            self.assertEqual({p['id'] for p in told if p.get('table') == 'EndingPartCfg'} & {1490563}, {1490563})
 
 
 if __name__ == '__main__':

@@ -23,8 +23,9 @@ class ModBackups:
         self.store, self.api = store, api
         self.location_path = settings_path().with_name('backup-location.json')
         self.fixed_root = root or os.environ.get('STUDIO_BACKUP_ROOT')
-        config = api.read_json(self.location_path, {}) if not self.fixed_root else {}
-        self.root = Path(self.fixed_root or config.get('path') or settings_path().parent / 'ModBackups').expanduser().resolve()
+        from user_preferences import read
+        chosen = (read(self.location_path) or {}).get('path') if not self.fixed_root else None
+        self.root = Path(self.fixed_root or (chosen if isinstance(chosen, str) and chosen.strip() else settings_path().parent / 'ModBackups')).expanduser().resolve()
 
     @contextmanager
     def locked(self):
@@ -34,7 +35,7 @@ class ModBackups:
                 try:
                     lock_file(stream)
                 except BlockingIOError as error:
-                    raise self.api.ApiError('另一个工作台正在处理模组备份，请稍后重试。', 409, 'backup_busy') from error
+                    raise self.api.ApiError('另一个编辑器窗口正在处理模组备份，请稍后重试。', 409, 'backup_busy') from error
                 try:
                     yield
                 finally:
@@ -45,9 +46,8 @@ class ModBackups:
         return self.api.inside(path, self.root) or any((p / MARKER).is_file() for p in (path, *path.parents))
 
     def settings(self):
-        config = self.api.read_json(self.root / 'settings.json', {})
-        if not isinstance(config, dict):
-            raise self.api.ApiError('备份设置无法读取，请检查备份文件夹。')
+        from user_preferences import read
+        config = read(self.root / 'settings.json') or {}
         # Backing up on every open copies the whole mod (hundreds of MB with art), which dominated open time;
         # it is opt-in. Manual backups are unaffected.
         return {'path': str(self.root), 'autoCleanup': config.get('autoCleanup', True) is not False,
@@ -77,6 +77,17 @@ class ModBackups:
             return legacy
         name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', project.name)[:60].strip(' .') or '模组'
         return self.api.safe_path(self.root, existing[0] if existing else name + '--' + key)
+
+    def glance(self):
+        """For the start and the settings page: nothing is created, nobody is waited for, and a folder out of reach is said
+        instead of raised. Choosing another one is only possible while the editor opens."""
+        found = next((p for p in (self.root, *self.root.parents) if p.exists()), None)
+        try:
+            state = self.settings()
+            reachable = found is not None and os.access(found, os.W_OK)
+        except OSError:
+            state, reachable = {'path': str(self.root), 'autoCleanup': True, 'autoBackup': False, 'limit': 5}, False
+        return state if reachable else {**state, 'error': '备份文件夹无法访问。请连接所在的磁盘，或选择其他文件夹。'}
 
     def status(self, project_id=None):
         with self.locked():
@@ -198,13 +209,13 @@ class ModBackups:
                     try:
                         lock_file(stream, blocking=False)
                     except (BlockingIOError, PermissionError):
-                        raise self.api.ApiError('另一工作台正在保存这个模组。可创建独立副本后继续编辑。', 409, 'project_busy')
+                        raise self.api.ApiError('另一个编辑器窗口正在保存这个模组。可创建独立副本后继续编辑。', 409, 'project_busy')
                     try:
                         self.copy_mod(project.path, pending / 'mod')
                     finally:
                         unlock_file(stream)
                 self.api.atomic_write(pending / MARKER, self.api.json_bytes(data))
-                (pending / '备份说明.txt').write_text('模组：' + project.name + '\n时间：' + data['createdAt'] + '\n类型：' + ('开始编辑时自动备份' if kind == 'automatic' else '手动备份') + '\n\nmod 文件夹内是完整模组。需要恢复时，关闭工作台，把 mod 文件夹复制到本地 Mods 目录并重新命名，再打开工作台。\n', encoding='utf-8')
+                (pending / '备份说明.txt').write_text('模组：' + project.name + '\n时间：' + data['createdAt'] + '\n类型：' + ('开始编辑时自动备份' if kind == 'automatic' else '手动备份') + '\n\nmod 文件夹内是完整模组。需要恢复时，关闭编辑器，把 mod 文件夹复制到本地 Mods 目录并重新命名，再打开编辑器。\n', encoding='utf-8')
                 pending.rename(target)
             except Exception:
                 if pending.exists():

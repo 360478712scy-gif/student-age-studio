@@ -1,3 +1,4 @@
+import isolate  # noqa: F401  never the settings of whoever runs this
 import json
 from pathlib import Path
 import sys
@@ -19,13 +20,13 @@ class DialogueShortcutSettingsTests(unittest.TestCase):
     def test_defaults_persistence_disable_and_unrelated_preferences(self):
         self.assertEqual(self.app().display_settings()['dialogueShortcuts'], {'previous':'Alt+ArrowUp','next':'Alt+ArrowDown'})
         self.assertFalse(self.path.exists())
-        self.path.write_text(json.dumps({'future':{'keep':[7]},'theme':'glass-noir'}))
+        self.path.write_text(json.dumps({'future':{'keep':[7]},'theme':'night'}))
         keys = {'previous':'Mod+Shift+ArrowUp','next':''}
         self.app().display_settings({'dialogueShortcuts':keys})
         self.app().display_settings({'showRecordIds':False})
         value = self.app().display_settings()
         self.assertEqual(value['dialogueShortcuts'],keys)
-        self.assertEqual(value['theme'],'glass-noir')
+        self.assertEqual(value['theme'],'night')
         self.assertEqual(json.loads(self.path.read_text())['future'],{'keep':[7]})
     def test_conflicts_invalid_payloads_never_write(self):
         self.app().display_settings({'autoSave':True}); before=self.path.read_bytes()

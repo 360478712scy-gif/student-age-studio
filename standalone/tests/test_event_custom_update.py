@@ -1,3 +1,4 @@
+import isolate  # noqa: F401  never the settings of whoever runs this
 import copy,json,unittest
 from unittest.mock import patch
 from pathlib import Path

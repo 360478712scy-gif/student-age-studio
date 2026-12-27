@@ -14,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server as b
 import native_condition_migration as m
-from condition_library import UserConditionPresets, collect
+from condition_library import UserConditionPresets
 
 
 class NativeConditionIntegrationTests(unittest.TestCase):
@@ -55,6 +55,15 @@ class NativeConditionIntegrationTests(unittest.TestCase):
         self.assertNotIn('backup', again)
         self.assertIn('手动修改', ' '.join(again['warnings']))
 
+    def test_effect_sets_are_kept_as_written(self):
+        # 7/9001 is an old condition; the same numbers in an effect mean something else and stay.
+        path = self.root / 'personal/effect-presets.json'
+        presets = UserConditionPresets(path, b, convert=False)
+        rows = [[7, 9001, 3, 30], [20, 1, 105, 5]]
+        saved = presets.access({'action': 'save', 'title': '常用效果', 'rows': rows})['entries']
+        self.assertEqual([(e['title'], e['rows']) for e in saved], [('常用效果', rows)])
+        self.assertEqual(presets.access({'action': 'delete', 'key': saved[0]['key']})['entries'], [])
+
     def test_catalog_and_reuse_never_reintroduce_owned_commands(self):
         owned = {'label': 'old', 'template': [7, 9001, 3, 30], 'match': {'0': 7, '1': 9001}}
         plugin = {'label': 'UP', 'template': [1163, 9001, 3, 30], 'match': {'0': 1163, '1': 9001}}
@@ -65,11 +74,6 @@ class NativeConditionIntegrationTests(unittest.TestCase):
         self.assertIn(plugin, result['condition'])
         self.assertIn(owned, result['effect'])
         self.assertEqual(catalog['commands']['condition'][0], owned)
-        rows = {'1': {'id': 1, 'cond': [[7, 9001, 3, 30], [1163, 1, 2]],
-                      'future': [7, 9001, 3, 30]}}
-        before = copy.deepcopy(rows)
-        self.assertEqual(collect('GiftEvtCfg', rows)[0]['rows'], [[7, 1, 3, 30], [1163, 1, 2]])
-        self.assertEqual(rows, before)
 
     def test_cached_holiday_choices_use_native_negative_value(self):
         holiday = {'label': '是否假期', 'template': [2, 8, 1], 'match': {'0': 2, '1': 8},
@@ -163,9 +167,9 @@ class NativeConditionIntegrationTests(unittest.TestCase):
         gift['20001']['redpoint'] = 0
         # Gift and other normal saves must never enter the whole-Mod migration path.
         with patch.object(m, 'repair', side_effect=AssertionError('migration in save')):
-            saved = request('/api/table-save', {'projectId': self.ident, 'revision': revision,
-                                               'name': 'GiftEvtCfg', 'rows': gift, 'scope': 'local'})
+            saved = request('/api/save-all', {'projectId': self.ident, 'tables': {'GiftEvtCfg': {'set': {'20001': gift['20001']}, 'remove': []}}})
         self.assertTrue(saved['ok'])
+        self.assertEqual(b.read_json(self.cfg / 'GiftEvtCfg.json')['20001']['redpoint'], 0)
         self.assertEqual(b.read_json(self.cfg / 'TalkCfg.json')['1'], row)
 
 

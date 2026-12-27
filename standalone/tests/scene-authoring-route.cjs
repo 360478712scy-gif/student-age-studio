@@ -5,7 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const B=require('../branches.js'),T=require('../timeline.js'),R=require('../remote-talks.js');
 globalThis.StudentAgeRemoteTalks=R;
 const root=path.join(__dirname,'..'),box={window:{StudentAgeBranches:B},setTimeout,clearTimeout};
-vm.runInNewContext(fs.readFileSync(path.join(root,'scene.js'),'utf8'),box);
+vm.runInNewContext(['scene-motion.js','scene.js'].map(f=>fs.readFileSync(path.join(root,''+f),'utf8')).join('\n'),box);
 const Scene=box.window.StudentAgeScene,plain=v=>JSON.parse(JSON.stringify(v));
 const A=311001003,C=311001004,roots=[311001001];
 function original(){return {persons:{0:{id:0},111:{id:111}},backgrounds:{113:{id:113}},events:{311001:{id:311001,talkId:roots}},options:{},faces:{},cgs:{},branchFolders:{},talks:{
@@ -44,12 +44,10 @@ test('undo and redo snapshots, disconnected drafts and absent targets do not inv
  d.talks[777]={id:777,roleIds:[0],bg:0,roles:[]};const s=edit(d,777);assert.equal(s.background,0);assert(s.warnings.length);assert(!s.routeInfo.authoring);
  assert.deepEqual(plain(Scene.pathTo(d,999,roots,{authoring:true}).path),[]);
 });
-const app=fs.readFileSync(path.join(root,'app.js'),'utf8');
-const stageSource=app.slice(app.indexOf('function currentStage('),app.indexOf('function presentRoles('));
-const renderSource=app.slice(app.indexOf('function renderPreview('),app.indexOf('function renderMiniScene('));
+const {app}=require('./app-parts.cjs');
 function editor(d){
- const b={window:{StudentAgeScene:Scene},StudentAgeScene:Scene,Remote:R,S:{doc:d,selected:C,event:311001,grade:1,branchFolders:d.branchFolders},stageMemo:[],stageMemoQueued:false,sceneContext:()=>({roots}),queueMicrotask:()=>{},invalidateStageMemo:()=>{},sceneMode:'edit',sceneSyncing:false,storyPreview:null,talk:()=>d.talks[b.S.selected],prepareSceneExpressions:()=>{},$:()=>({}),renderInspector:()=>{},ensureScene:()=>{}};
- b.scenePlayer=new Scene.Player({getDoc:()=>d,getContext:()=>({roots}),onRender:()=>{}});vm.runInNewContext(stageSource+'\n'+renderSource,b);return b;
+ const b={stageHidden:()=>false,window:{StudentAgeScene:Scene},StudentAgeScene:Scene,Remote:R,S:{doc:d,selected:C,event:311001,grade:1,branchFolders:d.branchFolders},stageMemo:[],stageMemoQueued:false,sceneContext:()=>({roots}),queueMicrotask:()=>{},invalidateStageMemo:()=>{},sceneMode:'edit',sceneSyncing:false,storyPreview:null,talk:()=>d.talks[b.S.selected],prepareSceneExpressions:()=>{},$:()=>({}),renderInspector:()=>{},ensureScene:()=>{}};
+ b.scenePlayer=new Scene.Player({getDoc:()=>d,getContext:()=>({roots}),onRender:()=>{}});vm.runInNewContext(app('currentStage','renderPreview'),b);return b;
 }
 test('actual currentStage → renderPreview → Player.select → refresh keeps scene and warning',()=>{
  const d=original();branch(d);const b=editor(d);b.renderPreview();restored(b.scenePlayer.scene);b.stageMemo=[];restored(b.currentStage());b.scenePlayer.refresh();restored(b.scenePlayer.scene);

@@ -8,14 +8,16 @@ const unique = values => [...new Set(values)];
 const label = (doc,id) => doc.persons?.[id]?.name || (Number(id)===0?'主角':'人物 '+id);
 const protagonistGender=doc=>Number(doc.protagonistGender)===2?2:1;
 const portraitIdentity=(doc,id)=>Number(id)===0&&protagonistGender(doc)===2?'0-female':String(id);
-const supported = new Set([1001,1002,1003,2001,2002,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3012,3013,3014]);
+// 3010、3011 本身没有效果，但写了它的人和写了别的动作的人一样参与明暗和排序
+const supported = new Set([1001,1002,1003,2001,2002,3000,3001,3002,3003,3004,3005,3006,3007,3008,3009,3010,3011,3012,3013,3014]);
 
 // Retained API for callers; native durations are authored data, never repaired.
 function normalizeNativeMoves(talk){return talk;}
-function routes(doc,talk,{allBranches=false}={}) {
+/* playing：按播放的规则来 ── 选项表里写了几个就是几个（包括“确定”），带小游戏的也照常出现，点了之后才停下 */
+function routes(doc,talk,{allBranches=false,playing=false}={}) {
   if(!talk)return [];
-  const result=[];
-  if(talk.miniGame?.length)return [{id:null,label:'先进行小游戏（请在游戏内预演）',type:'external',available:false}];
+  const result=[],all=playing?list(talk.option):[];
+  if(talk.miniGame?.length&&!all.length)return [{id:null,label:'先进行小游戏（请在游戏内预演）',type:'external',available:false}];
   function add(target,text,type,conditional=false,reset=false,extra={},seen=new Set()){
     target=Number(target);if(seen.has(target))return;seen=new Set([...seen,target]);
     const all=Object.values(doc.branchFolders||{}),exit=all.find(f=>f.kind==='condition'&&Number(f.exitId)===target),end=all.some(f=>f.kind==='condition'&&Number(f.endId)===target);
@@ -32,8 +34,9 @@ function routes(doc,talk,{allBranches=false}={}) {
   }
   function exits(targets,text,type,conditional=false,reset=false,extra={}){const values=list(targets);if(!values.length)return;values.forEach((target,index)=>add(target,text+(values.length>1?(index===0?' · 男主角':index===1?' · 女主角':' · 保留的额外目标'):''),type,conditional||values.length>1,reset,{...extra,...(values.length>1?{gender:index===0?1:index===1?2:null,genderOnly:!conditional}: {})}));}
   function eventExit(eventId,text,type,conditional=false){const event=doc.events?.[eventId];if(event&&list(event.talkId).length)exits(event.talkId,text+' · 接续剧情「'+(event.title||'未命名剧情')+'」（预演）',type,conditional,true,{eventId:Number(eventId)});else result.push({id:null,label:text+' · 未载入后续剧情',available:false,type:'external',eventId:Number(eventId)});}
-  const options=list(talk.option);
-  for(const id of options){const optionRouteStart=result.length;const option=doc.options?.[id];if(!option){result.push({id:null,label:'外部选项 '+id,type:'external',available:false});continue;}
+  const B=globalThis.StudentAgeBranches,options=playing?all:B?B.choices(talk):list(talk.option),queued=B?.queuedEvent(talk)||0;
+  for(const id of options){const optionRouteStart=result.length;const option=doc.options?.[id]||(playing&&B?.ENDINGS?.has(id)?{id,content:'确定'}:null);if(!option){result.push({id:null,label:'外部选项 '+id,type:'external',available:false});continue;}
+    if(playing&&(option.miniGame?.length||talk.miniGame?.length)){result.push({id:null,label:(option.content||'选择')+' · 先进行小游戏（游戏内预演）',type:'external',available:false,game:true,optionId:id,optionText:option.content||'未命名选择'});continue;}
     if(option.miniGame?.length){result.push({id:null,label:(option.content||'选择')+' · 先进行小游戏（游戏内预演）',type:'external',available:false});continue;}
     const managedFolder=doc.branchFolders?.[Number(talk.id)+':'+id];
     const managed=managedFolder?.continuation?.kind==='event'&&!list(managedFolder.talkIds).length&&Number(managedFolder.continuation.eventId)===Number(option.nextEvtId);
@@ -41,21 +44,23 @@ function routes(doc,talk,{allBranches=false}={}) {
     const check=!!option.check?.length,conditional=!!(check||option.precondition?.length),name=option.content||'未命名选择';
     if(list(option.talkId).length)exits(option.talkId,name+(check?' · 条件满足':''),'option',conditional);
     else if(option.nextEvtId)optionEvent(name);
+    else if(B?.queuedEvent(option)||queued)eventExit(B?.queuedEvent(option)||queued,name,'option',conditional);
     else result.push({id:null,label:name+(check?' · 条件满足':'')+' · 结束',type:'option',available:true,end:true,conditional});
-    if(check){if(list(option.talkId2).length)exits(option.talkId2,name+' · 条件未满足','option',true);else if(option.nextEvtId)optionEvent(name+' · 条件未满足');else result.push({id:null,label:name+' · 条件未满足 · 结束',type:'option',available:true,end:true,conditional:true});}
+    if(check){const from=result.length;if(list(option.talkId2).length)exits(option.talkId2,name+' · 条件未满足','option',true);else if(option.nextEvtId)optionEvent(name+' · 条件未满足');else result.push({id:null,label:name+' · 条件未满足 · 结束',type:'option',available:true,end:true,conditional:true});for(const r of result.slice(from))r.failed=true;}
     for(const route of result.slice(optionRouteStart)){route.optionId=id;route.optionText=option.content||'未命名选择';}
   }
   const branches=Object.values(doc.branchFolders||{}).filter(f=>f.kind==='condition'&&Number(f.parentTalkId)===Number(talk.id)).sort((a,b)=>a.branchId-b.branchId);
   if(branches.length){
     let fallback=true;
-    for(const f of branches){const check=doc.talks[f.routerId]?.check?.length;add(list(f.talkIds)[0]||f.exitId,'分支'+f.branchId+(check?' · 条件满足':' · 无限制'),'branch',!!check,false,{branchId:f.branchId});if(!check){fallback=false;if(!allBranches)break;}else if(Array.isArray(f.failureNext)){(list(f.failureNext).length?list(f.failureNext):[f.endId]).forEach(id=>add(id,'分支'+f.branchId+' · 判定失败','alternate',true));fallback=false;if(!allBranches)break;}}
+    for(const f of branches){const check=doc.talks[f.routerId]?.check?.length;add(list(f.talkIds)[0]||f.exitId,'分支'+f.branchId+(check?' · 条件满足':' · 无限制'),'branch',!!check,false,{branchId:f.branchId});if(!check){fallback=false;if(!allBranches)break;}else if(Array.isArray(f.failureNext)){(list(f.failureNext).length?list(f.failureNext):[f.endId]).forEach(id=>add(id,'分支'+f.branchId+' · 判定失败','alternate',true,false,{branchId:f.branchId}));fallback=false;if(!allBranches)break;}}
     if(fallback){const next=list(branches[0].baseNext);(next.length?next:[branches[0].endId]).forEach(id=>add(id,'所有分支条件均不满足','alternate',true));}
     return result;
   }
   const conditional=!!talk.check?.length,normal=list(talk.nextTalk),alternate=list(talk.nextTalk2);
   if(conditional){const fallback=!alternate.length||alternate[0]===0?normal:alternate;normal.forEach((target,index)=>{const gender=normal.length>1?(index===0?' · 男主角':' · 女主角'):'';if(!target){add(0,'普通出口为空'+gender,'next',false);return;}add(target,'条件满足'+gender,'next',true,false,{gender:normal.length>1?index+1:null});const other=fallback.length>1?fallback[index]:fallback[0];add(other||0,'条件未满足'+(!alternate.length||alternate[0]===0?' · 沿用普通出口':'')+gender,'alternate',true,false,{gender:normal.length>1?index+1:null});});}
   else exits(normal,options.length?'不选选项，继续对话':'下一句','next',false);
-  if(!normal.some(id=>id>0)&&!alternate.some(id=>id>0)&&!options.length){
+  if(queued&&!options.length&&!conditional){result.length=0;eventExit(queued,'本句结束','event',false);}
+  else if(!normal.some(id=>id>0)&&!alternate.some(id=>id>0)&&!options.length){
     const folder=Object.values(doc.branchFolders||{}).find(f=>list(f.talkIds).at(-1)===Number(talk.id)&&f.continuation?.kind==='event');
     if(folder){result.length=0;eventExit(folder.continuation.eventId,'对话夹结束','event',conditional);}
   }
@@ -105,7 +110,7 @@ function pathTo(doc,target,roots,{authoring=false,authoringTalks=null}={}) {
   const draft=search(starts);if(draft)return {...draft,inferred:true};
   return {path:doc.talks?.[target]?[target]:[],found:false};
 }
-function blank(reference=[2560,1440]) {return {background:0,cg:0,paperId:0,phone:null,phoneEvent:null,roles:{},roleCloths:{},motionStarts:{},talkId:null,speaker:'',speakerIds:[],speakerGender:0,highlightIds:[],content:'',warnings:[],motions:[],reference,trace:[],routeChoices:[],talkingAxis:2,useCloth:null};}
+function blank(reference=[2560,1440]) {return {background:0,cg:0,paperId:0,phone:null,phoneEvent:null,roles:{},roleCloths:{},motionStarts:{},talkId:null,speaker:'',speakerIds:[],speakerGender:0,highlightIds:[],content:'',warnings:[],motions:[],reference,trace:[],routeChoices:[],talkingAxis:2,useCloth:null,cells:[],spare:[],seats:{},cast:[],order:[],left:[]};}
 // Match the native List<T>.Sort introsort, including its unstable equal-key
 // ordering. JavaScript Array.sort is stable and produces different cast slots.
 function nativeRoleOrder(input){
@@ -124,9 +129,9 @@ function nativePositionPlayer(track){
  const f=Math.fround,items=track.steps.map((s,index)=>({...s,index,at:f(s.at),duration:f(s.duration),end:f(s.at+s.duration),from:null})).sort((a,b)=>a.at-b.at||a.index-b.index);
  let point={x:f(track.start.x),y:f(track.start.y)},previous=-1;
  return {get point(){return {...point};},advance(time){const now=f(time);if(now<previous)throw Error('Position playback must advance forwards');
-  for(const s of items){if(s.at>now||(s.at>0?s.end<=previous:s.end<previous))continue;
+  for(const s of items){if(s.at>now||s.end<=previous)continue;
    if(s.set){point={x:f(s.x),y:f(s.y)};continue;}
-   if(!s.from)s.from={...point};const p=s.duration>0?Math.min(1,Math.max(0,f(f(now-s.at)/s.duration))):1;
+   if(!s.from)s.from={...point};const p=now>=s.end?1:s.duration>0?Math.min(1,Math.max(0,f(f(now-s.at)/s.duration))):1;if(p===1){point={x:f(s.x),y:f(s.y)};continue;}
    const ease=f(f(-p)*f(p-2));point={x:f(s.from.x+f(f(s.x-s.from.x)*ease)),y:f(s.from.y+f(f(s.y-s.from.y)*ease))};
   }previous=now;return {...point};}};
 }
@@ -140,146 +145,178 @@ function nativePositionFrames(track){
  for(const time of [...times].sort((a,b)=>a-b))frames.push({time,...player.advance(time)});
  return {duration,frames};
 }
+function nativePositionEnd(track){
+ const player=nativePositionPlayer(track);for(const time of [...new Set(track.steps.flatMap(s=>[s.at,s.at+s.duration]))].sort((a,b)=>a-b))player.advance(time);return player.point;
+}
+/* 立绘的明暗：说话的人正常，旁听的人压到三成，黑影全黑。原版从立绘此刻的颜色判断是否高亮，所以颜色要随人物记下来 */
+const DIM=.3,toneOf=(role,lit=[])=>role.tone??(role.shadow?0:lit.includes(role.id)?1:DIM);
+/* 用图片的人物明暗有 0.4 秒过渡，Live2D 人物立即变化 */
+const flatFigure=(doc,role)=>!((role.grade===0?doc.persons?.[role.id]?.l2d:doc.persons?.[role.id]?.l2d2)||[]).some(v=>typeof v==='string'&&v.trim());
+/* 人物的先后、站位、动作和明暗，照原版 NewTalkView 一步步执行（ShowCurTxt、PlayScreenEffect、CheckRoleAction、PlayRoleEffect）。
+   cells、spare 是原版用字典记人物的枚举次序：离开的人空出的位置，后空的先用；seats 是左中右三处的位置表，走的时候没有释放的位置一直占着；
+   cast 是人物建立的先后，决定 Live2D 人物的前后；left 是上一句退场的人，到下一句开始才真正拿掉。
+   每个人：axis 现在的站位，home 要去的站位，layer 所在的层，nativeTarget* 要去的位置，x y depth 这一句结束时的位置 */
+const POST={1:-800,3:0,2:800},MOVES=new Set([1001,1002,1003,2001,2002,3001,3002,3003,3004,3005,3007,3008,3009]);
+/* 几个人的名字连成一句：A、B和C */
+const together=names=>names.length<2?names[0]||'':names.slice(0,-1).join('、')+'和'+names.at(-1);
 function apply(doc,prior,talk,grade=1,recordTrace=true) {
   if(globalThis.StudentAgeRemoteTalks?.nodeInfo(talk))talk=StudentAgeRemoteTalks.sceneRecord(talk);
-  const state=copy({...prior,trace:[]});state.motionStarts=copy(prior.roles);state.motions=[];state.positionTracks={};state.paperId=0;state.talkId=talk.id;state.trace=recordTrace?[...prior.trace,talk.id]:[];
+  const state=copy({...prior,trace:[]}),half=(state.reference?.[0]||2560)/2;state.motions=[];state.positionTracks={};state.acts={};state.boxShakes=[];state.warnings=[];state.paperId=0;state.talkId=talk.id;state.trace=recordTrace?[...prior.trace,talk.id]:[];
   // NewTalkView retains roleCloths independently of the visible cast.
-  state.roleCloths??={};
-  // Exit records are retained for this line's rendering only. Native removes
-  // the actor after its sequence, so the next line must create a fresh record.
-  for(const [id,role] of Object.entries(state.roles)){if(!role.visible){delete state.roles[id];delete state.motionStarts[id];}else delete role.emoji;}
-  state.speakerIds=list(talk.roleIds).filter(id=>id>=0);state.speaker=talk.roleName||state.speakerIds.map(id=>label(doc,id)).join('、')||'旁白';state.content=talk.content||'';
-  state.highlightIds=unique([...state.speakerIds,...list(talk.highlights)]);
-  for(const [id,on]of Object.entries(talk.studioLighting||{})){state.highlightIds=state.highlightIds.filter(x=>x!==Number(id));if(on)state.highlightIds.push(Number(id));}
-  // Speaking always takes priority, including legacy manual 'off' settings.
-  state.highlightIds=unique([...state.speakerIds,...state.highlightIds]);
-  const genders=unique(state.speakerIds.map(id=>id===0?protagonistGender(doc):Number(doc.persons?.[id]?.gender)||0));
-  state.speakerGender=genders.length===1&&[1,2].includes(genders[0])?genders[0]:0;
+  state.roleCloths??={};state.cells??=[];state.spare??=[];state.seats??={};state.cast??=[];state.order??=[];
+  const drop=id=>{const at=state.cells.indexOf(id);if(at>=0){state.cells[at]=null;state.spare.push(at);}state.cast=state.cast.filter(v=>v!==id);state.order=state.order.filter(v=>v!==id);delete state.roles[id];};
+  for(const id of state.left||[])drop(id);state.left=[];
+  for(const role of Object.values(state.roles)){if(!role.visible&&!role.away){drop(role.id);continue;}delete role.emoji;delete role.emojiMirror;if(!state.cells.includes(role.id))state.cells.push(role.id);if(!state.cast.includes(role.id))state.cast.push(role.id);}
+  state.motionStarts=copy(state.roles);
+  state.speakerIds=list(talk.roleIds).filter(id=>id>=0);state.speaker=talk.roleName||together(state.speakerIds.map(id=>label(doc,id)))||'旁白';state.content=talk.content||'';
+  // 对话框的颜色只看单独说话的人物；主角、多人同时说话和旁白都用中性色。日志另按第一位说话人的性别
+  const single=state.speakerIds.length===1&&state.speakerIds[0]!==0?doc.persons?.[state.speakerIds[0]]:null,first=state.speakerIds[0];
+  state.speakerGender=single?(Number(single.gender)===2?2:1):0;
+  state.logGender=first===undefined?0:first===0?protagonistGender(doc):[1,2].includes(Number(doc.persons?.[first]?.gender))?Number(doc.persons[first].gender):0;
   // NewTalkView.RefreshTalk -> OnBlackBg clears the previous cast before
   // applying this line's actions. bg=0/same background inherits; -2 retains
   // actors across a black transition. CG/comic mode bypasses this clear.
-  const bg=Number(talk.bg)||0,changesScene=bg===-1||bg===-2||(bg!==prior.background&&!!doc.backgrounds?.[bg]);
-  state.transition=(prior.talkId!=null&&(changesScene||Math.floor(prior.talkId/1000)!==Math.floor(talk.id/1000)))?{kind:!prior.talkId||bg<=0||backgroundPath(doc,{background:bg,roles:prior.roles})===backgroundPath(doc,prior)?'wipe':'mosaic',from:prior.background}:null;
-  state.screen=window.StudentAgeScreenEffects?.state(prior.screen,talk,changesScene);
-  if(changesScene&&bg!==-2&&!prior.cg&&!prior.nativeComic){state.roles={};state.motionStarts={};state.talkingAxis=2;}
-  if(!state.speakerIds.length)state.talkingAxis=2;
-  const defaultAxis=state.talkingAxis===3?1:(state.talkingAxis%2+1);
-  if(Number(talk.bg)>0){state.background=Number(talk.bg);if(!state.useCloth?.length){state.useCloth=list(doc.backgrounds?.[state.background]?.cloth);if(!state.useCloth.length)state.useCloth=[0];}}
+  const bg=Number(talk.bg)||0,changesScene=bg===-1||bg===-2||(bg!==prior.background&&!!doc.backgrounds?.[bg]),covered=!!(prior.cg||prior.nativeComic);
+  // 第一次出现背景、黑场、换成同一张图时用黑幕，其余用圆点或菱形
+  state.transition=!covered&&changesScene?{kind:!prior.background||bg<=0||backgroundPath(doc,{background:bg,roles:prior.roles})===backgroundPath(doc,prior)?'wipe':'mosaic',from:prior.background,...(prior.talkId==null?{opening:true}:{})}:null;
+  state.screen=window.StudentAgeScreenEffects?.state(prior.screen,talk,bg>0&&bg!==prior.background&&!!doc.backgrounds?.[bg]);state.cleared=changesScene&&bg!==-2&&!covered;
+  if(state.cleared){Object.assign(state,{roles:{},motionStarts:{},cells:[],spare:[],seats:{},cast:[],order:[],talkingAxis:2});}
+  // 通话中换了背景：另一半画面收起，通话还没有结束，之后登场的人都不显示，直到挂断
+  if(state.phone&&bg>0&&changesScene)state.phone={...state.phone,hidden:true};
+  if(bg>0)state.background=bg;
+  if(bg>0&&!state.useCloth?.length){state.useCloth=list(doc.backgrounds?.[state.background]?.cloth);if(!state.useCloth.length)state.useCloth=[0];}
   // Character-page outfits are chosen by the map place where the player meets a character, never by a dialogue background:
   // in dialogue the game only follows explicit outfit changes and the event's own background rules, so the preview does too.
   const defaultCloth=id=>{if(state.roleCloths[id]!=null)return state.roleCloths[id];if(!state.useCloth?.length)state.useCloth=[0];const special=id===1?1:id===5?2:0;if(special&&doc.backgrounds?.[state.background])return list(doc.backgrounds[state.background].cloth)[special]||0;return state.useCloth[0]||0;};
-  const screen=talk.screenEffect||[];
-  if(screen.length){const code=Number(screen[0]);if(code===4015)state.cg=Number(screen[1]);else if(code===4017){state.cg=0;state.nativeComic=false;}else if(code===4016){state.nativeComic=true;state.warnings.push('漫画画面需在游戏中预演。');}else if(code===4007&&!(talk.roleIds||[]).length){state.warnings.push('本句没有说话人，原版不会启动电话。');}else if(code===4007){state.phone={left:Number(screen[1])||100,right:state.background||201011,caller:Number(screen[2])||0,remote:screen.slice(2).map(Number),local:[...new Set([...(talk.highlights||[]),...(talk.roleIds||[])].map(Number))]};}else if(code===4008){for(const id of state.phone?.remote||[state.phone?.caller])if(state.roles[id])state.roles[id].visible=false;state.phone=null;}else if(!window.StudentAgeScreenEffects?.entries.some(e=>e.id===code))state.warnings.push('这段包含额外屏幕效果，最终效果请在游戏中确认。');}
+  const screen=talk.screenEffect||[],effect=Number(screen[0])||0;
+  // 插画和漫画没有收起就互相接着出现时，先出现过的那一层在下面，文字归刚出现的那一层
+  const panel=[4015,4019].includes(effect)?'cg':effect===4016?'comic':'';if(panel){state.panel=panel;state.panels=unique([...(state.panels||[]),panel]);}
+  if(effect===4015||effect===4019){state.cg=Number(screen[1]);state.cgMini=effect===4019;}else if(effect===4017){state.cg=0;state.cgMini=false;state.nativeComic=null;}
+  else if(effect===4016)state.nativeComic={id:Number(screen[1]),page:Number(screen[2])||1};
+  else if(effect===4007&&!(talk.roleIds||[]).length)state.warnings.push('本句没有说话人，原版不会启动电话。');
+  else if(effect&&effect!==4007&&effect!==4008&&!window.StudentAgeScreenEffects?.known(effect))state.warnings.push('这段包含额外屏幕效果，最终效果请在游戏中确认。');
   if(talk.effect?.length||talk.effect2?.length||talk.miniGame?.length)state.warnings.push('此段的数值变化、奖励或小游戏交由游戏执行。');
-  // Native NewTalkView implicitly brings in a new speaker when there are no explicit actions.
+
+  // ── 这一句有哪些人、各自要做什么 ──
+  const ids=list(talk.roleIds),written=(talk.roles||[]).some(r=>Array.isArray(r)&&r.length),silent=!(ids.length&&(ids.length>1||ids[0]!==-1)),known=id=>id>=0&&!!doc.persons?.[id],here=new Set(Object.keys(state.roles).map(Number)),cells={};if(silent)state.talkingAxis=2;
+  const defaultAxis=state.talkingAxis===3?1:state.talkingAxis%2+1,fresh=new Set();
+  for(const role of Object.values(state.roles)){const sx=role.sx??(role.flip?-1:1)*role.scale;cells[role.id]={x:role.x,y:role.y,z:role.depth||0,sx,sy:role.sy??role.scale,alpha:role.alpha??1,tone:toneOf(role,prior.highlightIds)};role.nativeTargetX??=role.x;role.nativeTargetY??=role.y;role.nativeTargetZ??=role.depth||0;role.home??=role.axis;role.hl??=0;}
+  const make=id=>{let role=state.roles[id];if(role||!known(id))return role||null;role=state.roles[id]={id,unborn:true,visible:false,x:0,y:0,depth:0,nativeTargetX:0,nativeTargetY:0,nativeTargetZ:0,axis:-1,home:defaultAxis,layer:1,face:0,cloth:defaultCloth(id),hair:0,scale:1,flip:false,shadow:false,hl:0,grade,entryTalkId:talk.id,entryImplicit:!written,entryBlock:null};
+    state.roleCloths[id]=role.cloth;fresh.add(id);if(state.spare.length)state.cells[state.spare.pop()]=id;else state.cells.push(id);return role;};
+  const show=role=>{if(cells[role.id])return;cells[role.id]={x:-10000,y:0,z:-10*state.cast.length,sx:1,sy:1,alpha:0,tone:ids.includes(role.id)?role.shadow?0:1:DIM};state.cast.push(role.id);state.order=state.order.filter(v=>v!==role.id);state.order.push(role.id);};
+  const inOrder=()=>state.cells.filter(id=>id!==null&&state.roles[id]).map(id=>state.roles[id]),lit=role=>cells[role.id].tone===(role.shadow?0:1);
+  let talkers=silent?[]:ids.map(make).filter(Boolean);for(const role of talkers)role.hl=1;
+  const actions=[],implicit=new Set(),auto=row=>{implicit.add(row);actions.push(row);};
+  if(written){const entered=new Set();
+    for(const row of nativeRoleOrder(talk.roles.filter(r=>Array.isArray(r)&&r.length))){const id=Number(row[0]),code=Number(row[1]||0);
+      if(code===5001){state.paperId=Number(row[2])||0;continue;}
+      if(!Number.isFinite(id)||id<0||Math.trunc(code/1000)===2&&!state.roles[id])continue;
+      const role=make(id);if(!role)continue;
+      if(code!==0&&!supported.has(code))state.warnings.push(label(doc,id)+' 有一个扩展动作（'+code+'），当前预览保留它但不模拟。');
+      if(code>=1001&&code<=1003){entered.add(id);if(row.length>3)role.home=Math.trunc(Number(row[3])||0);}
+      else if(!here.has(id)&&[3006,3007,3012,3013,3014].includes(code)){   // 刚建立的人物：换装、转身、黑影是登场前就定好的样子
+        if(code===3006){role.cloth=Number(row[2])||0;state.roleCloths[id]=role.cloth;state.explicitCloths=unique([...(state.explicitCloths||[]),id]);}
+        else if(code===3007){role.turn=0;}else if(code===3014)role.hair=Number(row[2])||0;else{role.shadow=code===3012;role.shade=true;}
+        if(!entered.has(id)){entered.add(id);auto([id,1001]);}continue;
+      }
+      actions.push(row);
+    }
+  }else for(const id of ids)if(id!==-1&&!here.has(id)&&state.roles[id])auto([id,1001]);
   // Implicit rows are remembered together with the record they create: a scene change, an
   // exit or a branch reset deletes that record, so the editor must edit the entry that
   // still governs the staging on screen, never a superseded one from an earlier scene.
-  let actions=nativeRoleOrder((talk.roles||[]).filter(Array.isArray));
-  const implicitRows=new Set();let implicitBlock=null;
-  if(!actions.length){actions=state.speakerIds.filter(id=>!state.roles[id]).map(id=>[id,1001,1,defaultAxis,0]);implicitBlock=actions.map(row=>row.slice());for(const row of actions)implicitRows.add(row);}
-  if(Number(screen[0])===4007&&(talk.roleIds||[]).length&&state.phone){
-    const anchor=Number(talk.highlights?.[0]??0),entry=actions.find(r=>Number(r[0])===anchor&&[1001,1002,1003].includes(Number(r[1])));
-    const axis=Number(entry?.[3])||state.roles[anchor]?.axis||2;
-    state.phone.localRight=axis!==1;
-    state.phone.local=state.phone.local.filter(id=>id>=0&&!state.phone.remote.includes(id));
-    for(const id of [...state.phone.remote].reverse()){
-      if(state.roles[id]){state.roles[id].visible=false;delete state.roles[id].nativeTargetX;delete state.roles[id].nativeTargetY;}
-      actions.unshift([id,1001,1,axis===1?2:1,0]);
-    }
+  if(!written){const block=ids.filter(id=>fresh.has(id)).map(id=>[id,1001,1,defaultAxis,0]);for(const id of fresh)state.roles[id].entryBlock=block;}
+  const lights=new Set(list(talk.highlights));for(const [id,on]of Object.entries(talk.studioLighting||{}))if(on)lights.add(Number(id));else lights.delete(Number(id));
+  for(const role of inOrder()){if(lights.has(role.id))role.hl=1;else if(cells[role.id]&&!role.hl&&lit(role))role.hl=!silent&&ids.includes(role.id)?1:-1;if(!actions.some(r=>Number(r[0])===role.id))actions.push([role.id]);show(role);}
+  if(effect===4005)for(const role of inOrder())role.face=Number(screen[1])||0;
+
+  // ── 电话 ── 对方站到主角的另一侧；本来就在场的，从现在的位置走过去
+  if(effect===4007&&ids.length){
+    const anchor=state.roles[list(talk.highlights).length?list(talk.highlights)[0]:0],side=anchor?anchor.home===1?2:anchor.home===2?1:anchor.axis===1?2:anchor.axis===2?1:2:2,remote=screen.slice(2).map(Number);
+    if(!anchor)state.warnings.push(`通话开始时${list(talk.highlights).length?'设为高亮的人物':'主角'}不在场，游戏会停在这一句。请先安排登场，或在高亮中填写在场的人物。`);
+    for(const id of [...ids,...list(talk.highlights)])if(state.roles[id])state.roles[id].call=1;
+    for(const id of remote){const role=make(id);if(!role)continue;show(role);role.call=2;role.axis=-1;role.home=side;(state.callers??=[]).push(id);auto([id,1001]);}
+    state.phone={left:Number(screen[1])||100,right:state.background||201011,caller:Number(screen[2])||0,remote:unique([...(prior.phone?.remote||[]),...remote]),local:unique([...(prior.phone?.local||[]),...list(talk.highlights),...ids].filter(id=>id>=0&&!remote.includes(id))),localRight:side===1};
   }
-  // Native RefreshTalk prepares new actors before playing the sorted actions.
-  // Initial clothing/flip/shadow are state, not delayed playback commands.
-  const creationOrder=[...new Set(actions.map(r=>Number(r[0])))].filter(id=>!state.roles[id]);
-  const entered=new Set(),initial=new Map(),declaredAxes=new Map();
-  for(const row of actions)if(row[1]>=1001&&row[1]<=1003&&row.length>3)declaredAxes.set(Number(row[0]),Number(row[3]));
-  const prepared=[];
-  for(const row of actions){const id=Number(row[0]),code=Number(row[1]);
-    if(code>=1001&&code<=1003)entered.add(id);
-    if(!state.roles[id]?.visible&&[3006,3007,3012,3013,3014].includes(code)){
-      const data=initial.get(id)||{};if(code===3006){data.cloth=Number(row[2])||0;state.explicitCloths=[...new Set([...(state.explicitCloths||[]),id])];}if(code===3007)data.flip=true;if(code===3012||code===3013)data.shadow=code===3012;if(code===3014)data.hair=Number(row[2])||0;initial.set(id,data);
-      if(!entered.has(id)){entered.add(id);const implicit=[id,1001,1,declaredAxes.get(id)||defaultAxis];implicitRows.add(implicit);prepared.push(implicit);}continue;
-    }prepared.push(row);
+  if(effect===4008&&state.phone){state.phone=null;
+    for(const id of state.callers||[]){const role=state.roles[id];if(!role)continue;if(talkers.includes(role)){talkers=[];state.talkingAxis=2;}for(let i=actions.length-1;i>=0;i--)if(Number(actions[i][0])===id)actions.splice(i,1);const seat=state.seats[role.axis]?.indexOf(id)??-1;if(seat>=0)state.seats[role.axis][seat]=-1;drop(id);delete state.motionStarts[id];}
+    state.callers=[];for(const role of Object.values(state.roles)){delete role.call;role.away=false;}
   }
-  actions=prepared;for(const role of Object.values(state.roles))if(role.visible&&!actions.some(r=>Number(r[0])===role.id))actions.push([role.id]);const originalActions=actions;
-  function place(role,axis,layer){
-    const occupied=new Set(Object.values(state.roles).filter(r=>r.visible&&r.id!==role.id&&r.axis===axis).map(r=>r.slot||0));let slot=0;while(occupied.has(slot))slot++;
-    role.slot=slot;const offset=slot===0?0:slot%2?-(slot+1)/2*300:(slot/2)*300;
-    role.x=({1:-800,3:0,2:800}[axis]??0)+offset;role.y=layer===-1?-850:0;role.scale=layer===-1?2:1;role.axis=axis;role.layer=layer;
-    for(const other of Object.values(state.roles))if(other.id!==role.id&&other.visible&&Math.abs(other.x-role.x)<=500&&(other.depth||0)<=(role.depth||0))role.depth=(other.depth||0)-10;
+  // 名牌跟着说话的人走：取几位说话人的平均位置，左右各不超过 470；没有人说话时不变
+  const plate=()=>{if(!talkers.length)return;state.talkingAxis=talkers[0].home;state.plateX=Math.max(-470,Math.min(470,talkers.reduce((n,r)=>n+r.nativeTargetX,0)/talkers.length));};plate();
+
+  // ── 站位 ── 同一处来第二个人时向旁边错开；离得近的 Live2D 人物，后站过来的在前面
+  function place(role,layer,out){
+    const y=layer===-1?-850:0,cell=cells[role.id],from=role.axis,to=role.home,edge=s=>({x:s*(half+500*cell.sx),y,z}),row=state.seats[from];let z=cell.z;
+    if(from!==-1&&row){const at=row.indexOf(role.id);if(at>=0)row[at]=-1;}
+    if(to===-1)return edge(from===1?-1:1);if(out&&(to===1||to===2))return edge(to===1?-1:1);
+    if(!(to in POST))state.warnings.push(label(doc,role.id)+' 的站位编号 '+to+' 无效，游戏会停在这一句。');
+    const seats=state.seats[to]??=[];let n=seats.indexOf(-1);if(n<0){n=seats.length;seats.push(role.id);}else seats[n]=role.id;const x=(POST[to]??0)+(n===0?0:(n%2?-1:1)*Math.trunc((n+1)/2)*300);
+    for(const id of state.cast){const other=state.roles[id];if(id===role.id||!other)continue;if(Math.abs(other.nativeTargetX-x)<=500&&other.nativeTargetZ<=z)z=other.nativeTargetZ-10;}return {x,y,z};
   }
-  const movementDelays={1001:4,1002:4,1003:4,2001:3,2002:2,3001:3,3002:3,3003:3,3004:3,3005:2,3007:2,3008:3,3009:3};
-  for(const role of Object.values(state.roles)){role.x=role.nativeTargetX??role.x;role.y=role.nativeTargetY??role.y;}
-  for(const row of actions){if(!row.length)continue;const id=Number(row[0]),code=Number(row[1]||0);
-    if(code===5001){state.paperId=Number(row[2])||0;continue;}
-    if(!Number.isFinite(id)||id<0)continue;
-    if(code!==0&&!supported.has(code)){state.warnings.push(label(doc,id)+' 有一个扩展动作（'+code+'），当前预览保留它但不模拟。');continue;}
-    let role=state.roles[id];
-    if(!role){
-      if(code===2001||code===2002)continue;
-      role={id,visible:false,x:0,y:0,axis:defaultAxis,layer:1,face:0,cloth:defaultCloth(id),hair:0,scale:1,flip:false,shadow:false,grade};role.depth=-10*(Object.keys(prior.roles||{}).length+Math.max(0,creationOrder.indexOf(id)));Object.assign(role,initial.get(id)||{});state.roles[id]=role;
-      // 这条记录由哪一句、哪一种登场建立；同句的显式登场指令会覆盖它。
-      role.entryTalkId=talk.id;role.entryImplicit=implicitRows.has(row);role.entryBlock=role.entryImplicit?implicitBlock:null;
-      state.roleCloths[id]=role.cloth;
-      if(code>=3000){place(role,declaredAxes.get(id)||defaultAxis,1);state.motionStarts[id]=copy(role);role.visible=true;state.motions.push({id,code:1001,delay:0,fromAxis:defaultAxis});}
-    }
-    const delay=Math.max(0,Number(row[movementDelays[code]])||0);
-    let track=state.positionTracks[id];
-    if(!track){const physical=state.motionStarts[id]||role;track=state.positionTracks[id]={start:{x:physical.x,y:physical.y},steps:[],fresh:!physical.visible};}
-    if(code>=1001&&code<=1003){
-      const axis=Number(row[3])||role.axis||3,layer=Number(row[2])||role.layer||1;
-      if(!implicitRows.has(row)){role.entryTalkId=talk.id;role.entryImplicit=false;role.entryBlock=null;}
-      if(!role.visible||role.axis!==axis||role.layer!==layer)place(role,axis,layer);
-      if(!role.visible)state.motionStarts[id]=copy(role);
-      role.axis=axis;role.layer=layer;role.visible=true;state.motions.push({id,code,delay:Number(row[4])||0,fromAxis:Number(row[5])||axis,shake:Number(row[6])||0});
-    }else if(code===2001||code===2002){
-      const requested=Number(row[2])||role.axis,axis=requested===-1?role.axis:requested,toAxis=axis===1?1:2;
-      // Native releases the occupied slot immediately, then removes the record
-      // only when the full sequence completes. Fade exits keep the live position.
-      if(code===2001){role.x=(toAxis===1?-1:1)*(state.reference[0]/2+500*(state.motionStarts[id]?.scale??role.scale)*(state.motionStarts[id]?.flip?-1:1));role.y=role.layer===-1?-850:0;}
-      else{const physical=state.motionStarts[id]||role;role.x=physical.x;role.y=physical.y;}
-      role.visible=false;role.axis=code===2001&&axis!==role.axis?axis:-1;delete role.slot;
-      state.motions.push({id,code,delay:Number(row[code===2001?3:2])||0,toAxis});
-    }
-    else if(code===3000)role.face=Number(row[2])||0;
-    else if(code===3006){role.cloth=Number(row[2])||0;role.manualCloth=true;state.roleCloths[id]=role.cloth;state.explicitCloths=[...new Set([...(state.explicitCloths||[]),id])];}
-    else if(code===3014){role.hair=Number(row[2])||0;state.warnings.push(label(doc,id)+' 的发型变更需在游戏中确认，截图缓存可能不含该发型。');}
-    else if(code===3004||code===3008){role[code===3004?'x':'y']+=Number(row[2])||0;state.motions.push({id,code,delay:Number(row[3])||0,duration:code===3004&&Number(row[5])>0?Number(row[5]):.4,shake:Number(row[4])||0});}
+  const ranks=[],starts={},inits={},gone=[],AT={1001:4,1002:4,1003:4,2001:3,2002:2,3001:3,3002:3,3003:3,3004:3,3005:2,3007:2,3008:3,3009:3};
+  // 一条指令改了这个人的什么（CheckRoleAction）
+  function check(role,code,row){
+    const id=role.id,has=i=>row.length>i+2,p=i=>Number(row[i+2])||0,cell=cells[id];let dx=0,dy=0,grow=1,layer=role.layer;if(AT[code]&&row.length>AT[code])role.delay=Number(row[AT[code]])||0;
+    if(code>=1001&&code<=1003){role.show=1;layer=has(0)?Math.trunc(p(0))||role.layer:1;
+      if(code!==1001||has(0)){const axis=has(1)?Math.trunc(p(1)):0;role.home=axis||role.axis;if(code===1001){if(has(3))role.inAxis=Math.trunc(p(3));if(has(4))role.unrest=p(4);}}
+      if(!implicit.has(row))Object.assign(role,{entryTalkId:talk.id,entryImplicit:false,entryBlock:null});}
+    else if(code===2001){role.show=0;const axis=has(0)?Math.trunc(p(0)):0;role.home=axis&&axis!==role.axis?axis:-1;}
+    else if(code===2002){role.show=0;role.home=-1;}
+    else if(code===3000)role.face=Math.trunc(p(0));
+    else if(code===3001){role.jump={count:Math.max(1,Math.trunc(p(0))||1),power:has(2)?Math.max(1,p(2)):1};role.hl=1;}
+    else if(code===3002){role.tremble=true;role.unrest=has(0)?p(0):.4;role.hl=1;}
     // Native: 0 hides, anything else is 1.1×. The UP patch (plugin editing mode) multiplies by the parameter.
-    else if(code===3003){const x=row.length>2?Number(row[2]):NaN;role.scale*=window.STUDIO_WORKSHOP_NAV?.pluginEditing?.()&&Number.isFinite(x)?Math.max(0,x):x===0?0:1.1;state.motions.push({id,code,delay:Number(row[3])||0});}
-    else if(code===3005||code===3007){role.flip=!role.flip;state.motions.push({id,code,delay:Number(row[2])||0});}
-    else if(code===3012)role.shadow=true;
-    else if(code===3013)role.shadow=false;
-    else if(code===3009){role.emoji=Math.trunc(Number(row[2]));state.motions.push({id,code,delay:Number(row[3])||0});}
-    else if(code===3001)state.motions.push({id,code,count:Math.min(8,Math.max(1,Number(row[2])||1)),delay:Number(row[3])||0,power:Number(row[4])||1});
-    else if(code===3002)state.motions.push({id,code,duration:Number(row[2])||.4,delay:Number(row[3])||0});
-    if(track.fresh){const first=state.motionStarts[id]||role;track.start={x:first.x,y:first.y};
-      if(code===1001){const axis=Number(row[5])||role.axis;if(axis!==3)track.start.x=(axis===1?-1:1)*(state.reference[0]/2+500*role.scale*(role.flip?-1:1));}
-      if(code===1003)track.start.y-=state.reference[1];
-      track.steps.push({set:true,at:delay,duration:0,...track.start});track.fresh=false;
+    else if(code===3003){const by=has(0)?Number(row[2]):NaN;grow=window.STUDIO_WORKSHOP_NAV?.pluginEditing?.()&&Number.isFinite(by)?Math.max(0,by):by===0?0:1.1;role.hl=1;}
+    else if(code===3004||code===3008){if(code===3004)dx=p(0);else dy=p(0);if(has(2))role.unrest=p(2);if(code===3004&&has(3))role.moveTime=p(3);role.hl=1;}
+    else if(code===3005){role.turn=.05;role.hl=1;}else if(code===3007)role.turn=0;
+    else if(code===3006){role.cloth=p(0);role.manualCloth=true;state.roleCloths[id]=role.cloth;state.explicitCloths=unique([...(state.explicitCloths||[]),id]);}
+    else if(code===3014){role.hair=p(0);state.warnings.push(label(doc,id)+' 的发型变更仅在动态立绘中显示，静态立绘不含该发型。');}
+    else if(code===3009)role.emoji=Math.trunc(p(0));
+    else if(code===3012||code===3013){role.shadow=code===3012;role.shade=true;}
+    if(role.axis!==role.home||role.layer!==layer){
+      const to=place(role,layer,Math.trunc(code/1000)===2);role.nativeTargetX=to.x;role.nativeTargetY=to.y;role.nativeTargetZ=to.z;role.scale=layer===-1?2:1;   // 站位或层一变，缩放也回到这一层的原大小
+      if(role.axis===-1){const side=code===1001?role.inAxis||role.home:3;inits[id]={x:side===1?-half-500*cell.sx:side===2?half+500*cell.sx:to.x,y:side===1||side===2?0:code===1003?to.y-(state.reference?.[1]||1440):to.y};}
+      role.axis=role.home;role.layer=layer;
     }
-    if(code===3004&&row.length>5)track.moveTime=Number(row[5]);
-    const original=state.motionStarts[id],physical=original?.visible?original:{x:-10000,y:0};
-    if(role.x!==physical.x||role.y!==physical.y){
-      track.steps.push({at:delay,duration:track.moveTime>0?track.moveTime:.4,x:role.x,y:role.y,code});track.moveTime=0;
+    if(code===2002){role.nativeTargetX=cell.x;role.nativeTargetY=cell.y;role.nativeTargetZ=cell.z;}
+    role.nativeTargetX+=dx;role.nativeTargetY+=dy;role.scale*=grow;
+  }
+  // ── 逐条执行 ── 每条都从此刻的真实状态出发，按各自的延迟排进这一句的时间线（PlayRoleEffect）
+  for(const row of actions){const id=Number(row[0]),code=Number(row[1]||0),role=state.roles[id];if(!role)continue;
+    if(state.phone&&!role.call){const {x,y,z,...rest}=cells[id];Object.assign(role,{x,y,depth:z,...rest,away:true,visible:false});continue;}role.away=false;   // 通话中，没有参与的人都不显示，也不执行动作
+    const cell=cells[id],act=state.acts[id]??={start:{sx:cell.sx,sy:cell.sy,alpha:cell.alpha,bub:0},steps:[]},{steps}=act,track=state.positionTracks[id]??={start:{x:cell.x,y:cell.y},steps:[]};
+    if(row.length>1)check(role,code,row);const at=Math.max(0,role.delay||0);role.delay=0;
+    if(role.unborn){delete role.unborn;const from=inits[id]||{x:0,y:0};track.start={x:-10000,y:0};track.steps.push({set:true,at,duration:0,...from});state.motionStarts[id]=copy({...role,x:role.nativeTargetX,y:role.nativeTargetY,visible:false});if(!code)state.motions.push({id,code:1002,delay:at});}
+    if(MOVES.has(code))state.motions.push({id,code,delay:at,...(code===3004||code===3008?{duration:code===3004&&role.moveTime>0?role.moveTime:.4}:code===3001?role.jump:code===3002?{duration:role.unrest}:{})});
+    if(Math.abs(cell.x-role.nativeTargetX)>.01||Math.abs(cell.y-role.nativeTargetY)>.01||Math.abs(cell.z-role.nativeTargetZ)>.01){track.steps.push({at,duration:role.moveTime>0?role.moveTime:.4,x:role.nativeTargetX,y:role.nativeTargetY,z:role.nativeTargetZ,code});(starts[id]??=[]).push(at);role.moveTime=0;}
+    if(role.turn!==undefined){const now=Math.abs(cell.sx)===Math.abs(cell.sy)?cell.sx:(cell.sx<0?-1:1)*cell.sy;steps.push({at,dur:role.turn,to:{sx:-now}});delete role.turn;}
+    if(Math.abs(cell.sy-role.scale)>1e-6)steps.push({at,dur:.4,to:{sx:role.scale,sy:role.scale}});
+    // 说话、设为高光的人亮起，其余亮着的人暗下去；跳动、抖动、移动、转身也会让人亮起。图片人物有 0.4 秒过渡，Live2D 人物立即变化
+    if(role.hl<0&&lit(role)||role.hl>0&&!lit(role)||role.shade){
+      if(role.shadow)cell.tone=0;else if(role.hl){const to=role.hl>0?1:DIM,flat=flatFigure(doc,role);cell.tone=flat?1+DIM-to:to;if(flat)steps.push({at,dur:.4,to:{tone:to}});}
     }
+    role.hl=0;delete role.shade;
+    if((role.show??1)!==cell.alpha)steps.push({at,dur:.15,ease:'linear',to:{alpha:role.show??1}});
+    if(role.jump){steps.push({at,dur:.4,jump:role.jump});delete role.jump;}
+    if(role.tremble){if(role.unrest>0){steps.push({at,dur:role.unrest,shake:100});if(talkers.includes(role))state.boxShakes.push({at,dur:role.unrest});}delete role.tremble;delete role.unrest;}
+    if(role.emoji>=0){role.emojiFrom=cell.sx<0;steps.push({at,dur:.5,ease:'back',to:{bub:1}});}
+    ranks.push([role.layer,lit(role),id]);if(code===2001||code===2002)gone.push(id);
   }
-  // Native HelpCheckRoleAction updates one shared delay per role in source order.
-  // Keep existing movement semantics; use that final delay for the native emoji tween.
-  const nativeDelays={},delaySlots={1001:4,1002:4,1003:4,2001:3,2002:2,3001:3,3002:3,3003:3,3004:3,3005:2,3007:2,3008:3,3009:3};
-  for(const row of originalActions){const slot=delaySlots[Number(row[1])];if(slot!==undefined&&row.length>slot)nativeDelays[Number(row[0])]=Number(row[slot])||0;}
-  for(const role of Object.values(state.roles))if(role.emoji!==undefined){role.emojiDelay=nativeDelays[role.id]||0;for(const m of state.motions)if(m.id===role.id&&m.code===3009){m.delay=role.emojiDelay;m.duration=.5;}}
-  if(state.phone){
-    const remote=new Set(state.phone.remote||[]),local=state.phone.local||[],allowed=new Set([...local,...remote]);
-    for(const role of Object.values(state.roles))if(!allowed.has(role.id))role.visible=false;
-    // Keep movement, scaling and exit visibility produced by the original role actions.
+  // 前后遮挡：同层里亮着的在前；远处的层先画，特写最后画
+  {let order=state.order,at=0;const layers=new Map();for(const [layer,on,id]of ranks){const row=layers.get(layer)||[];on?row.push(id):row.unshift(id);layers.set(layer,row);}
+    for(const layer of [...layers.keys()].sort((a,b)=>b-a))for(const id of layers.get(layer)){order=order.filter(v=>v!==id);order.splice(Math.min(at++,order.length),0,id);}state.order=order;}
+  plate();
+  // 登场、移动附带的抖动在第一次移动开始时发作，不计入这一句的时间线；没有移动就留到下一次
+  for(const [id,at]of Object.entries(starts)){const role=state.roles[id];if(!(role.unrest>0))continue;const from=Math.min(...at);state.acts[id].steps.push({at:from,dur:role.unrest,shake:100,after:true});if(talkers.includes(role))state.boxShakes.push({at:from,dur:role.unrest,after:true});delete role.unrest;}
+  // ── 这一句结束时的样子 ──
+  for(const [id,act]of Object.entries(state.acts)){const role=state.roles[id],cell=cells[id],track=state.positionTracks[id];if(!role)continue;act.start.tone=cell.tone;
+    const end=act.steps.length?globalThis.window?.StudentAgeMotion?.end(act)||act.start:act.start;Object.assign(role,{sx:end.sx,sy:end.sy,alpha:end.alpha,tone:end.tone,flip:end.sx<0,visible:true,away:false});
+    if(track.steps.length){const point=nativePositionEnd(track);role.x=point.x;role.y=point.y;const last=track.steps.filter(s=>!s.set).reduce((a,b)=>!a||b.at+b.duration>=a.at+a.duration?b:a,null);if(last)role.depth=last.z;}
+    if(role.emoji>=0){role.emojiMirror=role.flip!==!!role.emojiFrom;role.emojiDelay=state.motions.filter(m=>m.id===role.id&&m.code===3009).at(-1)?.delay||0;for(const m of state.motions)if(m.id===role.id&&m.code===3009)m.duration=.5;}delete role.emojiFrom;
   }
-  for(const [id,track]of Object.entries(state.positionTracks)){
-    const role=state.roles[id];role.nativeTargetX=role.x;role.nativeTargetY=role.y;
-    if(track.steps.length){const end=nativePositionFrames(track).frames.at(-1);role.x=end.x;role.y=end.y;}
-  }
-  if(state.speakerIds.length&&state.roles[state.speakerIds[0]])state.talkingAxis=state.roles[state.speakerIds[0]].axis;
-  if(state.motions.some(m=>(m.code===2001||m.code===2002)&&state.speakerIds.includes(m.id)))state.talkingAxis=2;
+  for(const id of unique(gone)){const role=state.roles[id];role.visible=false;state.left.push(id);if(talkers.includes(role)){talkers=[];state.talkingAxis=2;}}
+  state.highlightIds=Object.values(state.roles).filter(r=>r.visible&&r.tone===(r.shadow?0:1)).map(r=>r.id);
   state.routeChoices=routes(doc,talk);state.warnings=unique(state.warnings);return state;
 }
 // “初始站位”只改决定当前画面站位的那一条登场：人物记录会因换场景、退场或分支复位而重建，
@@ -326,10 +363,12 @@ function setRoleEntry(talk,entry,axis){
 function planSceneDrag(selected,before,roleId,target,evaluate){
  const commands=copy(selected.roles||[]),desired=new Map([[roleId,target]]);
  const visible=Object.values(before.roles).filter(r=>r.visible);
- function ensure(id){for(const code of [3004,3008])if(!commands.some(r=>Number(r[0])===id&&Number(r[1])===code))commands.push(code===3004?[id,code,0,0,0,.4]:[id,code,0,0,0]);}
+ // 每条动作都会按自己的延迟把人往当时的目标带一次，最后一段说了算。补上的移动要与最晚的一段同时结束，才不会被盖掉
+ const slot={1001:4,1002:4,1003:4,3001:3,3002:3,3003:3,3004:3,3005:2,3007:2,3008:3,3009:3},late=row=>Math.max(0,Number(row[slot[Number(row[1])]])||0),length=row=>Number(row[1])===3004&&Number(row[5])>0?Number(row[5]):.4;
+ function ensure(id){const mine=commands.filter(r=>Number(r[0])===id),done=Math.max(.4,...mine.map(r=>late(r)+length(r))),wait=Math.max(0,Math.round((done-.4)*1000)/1000);for(const code of [3004,3008])if(!mine.some(r=>Number(r[1])===code&&late(r)+length(r)>=done-1e-6))commands.push(code===3004?[id,code,0,wait,0,.4]:[id,code,0,wait,0]);}
  function adjust(state){const ordered=nativeRoleOrder(commands);for(const [id,want] of desired)for(const [axis,code]of [['x',3004],['y',3008]]){
    const delta=want[axis]-state.roles[id][axis];if(Math.abs(delta)<.01)continue;
-   const first=ordered.find(r=>Number(r[0])===id&&Number(r[1])===code),key=JSON.stringify(first),row=commands.find(r=>JSON.stringify(r)===key);
+   const first=ordered.filter(r=>Number(r[0])===id&&Number(r[1])===code).sort((a,b)=>late(b)+length(b)-late(a)-length(a))[0],key=JSON.stringify(first),row=commands.find(r=>JSON.stringify(r)===key);
    row[2]=Math.round(((Number(row[2])||0)+delta)*1000)/1000;
  }}
  ensure(roleId);
@@ -349,25 +388,31 @@ function planSceneDrag(selected,before,roleId,target,evaluate){
  }
  throw Error('当前动作组合无法安全调整位置，已保留原指令。');
 }
+/* 这一句的动作要多久（秒）：时间线里最晚结束的一段。登场、移动附带的抖动不拖住翻页 */
+function castLength(state){let end=0;for(const t of Object.values(state?.positionTracks||{}))for(const s of t.steps)end=Math.max(end,s.at+s.duration);for(const a of Object.values(state?.acts||{}))for(const s of a.steps)if(!s.after)end=Math.max(end,(s.at||0)+(s.dur||0));return end;}
 const diskStageCaches=new WeakMap();
+/* 这一句有没有文字。没有文字的句子，游戏只执行效果就走下一句 */
+const spoken=talk=>{const R=globalThis.StudentAgeRemoteTalks;if(typeof talk?.said==='boolean')return talk.said;return !talk||!('content' in talk)&&!R?.nodeInfo(talk)||(R?.nodeInfo(talk)?R.hasText(talk):!!String(talk.content??'').trim());};
 function reconstruct(doc,target,options={}) {
   const remote=globalThis.StudentAgeRemoteTalks?.info(doc.talks),source=doc.talks;
-  const cacheKey=remote?(globalThis.StudentAgeIndexedTalks?.stringify||JSON.stringify)([remote.graphVersion,options.grade,options.reference,options.roots,options.event,doc.protagonistGender,doc.persons,doc.faces,doc.backgrounds,doc.options,doc.branchFolders]):null;
   if(remote)doc={...doc,talks:StudentAgeRemoteTalks.sceneTable(doc.talks,target)};
   const roots=options.roots?.length?options.roots:Object.values(doc.events||{}).flatMap(e=>list(e.talkId));
   const route=options.trace?{found:true,...options.routeInfo,path:options.trace}:pathTo(doc,target,roots);
+  // 每 64 句存一个中途的状态，路线不到 64 句时用不上，也就不必为核对它把人物、场景等整张表写成文字
+  const long=remote&&route.path.length>=64,cacheKey=long?(globalThis.StudentAgeIndexedTalks?.stringify||JSON.stringify)([remote.graphVersion,options.grade,options.reference,options.roots,options.event,doc.protagonistGender,doc.persons,doc.faces,doc.backgrounds,doc.options,doc.branchFolders]):null;
   let state=blank(options.reference||[2560,1440]),trace=[],start=0;
   const event=options.event||Object.values(doc.events||{}).find(e=>list(e.talkId).includes(route.path[0]));
   if(event&&[70,71].includes(Number(event.type)))state.phoneEvent=copy(event);
-  let cache=remote?diskStageCaches.get(source):null;
-  if(remote&&cache?.key!==cacheKey){cache={key:cacheKey,path:[],points:[],bytes:0};diskStageCaches.set(source,cache);}
+  let cache=long?diskStageCaches.get(source):null;
+  if(long&&cache?.key!==cacheKey){cache={key:cacheKey,path:[],points:[],bytes:0};diskStageCaches.set(source,cache);}
   if(cache){let common=0;while(common<Math.min(cache.path.length,route.path.length)&&cache.path[common]===route.path[common])common++;const checkpoint=cache.points.filter(p=>p.index<=common&&p.index<route.path.length).at(-1);if(checkpoint){start=checkpoint.index;state=copy(checkpoint.state);trace=checkpoint.trace.slice();}cache.points=cache.points.filter(p=>p.index<=start);cache.bytes=cache.points.reduce((n,p)=>n+p.bytes,0);cache.path=route.path.slice();}
-  for(let index=start;index<route.path.length;index++){const id=route.path[index],talk=doc.talks?.[id];if(talk){if(state.talkId!==null&&routes(doc,doc.talks[state.talkId]).some(r=>r.id===Number(id)&&r.reset)){state=blank(options.reference||[2560,1440]);trace=[];}state=apply(doc,state,talk,options.grade??1,false);trace.push(talk.id);}
+  for(let index=start;index<route.path.length;index++){const id=route.path[index],talk=doc.talks?.[id];if(talk){if(state.talkId!==null&&routes(doc,doc.talks[state.talkId]).some(r=>r.id===Number(id)&&r.reset)){state=blank(options.reference||[2560,1440]);trace=[];}if(index<route.path.length-1&&!spoken(talk))state={...state,talkId:talk.id,content:''};else state=apply(doc,state,talk,options.grade??1,false);trace.push(talk.id);}
     if(cache&&(index+1)%64===0){const point={index:index+1,state:copy(state),trace:trace.slice()};point.state.content='';point.bytes=JSON.stringify(point).length*2;cache.points.push(point);cache.bytes+=point.bytes;while(cache.points.length>64||cache.bytes>4*1024*1024){const old=cache.points.shift();cache.bytes-=old.bytes;}}
   }
   state.trace=trace;state.routeInfo={found:route.found,...(route.inferred?{inferred:true}:{}),...(route.authoring?{authoring:true}:{})};
   if(route.authoring)state.warnings.push('当前句被前面的分支绕过，编辑画面按保留的原路线还原；实际播放仍按分支条件进行。');
   if(route.inferred)state.warnings.push('这段尚未设置事件入口，按已连接的前后对话还原。');
+  if(state.talkId!==null&&!spoken(doc.talks?.[state.talkId]))state.warnings.push('本句没有文字，播放时将直接跳过，背景、登场与屏幕效果均不执行。');
   if(!route.found&&state.talkId!==null)state.warnings.push('找不到通向这句的事件入口。这里只能从这句开始还原，前一幕状态未知。');
   if(!options.trace&&route.path.some((id,index)=>index<route.path.length-1&&routes(doc,doc.talks[id]).filter(r=>r.available).length>1))state.warnings.push('这句之前有分支；当前按可到达的路线还原。播放时可选择另一条路线。');
   return state;
@@ -451,7 +496,7 @@ function portraitBox(doc,role,img,path=''){
   const bounds=frame?.bounds;
   if(cached&&models?.length&&Array.isArray(params)&&Array.isArray(bounds)&&bounds.length===4&&bounds.every(Number.isFinite)&&bounds[2]>0&&bounds[3]>0){
     const scale=Number(params[0]),flip=Number(params[3])===1?-1:1;
-    if(Number.isFinite(scale)&&scale>0)return {x:(Number(params[1])||0)+flip*(bounds[0]+bounds[2]/2)*scale,bottom:(Number(params[2])||0)+bounds[1]*scale,width:bounds[2]*scale,height:bounds[3]*scale,flip};
+    if(Number.isFinite(scale)&&scale>0)return {x:flip*((Number(params[1])||0)+(bounds[0]+bounds[2]/2)*scale),bottom:(Number(params[2])||0)+bounds[1]*scale,width:bounds[2]*scale,height:bounds[3]*scale,flip};
   }
   if(img?.naturalWidth&&!cached){
     const young=role.grade===0?person.url?.length:!person.url2?.length;
@@ -465,21 +510,25 @@ function portraitBox(doc,role,img,path=''){
   return {x:0,bottom:0,width,height,flip:1,fallback:true};
 }
 
+/* 换上图片。动态立绘的画布留在原处，不跟着换 */
+const hang=(parent,...nodes)=>{for(const n of [...parent.childNodes])if(!n.classList?.contains('scene-live'))n.remove();parent.prepend(...nodes);};
+const OUT_QUAD='cubic-bezier(.333333,.666667,.666667,1)',SMOOTH='cubic-bezier(.333333,0,.666667,1)';
+/* Live2D 人物待机时的呼吸：上身起伏多少（画面单位），取自各模型；没有列出的用中间值 */
+const BREATH={boy:3.2,boy2:6.3,girl:5.9,girl2:12.7,xiaochen2:16,xiaocheng:11.4,xiaocheng2:24.5,xiaochun:6.4,xiaochun2:5.4,xiaojie:8,xiaojie2:14,xiaojun:10.8,xiaojun2:8.8,xiaolei:5,xiaolei2:5.2,xiaolin:4.8,xiaolin2:17.4,xiaomeng:3.6,xiaomeng2:10.3,xiaoxie2:7.8,xiaoya:5.2,xiaoya2:7.4};
+const SANS="'StudentAge sans','Source Han Sans CN','Source Han Sans SC',sans-serif",SERIF="'StudentAge serif','Source Han Serif CN','Source Han Serif SC',serif",BOLD="'StudentAge CG body','StudentAge serif','Source Han Serif CN',serif";
+/* 三种文字框：普通对话、CG、漫画。首行基线从各自的框顶算起 */
+const TEXT={talk:{font:SANS,weight:500,size:40,width:1260,lines:3,gap:.8,top:95.2},cg:{font:BOLD,weight:400,size:50,width:2360,lines:0,gap:.437,top:0,align:'center',middle:{centre:421.6}},comic:{font:BOLD,weight:400,size:50,width:2560,lines:0,gap:.437,top:0,align:'center',middle:{centre:79},auto:{over:2500,height:115,min:18}}};
 class Renderer {
   constructor(container,options={}){
-    this.container=container;this.options=options;this.actors=new Map();this.assetWarnings=new Map();this.drag=null;this.state=null;this.imageLoads=new WeakMap();this.assetEpoch=0;this.pendingDraw=null;this.drawVersion=0;this.exitAnimations=new Map();this.listeners=[];this.disposed=false;
-    container.classList.add('story-scene');container.innerHTML='<div class="scene-backdrop"></div><div class="scene-phone-backdrop" hidden></div><div class="scene-phone-divider" hidden></div><div class="scene-background-label"></div><div class="scene-actors"></div><div class="scene-cg-layer"></div><div class="scene-empty-cast">当前还没有登场的人物</div><div class="scene-dialogue"><button type="button" class="scene-speaker-name" data-scene-choose-speaker><strong></strong></button><p></p><textarea class="scene-dialogue-content" data-edit="content" aria-label="当前对话内容" placeholder="在这里输入对话…" rows="3" hidden></textarea></div><div class="scene-route-overlay" hidden></div><div class="scene-guides"><span>左侧</span><span>中间</span><span>右侧</span></div><div class="scene-paper-overlay" hidden><canvas aria-label="纸条"></canvas></div>';
-    this.actorLayer=container.querySelector('.scene-actors');
-    // One bitmap plane for the entire cast. Per-actor CSS filters/animated layers
-    // can reuse stale WebKit tiles when the editor's stage becomes fullscreen.
-    this.castCanvas=document.createElement('canvas');this.castCanvas.className='scene-cast-canvas';this.castCanvas.setAttribute('aria-hidden','true');container.insertBefore(this.castCanvas,this.actorLayer);
-    this.castContext=this.castCanvas.getContext('2d');this.rasterFrame=null;this.rasterSignature='';this.shadedImages=new WeakMap();this.castImageSequence=0;
-    container.classList.toggle('scene-flat-cast',!!this.castContext);
-    this.resizeObserver=new ResizeObserver(()=>{this.updateUIScale();if(this.state)for(const [id,node] of this.actors){const role=this.state.roles[id];if(role)this.position(node,role,this.state.reference);}this.queueCast();});this.resizeObserver.observe(container);
-    this.dialogue=container.querySelector('.scene-dialogue');this.dialogueInput=this.dialogue.querySelector('textarea');this.speakerButton=this.dialogue.querySelector('.scene-speaker-name');
+    this.container=container;this.options=options;this.actors=new Map();this.assetWarnings=new Map();this.drag=null;this.state=null;this.imageLoads=new WeakMap();this.assetEpoch=0;this.pendingDraw=null;this.drawVersion=0;this.leaving=new Map();this.listeners=[];this.disposed=false;this.size={width:0,height:0};
+    container.classList.add('story-scene');container.innerHTML='<div class="scene-view"><div class="scene-backdrop"></div><div class="scene-phone-backdrop" hidden></div><div class="scene-phone-divider" hidden></div><div class="scene-background-label"></div><div class="scene-actors"></div><div class="scene-cg-layer" hidden><div class="cg-pic"></div></div><div class="scene-comic" hidden></div><div class="scene-empty-cast">当前无登场人物</div><div class="scene-dialogue"><button type="button" class="scene-speaker-name" data-scene-choose-speaker><strong></strong></button><p></p><i class="scene-plane" hidden></i><textarea class="scene-dialogue-content" data-edit="content" aria-label="当前对话内容" placeholder="在这里输入对话…" rows="3" hidden></textarea></div><div class="scene-route-overlay" hidden></div><div class="scene-guides"><span>左侧</span><span>中间</span><span>右侧</span></div><div class="scene-paper-overlay" hidden><canvas aria-label="纸条"></canvas></div></div>';
+    this.view=container.firstElementChild;this.actorLayer=container.querySelector('.scene-actors');
+    this.resizeObserver=new ResizeObserver(()=>{const before=this.size.width;this.measure();this.steady=true;if(this.state&&this.size.width!==before)for(const [id,node] of [...this.actors,...this.leaving]){const role=this.state.roles[id];if(role)this.position(node,role,this.state.reference);}});this.resizeObserver.observe(container);
+    this.dialogue=container.querySelector('.scene-dialogue');this.dialogueInput=this.dialogue.querySelector('textarea');this.speakerButton=this.dialogue.querySelector('.scene-speaker-name');this.plane=this.dialogue.querySelector('.scene-plane');this.paragraph=this.dialogue.querySelector('p');
     if(container.id==='large-scene')this.dialogueInput.id='scene-dialogue-content';
     // Content writes belong to the application's delegated input listener. The
     // renderer keeps these nodes stable, including while IME text is composing.
+    this.dialogueInput.addEventListener('input',()=>this.seatComic());
     this.dialogueInput.addEventListener('compositionstart',()=>{this.dialogueComposing=true;});
     this.dialogueInput.addEventListener('compositionend',()=>{this.dialogueComposing=false;});
     this.speakerButton.addEventListener('click',event=>{if(this.dialogueEditable)this.options.onChooseSpeaker?.(event);});
@@ -491,12 +540,14 @@ class Renderer {
     listen(window,'blur',()=>this.cancelDrag());listen(window,'resize',()=>this.cancelDrag());
     listen(document,'visibilitychange',()=>{if(document.hidden)this.cancelDrag();});
     listen(container,'contextmenu',e=>this.contextMenu(e));
+    // 游戏字体读好之后，字宽变了，按新的重新排一次
+    if(document.fonts)listen(document.fonts,'loadingdone',()=>{window.StudentAgePreviewText?.measure.clear();this.block?.again();this.seatPlane();});
   }
   image(parent,paths,className,alt,onFailure,onSuccess,canInstall){
     const previous=parent.querySelector('img'),keep=!!(previous?.complete&&previous.naturalWidth>0);
     const epoch=this.assetEpoch,img=document.createElement('img'),load={img};this.imageLoads.set(parent,load);
     const current=()=>!this.disposed&&this.imageLoads.get(parent)===load;
-    const failure=()=>{if(!current())return;const retained=keep&&parent.classList.contains('scene-actor-art');if(!retained)parent.replaceChildren();parent.classList.add('asset-missing');onFailure?.(retained);};
+    const failure=()=>{if(!current())return;const retained=keep&&parent.classList.contains('scene-actor-art');if(!retained)hang(parent);parent.classList.add('asset-missing');onFailure?.(retained);};
     if(!paths.length){failure();return;}
     const firstUrl=this.options.assetUrl(paths[0]);
     if(keep&&previous.dataset.sceneAssetEpoch===String(epoch)&&previous.src===new URL(firstUrl,document.baseURI).href){load.install=()=>{if(!current()||canInstall&&!canInstall(previous,paths[0]))return;load.install=null;previous.dataset.scenePath=paths[0];parent.classList.remove('asset-missing');onSuccess?.(paths[0]);};load.install();return;}
@@ -507,10 +558,11 @@ class Renderer {
       img.dataset.scenePath=paths[index];
       // A bitmap may finish before its native bounds. Keep the previous image
       // until both are ready, then install and position in the same task.
-      load.install=()=>{if(!current()||canInstall&&!canInstall(img,paths[index]))return;load.install=null;parent.replaceChildren(img);parent.classList.remove('asset-missing');onSuccess?.(paths[index]);};load.install();
+      load.install=()=>{if(!current()||canInstall&&!canInstall(img,paths[index]))return;load.install=null;hang(parent,img);parent.classList.remove('asset-missing');onSuccess?.(paths[index]);};load.install();
     };
     img.onerror=()=>{if(!current())return;if(++index<paths.length)img.src=this.options.assetUrl(paths[index]);else failure();};img.src=firstUrl;
   }
+
 
   draw(doc,state,{edit=false,animate=false,fromState=null,textEffects=!edit}={}) {
     if(this.disposed)return;
@@ -519,57 +571,100 @@ class Renderer {
       if(doc===this.doc&&state.talkId===this.drag.talkId&&edit&&role?.visible&&['x','y','scale'].every(key=>role[key]===this.drag.role[key])){this.pendingDraw={doc,state,options:{edit,animate}};return;}
       this.cancelDrag(false);
     }
-    this.pendingDraw=null;this.drawVersion++;this.doc=doc;const previous=fromState||this.state;this.state=state;this.edit=edit;this.drawOptions={edit,animate};this.updateUIScale();
-    for(const [id,exit] of this.exitAnimations){if(!animate||state.roles[id]?.visible||previous?.talkId!==state.talkId){this.exitAnimations.delete(id);exit.animation.cancel();exit.node.remove();}}
-
+    this.pendingDraw=null;this.drawVersion++;this.doc=doc;const previous=fromState||this.state;this.state=state;this.edit=edit;this.drawOptions={edit,animate};if(!this.steady||!this.size.width||!this.size.height)this.measure();else this.scale();
+    for(const id of [...this.leaving.keys()])if(!animate||state.roles[id]?.visible||previous?.talkId!==state.talkId)this.dismiss(id);
     this.container.classList.toggle('scene-editing',edit);this.container.classList.toggle('scene-playing',animate);
-    this.container.querySelector('.scene-guides').hidden=!edit||!!state.phone;
-    this.container.classList.toggle('scene-phone',!!state.phone);
-    const phoneBackdrop=this.container.querySelector('.scene-phone-backdrop');phoneBackdrop.hidden=!state.phone;this.container.querySelector('.scene-phone-divider').hidden=!state.phone;
-    phoneBackdrop.style.left=state.phone?.localRight===false?'50%':'0';
-    const phonePath=state.phone?backgroundPath(doc,{...state,background:state.phone.left}):null;
-    if(phonePath!==this.phoneBackground){this.phoneBackground=phonePath;this.image(phoneBackdrop,phonePath?[phonePath]:[],'','通话对象的场景');}
-    const bgPath=backgroundPath(doc,state),backdrop=this.container.querySelector('.scene-backdrop'),bgLabel=this.container.querySelector('.scene-background-label');
-    if(bgPath!==this.background){this.background=bgPath;bgLabel.textContent='';this.image(backdrop,bgPath?[bgPath]:[],'',doc.backgrounds?.[state.background]?.name||'背景',()=>{bgLabel.textContent=state.background?(doc.backgrounds?.[state.background]?.name||'场景')+' · 素材尚未导出':'未设置场景背景';});}
-    const cgPath=doc.cgs?.[state.cg]?.urls?.[0],cgLayer=this.container.querySelector('.scene-cg-layer');cgLayer.hidden=!state.cg;
-    if(cgPath!==this.cg){this.cg=cgPath;this.image(cgLayer,cgPath?[cgPath]:[],'',doc.cgs?.[state.cg]?.name||'CG',()=>{if(state.cg){const text=document.createElement('span');text.textContent=(doc.cgs?.[state.cg]?.name||'CG')+' · 素材尚未导出';cgLayer.append(text);}});}
-    const visible=Object.values(state.roles).filter(r=>r.visible);
-    const exiting=animate?Object.values(state.roles).filter(r=>!r.visible&&state.motions.some(m=>m.id===r.id&&(m.code===2001||m.code===2002))&&(previous?.roles[r.id]?.visible||state.motions.some(m=>m.id===r.id&&m.code>=1001&&m.code<=1003))):[];
-    const rendered=[...visible,...exiting],renderedIds=new Set(rendered.map(r=>r.id));
-    for(const [id,node] of this.actors)if(!renderedIds.has(id)){this.assetWarnings.delete(id);this.actors.delete(id);node.remove();}
-    for(const role of rendered){let node=this.actors.get(role.id);
-      if(!node){node=document.createElement('div');node.className='scene-actor';node.dataset.role=String(role.id);node.innerHTML='<div class="scene-actor-art"></div><span class="scene-actor-emoji" hidden></span><span class="scene-actor-name"></span><span class="scene-drag-tag">拖动位置</span><span class="scene-asset-note"></span>';this.actorLayer.append(node);this.actors.set(role.id,node);}
-      node.querySelector('.scene-actor-name').textContent=label(doc,role.id);node.classList.toggle('scene-speaker',state.highlightIds.includes(role.id));
-      // The editor displays the end pose. Animation must use this dialogue's
-      // reconstructed starting pose, not whichever pose a UI refresh last drew.
-      node.getAnimations?.().forEach(a=>a.cancel());node.scenePositionAnimations=new Map();node.sceneMotionState=null;node.style.transition='none';
-      this.position(node,role,state.reference);node.style.zIndex=String(10-(role.depth||0));
-      const art=node.querySelector('.scene-actor-art');art.getAnimations?.().forEach(a=>a.cancel());
-      this.updateActorImage(doc,role,node);
-      const flipMotion=state.motions.find(m=>m.id===role.id&&(m.code===3005||m.code===3007)),start=state.motionStarts?.[role.id]||role;
-      art.style.transition='none';art.style.transform=`scaleX(${this.artBox(node,role).flip*(role.flip?-1:1)})`;art.style.filter='none';
-      if(animate&&flipMotion&&!!start.flip!==!!role.flip)art.animate?.([{transform:`scaleX(${this.artBox(node,role).flip*(start.flip?-1:1)})`},{transform:art.style.transform}],{duration:flipMotion.code===3005?50:1,delay:Math.max(0,flipMotion.delay)*1000,fill:'backwards'});
-      if(animate)this.animatePosition(node,role,state);
-      const pixelScale=this.unitScale(state.reference);
-      if(animate)for(const m of state.motions.filter(m=>m.id===role.id)){
-        if(m.code===3001)art.animate?.([{translate:'0 0'},{translate:`0 ${-Math.min(100,m.power*10*pixelScale*role.scale)}px`},{translate:'0 0'}],{duration:400/m.count,iterations:m.count,delay:m.delay*1000});
-        const shaking=m.code===3002?m.duration:m.shake;if(shaking>0){const power=Math.max(2,25*pixelScale*role.scale);art.animate?.([{translate:'0 0'},{translate:`${-power}px ${power*.3}px`},{translate:`${power}px ${-power*.3}px`},{translate:'0 0'}],{duration:130,iterations:Math.max(1,Math.round(shaking*1000/130)),delay:m.delay*1000});}
-      }
-    }
-    // Exit keeps the actor alive for its preceding effects and delay. Animate out
-    // after those effects, then remove only this exact node (never a restored one).
-    for(const role of exiting){const id=role.id,node=this.actors.get(id);if(!node)continue;
-      const motion=state.motions.find(m=>m.id===id&&(m.code===2001||m.code===2002));
-      // Position already uses the shared native sequence above. Both native exit
-      // types fade linearly in 150 ms, independently of the movement duration.
-      const animation=node.animate([{opacity:1},{opacity:0}],{duration:150,delay:Math.max(0,motion.delay||0)*1000,fill:'forwards',easing:'linear'}),exit={node,animation};this.exitAnimations.set(id,exit);this.actors.delete(id);
-      const pending=node.getAnimations().map(a=>a.finished.catch(()=>{}));
-      Promise.all(pending).then(()=>{if(this.exitAnimations.get(id)===exit){this.exitAnimations.delete(id);node.remove();this.queueCast();}});
-    }
-    this.container.querySelector('.scene-empty-cast').hidden=rendered.length>0||!!state.cg;
+    this.view.querySelector('.scene-guides').hidden=!edit||!!state.phone;
+    this.drawPlace(doc,state,previous,animate);const cast=this.drawCast(doc,state,previous,animate);
+    this.view.querySelector('.scene-empty-cast').hidden=cast>0||!!state.cg||!!state.nativeComic;
     this.drawDialogue(state,edit,textEffects);this.drawPaper(state,doc);window.StudentAgeScreenEffects?.draw(this,doc,state,animate);
-    this.options.onAssetStatus?.([...this.assetWarnings.values()]);this.options.onStatus?.(state);this.queueCast();return state;
+    if(animate)for(const s of state.boxShakes||[])this.rock(s);window.StudentAgeLive?.plan(this);
+    this.options.onAssetStatus?.([...this.assetWarnings.values()]);this.options.onStatus?.(state);return state;
   }
+  /* 背景、电话的另一半画面、CG 和漫画 */
+  drawPlace(doc,state,previous,animate){
+    const find=s=>this.view.querySelector(s),bgPath=backgroundPath(doc,state),backdrop=find('.scene-backdrop'),bgLabel=find('.scene-background-label'),effect=Number(state.screen?.command?.[0])||0;
+    if(bgPath!==this.background){this.background=bgPath;bgLabel.textContent='';this.image(backdrop,bgPath?[bgPath]:[],'',doc.backgrounds?.[state.background]?.name||'背景',()=>{bgLabel.textContent=state.background?(doc.backgrounds?.[state.background]?.name||'场景')+' · 素材尚未导出':'未设置场景背景';});}
+    const call=state.phone?.hidden?null:state.phone,was=this.phoneSide,phone=find('.scene-phone-backdrop'),line=find('.scene-phone-divider');this.container.classList.toggle('scene-phone',!!call);
+    const shut={left:'inset(0 100% 0 0)',right:'inset(0 0 0 100%)'},open={left:'inset(0 50% 0 0)',right:'inset(0 0 0 50%)'},edge={left:'calc(-1280px * var(--game-ui-scale))',right:'calc(1280px * var(--game-ui-scale))'};
+    if(call){
+      const side=call.localRight===false?'right':'left',path=backgroundPath(doc,{...state,background:call.left});this.phoneLeave?.cancel();this.phoneLeave=null;phone.hidden=line.hidden=false;phone.style.clipPath=open[side];if(path!==this.phoneBackground){this.phoneBackground=path;this.image(phone,path?[path]:[],'','通话对象的场景');}
+      if(animate&&!was){phone.animate([{clipPath:shut[side]},{clipPath:open[side]}],{duration:400,easing:OUT_QUAD});line.animate([{translate:edge[side]},{translate:'0'}],{duration:400,easing:OUT_QUAD});}this.phoneSide=side;
+    }else if(was){
+      this.phoneSide=null;if(animate){line.animate([{translate:'0'},{translate:edge[was]}],{duration:250,easing:OUT_QUAD,fill:'forwards'});this.phoneLeave=phone.animate([{clipPath:open[was]},{clipPath:shut[was]}],{duration:250,easing:OUT_QUAD,fill:'forwards'});const mine=this.phoneLeave;mine.finished.then(()=>{if(this.phoneLeave===mine){phone.hidden=line.hidden=true;mine.cancel();line.getAnimations().forEach(a=>a.cancel());}},()=>{});}else phone.hidden=line.hidden=true;
+    }else if(!this.phoneLeave)phone.hidden=line.hidden=true;
+    const urls=doc.cgs?.[state.cg]?.urls||[],cgPath=urls[protagonistGender(doc)===2&&urls.length>1?1:0],layer=find('.scene-cg-layer'),pic=layer.firstElementChild;
+    if(state.cg){
+      this.cgLeave?.cancel();this.cgLeave=null;layer.hidden=false;layer.classList.toggle('mini',!!state.cgMini);
+      if(cgPath!==this.cg){this.cg=cgPath;this.image(pic,cgPath?[cgPath]:[],'',doc.cgs?.[state.cg]?.name||'CG',()=>{const text=document.createElement('span');text.textContent=(doc.cgs?.[state.cg]?.name||'CG')+' · 素材尚未导出';pic.append(text);});}
+      if(animate&&(effect===4015||effect===4019))layer.animate([{opacity:0},{opacity:1}],{duration:250,easing:OUT_QUAD});this.zoom(pic,animate&&effect===4015,!this.edit&&!state.cgMini);
+    }else if(!layer.hidden&&!this.cgLeave){if(animate){this.cgLeave=layer.animate([{opacity:1},{opacity:0}],{duration:500,easing:OUT_QUAD,fill:'forwards'});const mine=this.cgLeave;mine.finished.then(()=>{if(this.cgLeave===mine){layer.hidden=true;mine.cancel();this.cgLeave=null;this.cg=undefined;pic.replaceChildren();}},()=>{});}else{layer.hidden=true;this.cg=undefined;pic.replaceChildren();}}
+    this.actorLayer.classList.toggle('covered',!!state.cgMini||!!state.cg&&effect!==4015);this.drawComic(doc,state,animate&&effect===4016,animate);
+  }
+  /* CG 在三十秒里慢慢放大到 1.2 倍，换下一张时接着当前的大小继续，不回到原大 */
+  zoom(pic,fresh,on){
+    if(!on){this.zooming?.cancel();this.zooming=null;return;}const z=this.zoomed??={from:1,at:performance.now()},now=()=>z.from+(1.2-z.from)*Math.min(1,(performance.now()-z.at)/30000);if(fresh&&this.zooming){z.from=now();z.at=performance.now();this.zooming.cancel();this.zooming=null;}
+    if(!this.zooming){z.from=now();z.at=performance.now();this.zooming=pic.animate([{scale:String(z.from)},{scale:'1.2'}],{duration:30000,fill:'forwards'});}
+  }
+  /* 漫画：一格一张整屏的图，一层层叠上去；翻页后前面的都留着，直到换一部或收起 */
+  drawComic(doc,state,fresh,animate){
+    const box=this.view.querySelector('.scene-comic'),row=state.nativeComic&&doc.cgs?.[state.nativeComic.id],page=state.nativeComic?.page||0,counts=row?.comic||[];
+    if(!row||page>counts.length){clearInterval(this.comicTimer);if(!box.hidden&&!box._out){const end=()=>{box._out=null;box.hidden=true;box.replaceChildren();box._id=null;};if(animate){box._out=box.animate([{opacity:1},{opacity:0}],{duration:row?100:500,easing:OUT_QUAD,fill:'forwards'});const mine=box._out;mine.finished.then(()=>{if(box._out===mine){mine.cancel();end();}},()=>{});}else end();}return;}
+    const under=state.panels?.[1]==='cg';if(box.classList.contains('under')!==under)box.classList.toggle('under',under);
+    box._out?.cancel();box._out=null;box.hidden=false;if(box._id!==row.id){clearInterval(this.comicTimer);box.replaceChildren();box._id=row.id;}
+    const name=row.urls?.[protagonistGender(doc)===2&&row.urls.length>1?1:0],add=(p,i,move)=>{const key=p+'-'+i;if(box.querySelector(`[data-key="${key}"]`))return;const img=document.createElement('img');img.dataset.key=key;img.alt='';img.src=this.options.assetUrl(`comic/${name}/${key}`);box.append(img);if(!animate)return;img.animate([{opacity:0},{opacity:1}],{duration:500,easing:OUT_QUAD});const from={1:'-50% 0',2:'50% 0',3:'0 50%',4:'0 -50%'}[move];if(from)img.animate([{translate:from},{translate:'0 0'}],{duration:400,easing:OUT_QUAD});};
+    for(let p=1;p<page;p++)for(let i=1;i<=counts[p-1];i++)add(p,i,0);const total=counts[page-1];if(!fresh){if(!animate||!box.querySelector(`[data-key="${page}-1"]`))for(let i=1;i<=total;i++)add(page,i,0);return;}
+    clearInterval(this.comicTimer);let i=1;add(page,1,(row.move||[]).includes(page)?row.move[page-1]:0);if(total>1)this.comicTimer=setInterval(()=>{add(page,++i,0);if(i>=total)clearInterval(this.comicTimer);},500);
+  }
+  drawCast(doc,state,previous,animate){
+    const visible=Object.values(state.roles).filter(r=>r.visible);
+    const going=animate?(state.left||[]).map(id=>state.roles[id]).filter(r=>r&&!r.away):[];
+    const rendered=[...visible,...going],ids=new Set(rendered.map(r=>r.id)),live=rendered.filter(r=>!flatFigure(doc,r)).sort((a,b)=>(b.depth||0)-(a.depth||0)).map(r=>r.id),order=state.order||[];
+    for(const [id,node] of this.actors)if(!ids.has(id)){this.assetWarnings.delete(id);this.actors.delete(id);node.remove();}
+    for(const role of rendered){let node=this.actors.get(role.id);
+      if(!node){node=document.createElement('div');node.className='scene-actor';node.dataset.role=String(role.id);node.innerHTML='<div class="scene-actor-art"></div><span class="scene-actor-emoji" hidden></span><span class="scene-actor-name"></span><span class="scene-drag-tag">拖动位置</span><span class="scene-asset-note"></span>';node.born=performance.now();this.actorLayer.append(node);this.actors.set(role.id,node);}
+      const art=node.firstElementChild,rank=live.indexOf(role.id),lit=role.tone===(role.shadow?0:1);
+      node.querySelector('.scene-actor-name').textContent=label(doc,role.id);node.classList.toggle('scene-speaker',lit);node.classList.toggle('live',rank>=0);
+      // 编辑时显示这一句结束时的样子；播放时从这一句开始时的样子演起，与上一次画到哪里无关
+      for(const a of node.motion?.all||[])a.cancel();node.motion=null;
+      this.position(node,role,state.reference);node.style.zIndex=String(rank>=0?100+rank:Math.max(1,order.indexOf(role.id)+1));
+      const tone=role.tone??1;art.style.filter=tone===1?'':`brightness(${tone})`;this.updateActorImage(doc,role,node);
+      this.breathe(node,role);if(animate)this.perform(node,role,state);
+    }
+    // 退场的人演完自己的动作再离开，之后同一个人重新登场时是新的一份
+    for(const role of going){const id=role.id,node=this.actors.get(id);if(!node)continue;this.actors.delete(id);this.leaving.set(id,node);Promise.all((node.motion?.all||[]).map(a=>a.finished.catch(()=>{}))).then(()=>{if(this.leaving.get(id)===node)this.dismiss(id);});}
+    return rendered.length;
+  }
+  dismiss(id){const node=this.leaving.get(id);if(!node)return;this.leaving.delete(id);for(const a of node.motion?.all||[])a.cancel();node.remove();}
+  /* 把这一句的时间线交给浏览器播放：整个人的位置、大小和透明度，立绘自己的明暗和跳动，头上的气泡 */
+  perform(node,role,state){
+    const M=window.StudentAgeMotion,track=state.positionTracks?.[role.id],act=state.acts?.[role.id];if(!M||!track&&!act)return;
+    const steps=[...(track?.steps||[]).map(s=>s.set?{at:s.at,set:{x:s.x,y:s.y}}:{at:s.at,dur:s.duration,to:{x:s.x,y:s.y}}),...(act?.steps||[])];if(!steps.length)return;
+    const start={x:track?.start.x??role.x,y:track?.start.y??role.y,...act?.start};
+    const {long,frames}=M.frames({start,steps});if(!(long>0))return;node.motion={long,frames,role,all:[]};this.compose(node);
+  }
+  compose(node){
+    const {long,frames,role,all}=node.motion,unit=this.unit,S=role.scale||1,F=role.flip?-1:1,r=v=>Math.round(v*1000)/1000,art=node.firstElementChild,bubble=node.querySelector('.scene-actor-emoji'),mirror=role.emojiMirror?-1:1,varies=(...keys)=>frames.some(f=>keys.some(k=>Math.abs(f[k]-frames.at(-1)[k])>1e-6)),live=varies('alpha')&&window.StudentAgeLive?.fade(node,node.motion);
+    const tracks=[
+      [node,varies('x','y','sx','sy'),f=>({transform:`translate(calc(-50% + ${r((f.x-role.x)*unit)}px),${r((role.y-f.y)*unit)}px) scale(${r(f.sx/(S*F))},${r(f.sy/S)})`})],
+      [node,varies('alpha')||!role.visible,f=>({opacity:live?+(f.alpha>0):r(f.alpha)})],
+      [art,varies('ox','oy'),f=>({translate:`${r(f.ox*S*unit)}px ${r(-f.oy*S*unit)}px`})],
+      [art,varies('tone'),f=>({filter:`brightness(${r(f.tone)})`})],
+      [bubble,role.emoji>=0&&varies('bub'),f=>({transform:`scale(${r(f.bub*mirror)},${r(f.bub)})`})]
+    ];
+    tracks.forEach(([target,on,frame],i)=>{if(!on)return;const keys=frames.map(f=>({...frame(f),offset:Math.min(1,f.t/long)}));if(all[i])all[i].effect.setKeyframes(keys);else all[i]=target.animate(keys,{duration:long*1000,fill:role.visible?'none':'forwards'});});node.motion.unit=unit;node.motion.all=all.filter(Boolean);
+  }
+  /* 快进时，正在做的动作也跟着变快 */
+  pace(rate){for(const node of [...this.actors.values(),...this.leaving.values()])for(const a of node.motion?.all||[])a.playbackRate=rate;if(this.rocking)this.rocking.playbackRate=rate;for(const a of this.shakes||[])a.playbackRate=rate;}
+  /* 待机时的呼吸，只在播放时有；换表情不会从头开始 */
+  breathe(node,role){
+    if(window.StudentAgeLive?.show(this,node,role)){if(node.live.now&&node.breath){node.breath.cancel();node.breath=null;}return;}
+    const img=node.querySelector('.scene-actor-art img'),on=!this.edit&&node.classList.contains('live')&&img&&!matchMedia('(prefers-reduced-motion: reduce)').matches;if(node.breath&&(!on||node.breath.effect.target!==img)){node.breath.cancel();node.breath=null;}if(!on||node.breath)return;
+    const models=role.grade===0?this.doc.persons?.[role.id]?.l2d:this.doc.persons?.[role.id]?.l2d2,name=String(models?.[protagonistGender(this.doc)===2&&models.length>1&&Number(role.id)===0?1:0]||'').split('/').pop(),high=this.artBox(node,role).height||1500,rise=(BREATH[name]||7)/high,at=(t,v)=>({transform:`scaleY(${1+rise*v})`,offset:t/7.967});
+    node.breath=img.animate([at(0,0),at(1,.8),at(3,0),at(5,1),at(7,0),at(7.967,0)],{duration:7967,iterations:Infinity});node.breath.currentTime=(performance.now()-node.born)%7967;
+  }
+  /* 说话的人抖动时，对话框跟着一起抖 */
+  rock({at,dur}){const path=window.StudentAgeMotion?.shakePath(dur);if(!path?.length)return;const long=dur*1000,u=this.unit,keys=[{translate:'0 0',offset:0},...path.map(s=>({translate:`${s.x*u}px ${-s.y*u}px`,offset:Math.min(1,(s.at+s.dur)/dur)}))];this.rocking?.cancel();this.rocking=this.dialogue.animate(keys,{duration:long,delay:at*1000});}
   get paperVisible(){return !!this.state?.paperId&&this.paperClosed!==this.state.talkId;}
   dismissPaper(){if(!this.paperVisible)return false;this.paperClosed=this.state.talkId;this.container.querySelector('.scene-paper-overlay').hidden=true;return true;}
   drawPaper(state,doc){
@@ -578,53 +673,19 @@ class Renderer {
     if(!this.paperVisible)return;
     const paper=doc.papers?.[state.paperId];if(!paper){overlay.hidden=true;this.paperClosed=state.talkId;return;}
     overlay.onclick=e=>{e.stopPropagation();this.dismissPaper();this.options.onPaperClose?.();};
-    const signature=JSON.stringify(paper);if(this.paperSignature===signature)return;this.paperSignature=signature;
+    const shown={...paper,content:this.fill(paper.content),name:this.fill(paper.name)},signature=JSON.stringify(shown);if(this.paperSignature===signature)return;this.paperSignature=signature;
     const canvas=overlay.querySelector('canvas'),scale=Math.max(1,Number(paper.scale)||1);
     canvas.style.width=`calc(${554*scale}px * var(--game-ui-scale))`;canvas.style.height=`calc(${558*scale}px * var(--game-ui-scale))`;
-    window.StudentAgePreviewUI?.drawPaper(canvas,paper,doc);
+    window.StudentAgePreviewUI?.drawPaper(canvas,shown,doc);
   }
-  queueCast(){
-    if(this.disposed||!this.castContext||this.rasterFrame!==null)return;
-    this.rasterFrame=requestAnimationFrame(()=>{this.rasterFrame=null;this.paintCast();});
-  }
-  shadeImage(img,shade){
-    if(!shade)return img;
-    let entry=this.shadedImages.get(img);if(entry?.shade===shade)return entry.canvas;
-    if(!entry){const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;entry={canvas,shade:null};this.shadedImages.set(img,entry);}
-    const {canvas}=entry,ctx=canvas.getContext('2d');ctx.globalCompositeOperation='source-over';ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0);ctx.globalCompositeOperation='source-atop';ctx.fillStyle=`rgba(0,0,0,${shade})`;ctx.fillRect(0,0,canvas.width,canvas.height);entry.shade=shade;return canvas;
-  }
-  paintCast(){
-    if(this.disposed||!this.castContext||!this.state)return;
-    const stage=this.stageRect(),dpr=Math.min(2,window.devicePixelRatio||1);
-    if(stage.width<=0||stage.height<=0)return;
-    const width=Math.max(1,Math.round(stage.width*dpr)),height=Math.max(1,Math.round(stage.height*dpr));
-    let resized=false;if(this.castCanvas.width!==width||this.castCanvas.height!==height){this.castCanvas.width=width;this.castCanvas.height=height;resized=true;}
-    const nodes=[...this.actors.entries(),...Array.from(this.exitAnimations,([id,exit])=>[id,exit.node])],rows=[];
-    for(const [id,node] of nodes){
-      const role=this.state.roles[id],art=node.querySelector('.scene-actor-art'),img=art?.querySelector('img');
-      if(!role||!node.isConnected||!img?.complete||!img.naturalWidth)continue;
-      const box=node.getBoundingClientRect(),style=getComputedStyle(art),rect=art.getBoundingClientRect();
-      const matrix=new DOMMatrixReadOnly(style.transform==='none'?undefined:style.transform),flip=matrix.a;
-      const fit=Math.min(box.width/img.naturalWidth,box.height/img.naturalHeight),w=img.naturalWidth*fit,h=img.naturalHeight*fit;
-      if(!img.dataset.castFrameId)img.dataset.castFrameId=String(++this.castImageSequence);
-      rows.push({id,img,shade:role.shadow?1:this.state.highlightIds.includes(id)?0:.38,
-        x:rect.left+rect.width/2-stage.left,y:rect.bottom-stage.top,w,h,flip,opacity:Number(getComputedStyle(node).opacity),layer:Number(node.style.zIndex)||0});
-    }
-    rows.sort((a,b)=>a.layer-b.layer);
-    const signature=JSON.stringify([width,height,!!this.state.phone,...rows.map(r=>[r.img.dataset.castFrameId,r.img.src,r.shade,r.x,r.y,r.w,r.h,r.flip,r.opacity,r.layer])]);
-    if(resized||signature!==this.rasterSignature){
-      this.rasterSignature=signature;const ctx=this.castContext;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,stage.width,stage.height);
-      for(const row of rows){if(!row.opacity||Math.abs(row.flip)<.00001)continue;ctx.save();if(this.state.phone){ctx.beginPath();ctx.rect((this.state.phone.local?.includes(row.id)!==(this.state.phone.localRight===false))?stage.width/2:0,0,stage.width/2,stage.height);ctx.clip();}ctx.globalAlpha=row.opacity;ctx.translate(row.x,row.y);ctx.scale(row.flip,1);ctx.drawImage(this.shadeImage(row.img,row.shade),-row.w/2,-row.h,row.w,row.h);ctx.restore();}
-    }
-    // Delayed animations are 'running' as well. Static scenes consume no RAF loop.
-    if(nodes.some(([,node])=>node.getAnimations?.({subtree:true}).some(a=>a.playState==='running')))this.queueCast();
-  }
+  /* 正文里的 {0}、{5}、{93104} 等换成实际的称呼 */
+  fill(text){return window.StudentAgePreviewText?.fill?window.StudentAgePreviewText.fill(text,{persons:this.doc?.persons,gender:protagonistGender(this.doc||{}),grade:this.options.grade?.()??1,item:this.options.itemOf}):String(text??'');}
   updateActorImage(doc,role,node){
     const art=node.querySelector('.scene-actor-art'),key=[role.id,role.grade,role.cloth,role.face,Number(role.id)===0?protagonistGender(doc):0,portraitCandidates(doc,role).join('|')].join('-');
       if(node.dataset.asset!==key){node.dataset.asset=key;this.assetWarnings.delete(role.id);node.querySelector('.scene-asset-note').textContent='';
         const retry=()=>{if(this.disposed||this.actors.get(role.id)!==node||node.dataset.asset!==key)return;node.dataset.asset='';const latest=this.state?.roles[role.id];if(latest?.visible)this.updateActorImage(this.doc,latest,node);};
         const scheduleRetry=()=>{const note=node.querySelector('.scene-asset-note');note.onclick=e=>{e.stopPropagation();node.sceneRetryCount=0;retry();};if((node.sceneRetryCount||0)<3){node.sceneRetryCount=(node.sceneRetryCount||0)+1;setTimeout(retry,1000*Math.pow(3,node.sceneRetryCount-1));}};
-        const setAssetNote=(note,short)=>{if(node.dataset.asset!==key||(this.actors.get(role.id)!==node&&this.exitAnimations.get(role.id)?.node!==node))return;node.querySelector('.scene-asset-note').textContent=short||'';if(note)this.assetWarnings.set(role.id,note);else this.assetWarnings.delete(role.id);this.options.onAssetStatus?.([...this.assetWarnings.values()]);};
+        const setAssetNote=(note,short)=>{if(node.dataset.asset!==key||(this.actors.get(role.id)!==node&&this.leaving.get(role.id)!==node))return;node.querySelector('.scene-asset-note').textContent=short||'';if(note)this.assetWarnings.set(role.id,note);else this.assetWarnings.delete(role.id);this.options.onAssetStatus?.([...this.assetWarnings.values()]);};
         // While a model's new cloth/grade renders, keep the retained Live2D frame
         // rather than swapping in the original static artwork with its own placement.
         let candidates=portraitCandidates(doc,role);const shown=art.querySelector('img'),person=doc.persons?.[role.id];
@@ -632,7 +693,7 @@ class Renderer {
         this.image(art,candidates,'',label(doc,role.id),retained=>{scheduleRetry();if(retained){setAssetNote(label(doc,role.id)+' 的所选外观暂未读取，已保留原立绘。','点击重试');return;}const missing=document.createElement('div');missing.className='scene-missing-person';missing.textContent=label(doc,role.id)+'\n立绘未缓存';art.append(missing);setAssetNote(label(doc,role.id)+' 的立绘尚未读取，可以重试。','点击重试');},path=>{
           node.sceneRetryCount=0;node.querySelector('.scene-asset-note').onclick=null;
           const person=doc.persons?.[role.id],face=doc.faces?.[role.id*1000+role.cloth*100+role.face],young=(role.grade===0&&person?.url?.length)||(role.grade===1&&!person?.url2?.length),exact=face&&(young?face.icon_xx:face.icon);
-          if(portraitSource(doc,role).missing)setAssetNote(label(doc,role.id)+' 的所选服装或学段缺少这张表情图片，当前按游戏备用规则显示。','表情图片缺失');else if(!path.startsWith('portrait-cache/')&&path!==exact&&(role.face!==0||role.cloth!==0))setAssetNote(label(doc,role.id)+' 当前显示默认立绘；正在读取所选表情或服装。','默认立绘');else setAssetNote('','');const current=this.state?.roles[role.id];if(current)this.position(node,current,this.state.reference);this.queueCast();
+          if(portraitSource(doc,role).missing)setAssetNote(label(doc,role.id)+' 的所选服装或学段缺少这张表情图片，当前按游戏备用规则显示。','表情图片缺失');else if(!path.startsWith('portrait-cache/')&&path!==exact&&(role.face!==0||role.cloth!==0))setAssetNote(label(doc,role.id)+' 当前显示默认立绘；正在读取所选表情或服装。','默认立绘');else setAssetNote('','');const current=this.state?.roles[role.id];if(current){this.position(node,current,this.state.reference);this.breathe(node,current);}
         },(img,path)=>{
           if(this.options.portraitGeometryPending?.(path))return false;
           // The fallback illustration and the Live2D frame have different native
@@ -653,39 +714,64 @@ class Renderer {
     if(this.disposed||!this.doc||!this.state)return;
     // Decoded images can arrive mid-motion. Replace only artwork, never redraw
     // positions or cancel the running Web Animations/exit lifecycle.
-    for(const [id,node] of this.actors){const role=this.state.roles[id];if(role){this.updateActorImage(this.doc,role,node);this.position(node,role,this.state.reference);}}
-    for(const [id,exit] of this.exitAnimations){const role=this.state.roles[id];if(role)this.updateActorImage(this.doc,role,exit.node);}
+    for(const [id,node] of this.actors){const role=this.state.roles[id];if(role){this.updateActorImage(this.doc,role,node);this.position(node,role,this.state.reference);this.breathe(node,role);}}
+    for(const [id,node] of this.leaving){const role=this.state.roles[id];if(role)this.updateActorImage(this.doc,role,node);}
   }
   drawDialogue(state,edit,textEffects){
-    const editable=!!(edit&&state.talkId!==null&&this.options.canEditDialogue?.()),input=this.dialogueInput;
-    const changedTalk=this.dialogueTalkId!==state.talkId,content=String(state.content||''),focused=document.activeElement===input;
-    this.dialogueEditable=editable;this.dialogue.classList.toggle('scene-dialogue-editable',editable);
-    this.dialogue.dataset.cg=String(!!state.cg);if(state.cg)window.StudentAgePreviewUI?.loadCG();
-    this.container.classList.toggle('scene-showing-cg',!!state.cg);
-    this.dialogue.dataset.narration=String(!(state.speakerIds||[]).length);
-    this.dialogue.dataset.speakerAxis=String(state.talkingAxis||1);
-    this.dialogue.dataset.speakerGender=state.speakerGender===1?'male':state.speakerGender===2?'female':'neutral';
-    const name=state.speaker||'旁白';this.speakerButton.querySelector('strong').textContent=name;
+    const editable=!!(edit&&state.talkId!==null&&this.options.canEditDialogue?.()),input=this.dialogueInput,box=this.dialogue,T=window.StudentAgePreviewText;
+    const changedTalk=this.dialogueTalkId!==state.talkId,content=String(state.content||''),focused=document.activeElement===input,kind=state.cg&&state.nativeComic?state.panel||'cg':state.cg?'cg':state.nativeComic?'comic':'talk';
+    this.dialogueEditable=editable;box.classList.toggle('scene-dialogue-editable',editable);
+    box.dataset.cg=String(!!state.cg);box.dataset.kind=kind;if(kind!=='talk')window.StudentAgePreviewUI?.loadCG();
+    this.container.classList.toggle('scene-showing-cg',kind!=='talk');
+    box.dataset.narration=String(!(state.speakerIds||[]).length);
+    box.dataset.speakerGender=state.speakerGender===1?'male':state.speakerGender===2?'female':'neutral';box.dataset.lead=String((state.speakerIds||[])[0]??-1);
+    // 名牌跟着说话的人：几个人一起说时取中间，左右不超出对话框
+    box.style.setProperty('--plate',String(Math.round((state.plateX??-470)*100)/100));
+    const name=state.speaker||'旁白',strong=this.speakerButton.querySelector('strong');if(strong.textContent!==name)strong.textContent=name;
+    if(T){const wide=[...name].reduce((n,c)=>n+T.measure.width(c,SERIF,900),0)||1;strong.style.setProperty('--fit',String(Math.max(3,Math.min(35,Math.floor(270/wide)))));}
     this.speakerButton.disabled=!editable||!this.options.onChooseSpeaker;
     this.speakerButton.setAttribute('aria-label',editable?name+'，点击选择说话人':name);
-    const paragraph=this.dialogue.querySelector('p');const display=content||(state.talkId===null?'选择一句对话，开始预览。':'');if(textEffects&&!edit&&window.StudentAgePreviewText)window.StudentAgePreviewText.render(paragraph,display);else paragraph.textContent=display;paragraph.hidden=editable;input.hidden=!editable;
+    const display=content||(state.talkId===null?'选择一句对话，开始预览。':'');this.paragraph.hidden=editable;input.hidden=!editable;
+    if(!editable&&T?.Block){
+      if(this.block?.kind!==kind){this.paragraph.replaceChildren();this.block=new T.Block(this.paragraph,{...TEXT[kind],sprite:'var(--game-icons)'});this.block.kind=kind;}
+      this.block.set(textEffects&&!edit?this.fill(display):display);if(this.typed!=null)this.block.show(this.typed);
+    }else if(!editable)this.paragraph.textContent=display;else if(this.block){this.block=null;this.paragraph.replaceChildren();}
+    const next=this.doc?.talks?.[list(this.doc.talks?.[state.talkId]?.nextTalk)[0]];this.planeUseful=!edit&&!!content&&(kind==='talk'||Number(next?.screenEffect?.[0])===4017);this.seatPlane();
     if(changedTalk)this.dialogueComposing=false;
     if(input.value!==content&&(changedTalk||!this.dialogueComposing&&(!focused||content!==this.dialogueContent))){
-      const start=input.selectionStart,end=input.selectionEnd,direction=input.selectionDirection,scroll=input.scrollTop;input.value=content;
-      if(focused&&!changedTalk){input.setSelectionRange(Math.min(start,content.length),Math.min(end,content.length),direction);input.scrollTop=scroll;}
+      // 读滚动位置会逼着浏览器立刻排版，只在光标真的在里面时才读
+      if(focused&&!changedTalk){const start=input.selectionStart,end=input.selectionEnd,direction=input.selectionDirection,scroll=input.scrollTop;input.value=content;input.setSelectionRange(Math.min(start,content.length),Math.min(end,content.length),direction);input.scrollTop=scroll;}else input.value=content;
     }
-    this.dialogueTalkId=state.talkId;this.dialogueContent=content;
+    this.dialogueTalkId=state.talkId;this.dialogueContent=content;this.seatComic();
   }
-  updateUIScale(){this.container.style.setProperty('--game-ui-scale',this.unitScale(this.state?.reference||[2560,1440]));}
-  stageRect(){return (this.actorLayer||this.container).getBoundingClientRect();}
-  unitScale(reference){const box=this.stageRect();return Math.min(box.width/reference[0],box.height/reference[1])||1;}
-  artBox(node,role){if(this.drag?.node===node&&this.drag.art)return this.drag.art;const img=node.querySelector('.scene-actor-art img');const sourceRole=img?.scenePortraitRole||role,sourceDoc=img?.scenePortraitGender?{...this.doc,protagonistGender:img.scenePortraitGender}:this.doc;const box=portraitBox(sourceDoc,sourceRole,img,img?.dataset.scenePath||'');
+  /* 漫画里的一句排成一行居中，名字和引号贴在文字两边。直接在画面上改字时，也按写下的内容算宽度，太长就缩小 */
+  seatComic(){
+    const T=window.StudentAgePreviewText,box=this.dialogue;if(!this.dialogueEditable||box.dataset.kind!=='comic'||!T)return;
+    const lines=this.dialogueInput.value.split('\n').map(line=>[...line].reduce((n,c)=>n+T.measure.width(c,BOLD,400),0)),wide=Math.max(0,...lines),size=Math.max(18,11/this.unitScale(),Math.min(44,2140/(wide||1))),rows=lines.reduce((n,w)=>n+Math.max(1,Math.ceil(w*size/2160)),0),set=(k,v)=>box.style.setProperty(k,String(Math.round(v*100)/100));
+    set('--say',size);set('--half',Math.min(1080,wide*size/2));set('--lead',100/Math.min(3,rows));
+  }
+  /* 预览时逐字出现：n 是已经出现的字数。中途重画也按同样的进度接着显示，null 恢复成整句 */
+  type(n){this.typed=n;if(!this.block)return;this.block.show(n??Infinity);this.dialogue.classList.toggle('typing',n!=null&&n<this.block.size);this.seatPlane();}
+  get textSize(){return this.block?.size||0;}
+  /* 纸飞机停在最后一个字的右边，字没出完、出现选项时收起 */
+  seatPlane(){
+    const p=this.plane,b=this.block;if(b?.kind==='comic')this.dialogue.style.setProperty('--half',String(Math.round((b.rows?.[0]?.width||0)*50)/100));
+    const on=this.planeUseful&&b&&!this.edit&&!this.choosing&&!(this.typed!=null&&this.typed<b.size);if(p.hidden!==!on)p.hidden=!on;if(!on)return;
+    const cg=b.kind==='cg',left=(cg?100:b.kind==='comic'?0:70)+b.tail.x+(b.kind==='comic'?71.3:21.04),bottom=b.tail.y+(cg?4.3:b.kind==='comic'?16.8:4.8);p.style.left=`calc(${Math.round(left*100)/100}px * var(--game-ui-scale))`;p.style.top=`calc(${Math.round((bottom-50)*100)/100}px * var(--game-ui-scale))`;
+  }
+  /* 大小由 ResizeObserver 报来，画的时候直接用，不为读大小逼着浏览器重新排版。刚改过大小、紧接着就要画时先说一声 resized */
+  resized(){this.steady=false;}
+  measure(){const box=this.container;this.size={width:box.clientWidth,height:box.clientHeight};this.scale();}
+  scale(){const box=this.container,{width,height}=this.size,[w,h]=this.state?.reference||[2560,1440];this.unit=Math.min(width/w,height/h)||1;const v=String(this.unit);if(this.scaled!==v){this.scaled=v;box.style.setProperty('--game-ui-scale',v);}}
+  stageRect(){return this.actorLayer.getBoundingClientRect();}
+  unitScale(){return this.unit||1;}
+  artBox(node,role){if(this.drag?.node===node&&this.drag.art)return this.drag.art;const img=node.querySelector('.scene-actor-art img');const sourceRole=img?.scenePortraitRole||role,sourceDoc=img?.scenePortraitGender?{...this.doc,protagonistGender:img.scenePortraitGender}:this.doc;const box=portraitBox(sourceDoc,sourceRole,img,img?.dataset.scenePath||node.livePath||'');
     // Geometry still loading: keep the last resolved box for this actor rather than jumping to the generic size.
     if(box.fallback){const last=node.sceneLastBox;if(last&&last.id===role.id)return last.box;return box;}
     node.sceneLastBox={id:role.id,box};return box;}
-  layout(node,role,reference){const box=this.stageRect(),unit=this.unitScale(reference),art=this.artBox(node,role),flip=role.flip?-1:1;
-    return {left:(50+(role.x+art.x*role.scale*flip)*unit/box.width*100)+'%',bottom:((role.y+art.bottom*role.scale)*unit/box.height*100)+'%',height:(art.height*role.scale*unit/box.height*100)+'%',width:(art.width*role.scale*unit/box.width*100)+'%'};}
-  position(node,role,reference){if(this.drag?.node===node)role={...role,x:this.drag.role.x+this.drag.dx,y:this.drag.role.y+this.drag.dy};Object.assign(node.style,this.layout(node,role,reference));const art=node.querySelector('.scene-actor-art');const transform=`scaleX(${this.artBox(node,role).flip*(role.flip?-1:1)})`;if(art.style.transform!==transform)art.style.transform=transform;this.positionEmoji(node,role);if(node.sceneMotionState)this.animatePosition(node,role,node.sceneMotionState,true);this.queueCast();}
+  layout(node,role){const {width,height}=this.size,unit=this.unit,art=this.artBox(node,role),flip=role.flip?-1:1,scale=role.scale||1;
+    return {left:(50+(role.x+art.x*scale*flip)*unit/width*100)+'%',bottom:((role.y+art.bottom*scale)*unit/height*100)+'%',height:(art.height*scale*unit/height*100)+'%',width:(art.width*scale*unit/width*100)+'%',transformOrigin:(50-art.x*flip/art.width*100)+'% '+(100+art.bottom/art.height*100)+'%'};}
+  position(node,role,reference){if(this.drag?.node===node)role={...role,x:this.drag.role.x+this.drag.dx,y:this.drag.role.y+this.drag.dy};Object.assign(node.style,this.layout(node,role,reference));const art=node.firstElementChild,transform=`scaleX(${this.artBox(node,role).flip*(role.flip?-1:1)})`;if(art.style.transform!==transform)art.style.transform=transform;node.classList.toggle('gone',role.scale===0);this.positionEmoji(node,role);if(node.motion&&node.motion.unit!==this.unit)this.compose(node);}
   // Native cell RectTransform + TMP single-sprite middle/centre layout, not a Unicode emoji.
   positionEmoji(node,role){
     const bubble=node.querySelector('.scene-actor-emoji');if(!bubble)return;
@@ -693,7 +779,7 @@ class Renderer {
     this.bubbleReady??=()=>{if(!this.disposed&&this.state)this.refreshPortraits();};
     const assets=index>=0&&this.options.talkUi?bubbleAssets(this.options.talkUi,this.bubbleReady):null;
     const glyph=assets?.manifest?bubbleGlyph(assets.manifest,index):null;
-    if(!glyph){bubble.sceneAnimation?.cancel();bubble.sceneAnimation=null;bubble.sceneVersion=null;bubble.hidden=true;return;}
+    if(!glyph){bubble.hidden=true;return;}
     const m=assets.manifest,b=m.bubble,person=this.doc?.persons?.[role.id]||{},art=this.artBox(node,role),flip=role.flip?-1:1;
     const cell=m.cell,cp=cell.pivot,cs=cell.sizeDelta,pivot=b.pivot,w=b.sizeDelta[0],h=b.sizeDelta[1];
     const px=(b.anchorMin[0]-cp[0])*cs[0],py=(b.anchorMin[1]-cp[1])*cs[1]+bubbleY(person,role.grade,role.id===0&&protagonistGender(this.doc)===2);
@@ -706,42 +792,33 @@ class Renderer {
     const img=cellNode.firstElementChild,rect=glyph.rect,[aw,ah]=e.atlasSize;
     if(img.getAttribute('src')!==assets.emoji)img.src=assets.emoji;
     Object.assign(img.style,{width:aw/rect.m_Width*100+'%',height:ah/rect.m_Height*100+'%',left:-rect.m_X/rect.m_Width*100+'%',top:-(ah-rect.m_Y-rect.m_Height)/rect.m_Height*100+'%'});
-    bubble.hidden=false;
-    if(bubble.sceneVersion!==this.drawVersion){bubble.sceneVersion=this.drawVersion;bubble.sceneAnimation?.cancel();bubble.sceneAnimation=null;
-      if(this.drawOptions?.animate)bubble.sceneAnimation=bubble.animate?.([{transform:'scale(0)'},{transform:'scale(1)'}],{duration:500,delay:Math.max(0,role.emojiDelay||0)*1000,fill:'backwards',easing:'cubic-bezier(0.333333333333,1.567193333333,0.666666666667,1)'});
-    }
-  }
-  animatePosition(node,role,state,retarget=false){
-    if(!node.animate)return;let start=state.motionStarts?.[role.id]||role;const motions=state.motions.filter(m=>m.id===role.id);
-    const entry=motions.find(m=>m.code>=1001&&m.code<=1003),entering=entry&&!start.visible;
-    if(!retarget){node.sceneMotionState=state;node.scenePositionAnimations??=new Map();}
-    function tween(property,from,to,motion,duration=.4,easing='ease-out'){
-      const frames=[{[property]:from},{[property]:to}];
-      if(retarget){const animation=node.scenePositionAnimations?.get(property);if(animation?.playState==='running'||animation?.playState==='paused')animation.effect.setKeyframes(frames);return;}
-      if(from===to)return;node.scenePositionAnimations.set(property,node.animate(frames,{duration:Math.max(.001,motion?.duration||duration)*1000,delay:Math.max(0,motion?.delay||0)*1000,easing,fill:'backwards'}));
-    }
-    const from=this.layout(node,start,state.reference);let left=from.left,bottom=from.bottom;
-    // Native fades every entrance in over 0.15 s, linearly (DOFade 0.15, Ease.Linear), like the exits.
-    if(entering){tween('opacity',0,1,entry,.15,'linear');if(entry.code===1001&&entry.fromAxis!==3)left=entry.fromAxis===1?'-35%':'135%';if(entry.code===1003)bottom=(parseFloat(from.bottom)-100)+'%';}
-    const changeScale=motions.find(m=>m.code===3003),flip=motions.find(m=>m.code===3005||m.code===3007);
-    const track=state.positionTracks?.[role.id];
-    if(track?.steps.length){
-      const timeline=nativePositionFrames(track),frames=timeline.frames.map(p=>{const box=this.layout(node,{...role,x:p.x,y:p.y},state.reference);return {left:box.left,bottom:box.bottom,offset:timeline.duration?p.time/timeline.duration:0};});
-      if(frames.length===1)frames.push({...frames[0],offset:1});
-      if(retarget){const animation=node.scenePositionAnimations?.get('position');if(animation&&(animation.playState==='running'||animation.playState==='paused'))animation.effect.setKeyframes(frames);}
-      // layout() already stores the final pose. A forwards fill would keep an
-      // obsolete endpoint above it after late portrait metadata or a resize.
-      else node.scenePositionAnimations.set('position',node.animate(frames,{duration:Math.max(.001,timeline.duration)*1000,fill:'backwards',easing:'linear'}));
-    }else{
-      tween('left',left,node.style.left,motions.find(m=>m.code===3004)||entry||changeScale||flip,flip?.code===3007?.001:flip?.code===3005?.05:.4);
-      tween('bottom',bottom,node.style.bottom,motions.find(m=>m.code===3008)||entry||changeScale);
-    }
-    const scale=motions.find(m=>m.code===3003);tween('height',from.height,node.style.height,scale);tween('width',from.width,node.style.width,scale);
+    bubble.hidden=false;const mirrored=role.emojiMirror?'scaleX(-1)':'';if(bubble.style.transform!==mirrored)bubble.style.transform=mirrored;
   }
   setSelected(id){this.selected=id;for(const [role,node] of this.actors)node.classList.toggle('scene-selected',role===id);}
-  showChoices(choices,onChoose){const panel=this.container.querySelector('.scene-route-overlay');panel.innerHTML='';panel.hidden=!choices.length;this.container.classList.toggle('scene-awaiting-choice',!!choices.length);
-    if(choices.some(c=>c.conditional)){const note=document.createElement('p');note.className='scene-condition-note';note.textContent='预览不修改游戏数值，请选择要查看的条件路线。';panel.append(note);}
-    for(const choice of choices){const b=document.createElement('button');b.textContent=choice.label+(choice.available?'':' · 当前模组中不可播放');b.disabled=!choice.available;b.onclick=event=>{event.stopPropagation();panel.hidden=true;this.container.classList.remove('scene-awaiting-choice');onChoose(choice);};panel.append(b);}
+  /* ── 选项 ── 整组以画面中线稍上方为中心竖排，限时条排在最前面一起居中；放不下时上下对称露出，不滚动也不缩小。
+     每项 {text, off, tag:{name, fit}, tips:[{text, ok}]}：off 是前提不满足，变灰、不能选，悬停仍有说明 */
+  showOptions(list,{time=0,pick}={}){
+    const panel=this.view.querySelector('.scene-route-overlay'),T=window.StudentAgePreviewText;panel.replaceChildren();panel.hidden=!list.length;this.choosing=!!list.length;this.container.classList.toggle('scene-awaiting-choice',this.choosing);this.tip(null);this.veil(0);this.seatPlane();if(!list.length)return;
+    if(time>0){const bar=document.createElement('div');bar.className='opt-time';bar.innerHTML='<i class="bg"></i><i class="fill"></i><i class="dial"></i><b></b><span>请尽快做出选择!</span>';panel.append(bar);this.clock(time,time);}
+    for(const item of list){
+      const b=document.createElement('button'),t=document.createElement('span'),rows=(T?T.plain(item.text):item.text).split('\n'),wide=Math.max(...rows.map(r=>[...r].reduce((n,c)=>n+(T?T.measure.width(c,SERIF,900):1),0)),.1),size=Math.max(10,Math.min(45,624/wide,92.78/(rows.length*1.437)));
+      b.type='button';b.tabIndex=-1;b.className='opt';t.className='opt-t';const said=document.createElement('span');t.append(said);if(T)T.render(said,item.text,{size});else said.textContent=item.text;t.style.fontSize=`calc(${Math.round(size*100)/100}px * var(--game-ui-scale))`;b.append(t);
+      if(item.tag){const tag=document.createElement('span');tag.className='opt-tag';tag.innerHTML='<b></b>';tag.firstChild.textContent=item.tag.name;b.append(tag);}
+      b.onpointerenter=b.onpointermove=e=>this.tip(b._item.tips,e);b.onpointerleave=()=>this.tip(null);
+      b.onclick=e=>{e.stopPropagation();if(b._item.off)return;const chosen=b._item;this.showOptions([]);pick?.(chosen);};panel.append(b);
+    }
+    this.refreshOptions(list);
+  }
+  /* 选项还是那几个，能不能选、标签和说明变了：就地更新，倒计时照走 */
+  refreshOptions(list){[...this.view.querySelectorAll('.scene-route-overlay>.opt')].forEach((b,i)=>{const item=list[i];if(!item)return;b._item=item;b.toggleAttribute('aria-disabled',!!item.off);if(item.off)b.setAttribute('aria-disabled','true');b.querySelector('.opt-tag')?.classList.toggle('unfit',item.tag?.fit===false);});}
+  /* 限时：浅色的进度从左往右走，右上角的钟面写着剩下的秒数，画面跟着暗下来 */
+  clock(left,total){const bar=this.view.querySelector('.opt-time');if(!bar||left==null)return this.veil(0);const p=Math.max(0,Math.min(1,1-left/total)),n=String(Math.max(0,Math.ceil(left))),b=bar.querySelector('b');bar.style.setProperty('--p',p.toFixed(4));if(b.textContent!==n)b.textContent=n;this.veil(p*.8);}
+  veil(alpha){let n=this.view.querySelector('.scene-veil');if(!alpha){n?.remove();return;}if(!n){n=document.createElement('div');n.className='scene-veil';this.view.append(n);}n.style.opacity=alpha;}
+  /* 跟着鼠标走的说明：右下方离开一点，靠边时翻到另一侧 */
+  tip(rows,event){
+    let n=this.view.querySelector('.scene-tip');if(!rows?.length){n?.remove();return;}if(!n){n=document.createElement('div');n.className='scene-tip';this.view.append(n);}
+    if(n._rows!==rows){n._rows=rows;n.classList.toggle('many',rows.length>1);n.replaceChildren(...rows.map(r=>{const p=document.createElement('p');if(r.html)p.innerHTML=r.html;else p.textContent=(r.ok===false?'×':'√')+r.text;if(!r.html)p.style.color=r.ok===false?'#ff0000':'#0d9300';return p;}));}
+    const box=this.container.getBoundingClientRect(),u=this.unit,w=n.offsetWidth/u,h=n.offsetHeight/u,x=(event.clientX-box.left)/u,y=(event.clientY-box.top)/u,left=x+40+w>=2560?x-w:x+40,top=y+40+h>=1440?Math.max(y-h,40):y+40;n.style.translate=`${left*u}px ${top*u}px`;
   }
   contextMenu(event){
     const target=event.target.closest('.scene-actor');
@@ -755,10 +832,11 @@ class Renderer {
     if(event.button===2||(event.button===0&&event.ctrlKey)){this.contextMenu(event);return;}
     if(event.button!==0)return;this.cancelDrag();if(this.options.onBeforeInteract?.()===false||!this.edit)return;
     const role=this.state.roles[target.dataset.role],node=this.actors.get(Number(target.dataset.role));if(!role?.visible||!node)return;
-    event.preventDefault();const rect=this.stageRect();if(rect.width<=0||rect.height<=0)return;
+    event.preventDefault();const typing=document.activeElement;if(typing?.matches?.('input,textarea')){typing.blur();this.container.focus({preventScroll:true});}   // 光标离开文字，随后的撤销和删除才归人物
+    const rect=this.stageRect();if(rect.width<=0||rect.height<=0)return;
     const art=copy(this.artBox(node,role));
     this.drag={node,art,role:copy(role),talkId:this.state.talkId,doc:this.doc,reference:this.state.reference.slice(),rect,startX:event.clientX,startY:event.clientY,pointer:event.pointerId,dx:0,dy:0,moved:false};
-    node.getAnimations?.().forEach(a=>a.cancel());node.querySelector('.scene-actor-art')?.getAnimations?.().forEach(a=>a.cancel());node.sceneMotionState=null;this.drag.unit=this.unitScale(this.drag.reference);this.drag.bounds=this.dragBounds(this.drag);
+    for(const a of node.motion?.all||[])a.cancel();node.motion=null;this.drag.unit=this.unitScale(this.drag.reference);this.drag.bounds=this.dragBounds(this.drag);
     try{node.setPointerCapture(event.pointerId);}catch{ /* Window listeners still finish drags when WebKit rejects capture. */ }
     node.classList.add('dragging');this.options.onSelectRole?.(role.id);
   }
@@ -792,7 +870,7 @@ class Renderer {
   }
 
   invalidateAssets(force=false){if(force)this.assetEpoch++;this.background=undefined;this.cg=undefined;this.assetWarnings.clear();for(const node of this.actors.values())node.dataset.asset='';}
-  dispose(){releaseBubbleAssets(this.bubbleReady);this.cancelDrag(false);for(const animation of this.screenShakeAnimations||[])animation.cancel();this.screenShakeAnimations=[];this.disposed=true;cancelAnimationFrame(this.rasterFrame);this.resizeObserver?.disconnect();for(const remove of this.listeners)remove();for(const exit of this.exitAnimations.values())exit.animation.cancel();this.exitAnimations.clear();this.container.innerHTML='';this.actors.clear();}
+  dispose(){releaseBubbleAssets(this.bubbleReady);this.cancelDrag(false);this.disposed=true;clearInterval(this.comicTimer);cancelAnimationFrame(this.lidFrame);window.StudentAgeScreenEffects?.sweep(this);for(const id of [...this.leaving.keys()])this.dismiss(id);this.resizeObserver?.disconnect();for(const remove of this.listeners)remove();this.container.innerHTML='';this.actors.clear();}
 }
 
 class Player {
@@ -803,11 +881,11 @@ class Player {
     this.loadSequence=(this.loadSequence||0)+1;this.pause();this.ended=false;this.historyStarted=false;this.routeInfo=routeInfo;this.scene=reconstruct(this.doc,id,{...this.options.getContext(),trace:trace||undefined,routeInfo});this.trace=this.scene.trace.slice();this.render(false);}
   refresh(){if(this.trace.length){this.scene=reconstruct(this.doc,this.trace[this.trace.length-1],{...this.options.getContext(),trace:this.trace,routeInfo:this.routeInfo});this.render(false);}}
   choices(){return this.options.getChoices?.(this.scene)??this.scene.routeChoices??[];}
-  render(animate,initial=false){this.options.onRender(initial?{...this.scene,transition:null}:this.scene,{animate,playing:this.playing,ended:this.ended});}
+  render(animate,initial=false){this.options.onRender(initial&&!(this.scene.transition?.opening&&this.options.opens?.(this.scene))?{...this.scene,transition:null}:this.scene,{animate,playing:this.playing,ended:this.ended});}
   recordStart(reason='play'){if(this.historyStarted||!this.scene?.talkId)return;this.historyStarted=true;this.options.onHistory?.({kind:'start',talkId:this.scene.talkId,reason,scene:copy(this.scene)});}
   play({initial=false}={}){if(!this.scene?.talkId)return;this.recordStart();this.ended=false;this.playing=true;this.resumeAfterChoice=false;this.render(true,initial);this.schedule();}
   pause(){this.playing=false;this.resumeAfterChoice=false;clearTimeout(this.timer);this.timer=null;this.options.onPlaying?.(false);}
-  schedule(){clearTimeout(this.timer);if(!this.playing)return;const choices=this.choices();
+  schedule(){clearTimeout(this.timer);if(!this.playing||this.options.hold?.())return;const choices=this.choices();
     if(choices.length>1||choices.some(c=>c.conditional||c.type==='option'||c.type==='branch')){this.resumeAfterChoice=true;this.playing=false;this.options.onPlaying?.(false);this.options.onChoices?.(choices);return;}
     if(this.options.manual?.())return;
     const motionTime=Math.max(0,...(this.scene.motions||[]).map(m=>(Math.max(0,m.delay||0)+Math.max(.4,m.duration||0,m.shake||0))*1000));
@@ -830,63 +908,7 @@ this.recordStart('choice');if(route.optionId!==undefined||route.conditional||rou
   reset(){this.pause();this.ended=false;const roots=this.options.getContext().roots||[],id=roots[0]||this.trace[0];if(id){this.select(id);this.recordStart('replay');this.options.onSelect?.(id);}}
   dispose(){this.pause();}
 }
-class AudioPlayer {
-  constructor(options){this.options=options;this.bgm=null;this.group=null;this.nativeBgm=null;this.sfx=[];this.lastTalk=null;this.pendingMusic=null;this.desiredMusic=null;this.failedMusic=null;}
-  create(id,volume,loop=false,resource){const url=resource===undefined?this.options.getUrl(Number(id)):resource;if(!url){this.options.onWarning?.('所选声音尚未读取到本地，无法试听。');return null;}const audio=this.options.createAudio?this.options.createAudio(url):new Audio(url);window.StudentAgeAudioFocus?.track(audio);audio.volume=Math.max(0,Math.min(1,Number.isFinite(Number(volume))?Number(volume):1));audio.loop=!!loop;audio.play()?.catch?.(()=>this.options.onWarning?.('声音未能播放，请检查本地素材。'));return audio;}
-  cancelPendingMusic(){const pending=this.pendingMusic;if(!pending)return;this.pendingMusic=null;pending.audio.removeEventListener?.('error',pending.fail);pending.audio.pause();}
-  switchMusic(key,track){
-    const attempt=JSON.stringify([key,track?.url||null]);
-    if(this.desiredMusic?.attempt!==attempt)this.failedMusic=null;
-    this.desiredMusic={key,track,attempt};
-    const configure=audio=>{audio.volume=Math.max(0,Math.min(1,Number.isFinite(Number(track?.volume))?Number(track.volume):1));audio.loop=!!track?.loop;};
-    if(key&&track?.url&&this.bgm&&this.currentMusicUrl===track.url){this.cancelPendingMusic();configure(this.bgm);this.group=key;return;}
-    if(key&&track?.url&&this.pendingMusic?.url===track.url){this.pendingMusic.key=key;this.pendingMusic.attempt=attempt;configure(this.pendingMusic.audio);return;}
-    if(this.pendingMusic?.attempt!==attempt)this.cancelPendingMusic();
-    if(!key){this.bgm?.pause();this.bgm=null;this.group=null;return;}
-    if(this.pendingMusic||this.failedMusic===attempt)return;
-    const warn=()=>{this.failedMusic=attempt;this.options.onWarning?.(this.bgm?'本句背景音乐未能读取，继续播放上一首音乐。':'本句背景音乐未能读取，请检查对应素材。');};
-    if(!track?.url){warn();return;}
-    let audio;
-    try{audio=this.options.createAudio?this.options.createAudio(track.url):new Audio(track.url);}
-    catch{warn();return;}
-    window.StudentAgeAudioFocus?.track(audio);audio.volume=Math.max(0,Math.min(1,Number.isFinite(Number(track.volume))?Number(track.volume):1));audio.loop=!!track.loop;
-    const pending={key,attempt,audio,url:track.url};this.pendingMusic=pending;
-    const fail=()=>{if(this.pendingMusic!==pending)return;this.cancelPendingMusic();warn();};pending.fail=fail;
-    // The game keeps the old channel until the replacement clip has loaded.
-    // A missing URL, decode error or rejected play must not silence that channel.
-    const ready=()=>{
-      if(this.pendingMusic!==pending){audio.pause();return;}
-      audio.removeEventListener?.('error',fail);this.pendingMusic=null;
-      this.bgm?.pause();this.bgm=audio;this.group=pending.key;this.currentMusicUrl=pending.url;this.failedMusic=null;
-    };
-    audio.addEventListener?.('error',fail,{once:true});
-    try{const playing=audio.play();if(playing?.then)playing.then(ready,fail);else ready();}catch{fail();}
-  }
-  musicAt(talkId,index=null){
-    const cues=this.options.getCues()||{},group=index?index.get(Number(talkId)):(cues.bgm||[]).find(g=>(g.talkIds||[]).some(id=>Number(id)===Number(talkId)));
-    if(group&&Number(group.audioId)===0)return false;
-    if(group){this.activeGroup=group;this.nativeBgm=null;return true;}
-    const preserved=Number(cues.nativeAudio?.[talkId]),legacy=preserved?null:this.options.getLegacy?.(talkId);
-    const native=preserved||(Number(legacy?.type)===1?Number(legacy.id):0);
-    if(native){this.activeGroup=null;this.nativeBgm=native;return true;}return false;
-  }
-  prime(trace=[]){
-    this.activeGroup=null;this.nativeBgm=null;const index=new Map();
-    for(const group of this.options.getCues()?.bgm||[])for(const id of group.talkIds||[])index.set(Number(id),group);
-    for(let i=trace.length-1;i>=0;i--)if(this.musicAt(trace[i],index))break;
-  }
-  enter(talkId,trace=null){if(trace)this.prime(trace.slice(0,-1));this.musicAt(talkId);
-    const cues=this.options.getCues()||{},legacy=this.options.getLegacy?.(talkId),group=this.activeGroup;
-    const fallback=!group&&!this.nativeBgm?this.options.getDefaultBgm?.():null;
-    const key=group?JSON.stringify([group.id,group.audioId,group.loop,group.volume]):this.nativeBgm?'native:'+this.nativeBgm:fallback?'default:'+fallback.id+':'+fallback.url:null;
-    const track=group?{url:this.options.getUrl(Number(group.audioId)),volume:group.volume??1,loop:group.loop}:this.nativeBgm?{url:this.options.getUrl(this.nativeBgm),volume:1,loop:true}:fallback?{url:fallback.url,volume:fallback.volume??1,loop:true}:null;
-    this.switchMusic(key,track);
-    if(Number(talkId)!==this.lastTalk){this.sfx=this.sfx.filter(a=>!a.ended);const effects=(cues.sfx?.[talkId]||[]).slice();if(Number(legacy?.type)===2&&!effects.some(c=>Number(c.audioId)===Number(legacy.id)))effects.push({audioId:legacy.id,volume:1});for(const cue of effects){const audio=this.create(cue.audioId,cue.volume??1);if(audio)this.sfx.push(audio);}}
-    this.lastTalk=Number(talkId);
-  }
-  pause(){this.cancelPendingMusic();this.bgm?.pause();for(const audio of this.sfx)audio.pause();}
-  resume(){if(this.bgm&&!this.bgm.ended)this.bgm.play()?.catch?.(()=>{});for(const audio of this.sfx)if(!audio.ended)audio.play()?.catch?.(()=>{});if(this.desiredMusic){const {key,track}=this.desiredMusic;this.switchMusic(key,track);}}
-  stop(){this.pause();this.bgm=null;this.sfx=[];this.group=null;this.nativeBgm=null;this.activeGroup=null;this.lastTalk=null;this.desiredMusic=null;this.failedMusic=null;}
-}
-window.StudentAgeScene={preserveImplicitEntries,planSceneDrag,nativePositionPlayer,nativePositionFrames,nativeRoleOrder,normalizeNativeMoves,staticPortraitSize,bubbleAssets,releaseBubbleAssets,bubbleY,bubbleGlyph,portraitBox,portraitCacheKey,portraitFrames,portraitSizes,protagonistGender,portraitIdentity,routes,pathTo,blank,apply,reconstruct,roleEntry,setRoleEntry,portraitSource,portraitCandidates,backgroundPath,Renderer,Player,AudioPlayer};
+/* 每种大字体第一次量字、第一次画字都要十几毫秒。趁空闲各量一个，进剧本和开始预览时就不必再等 */
+const warm=()=>{const T=window.StudentAgePreviewText;return T?[()=>T.measure.width('字',SERIF,900),()=>T.measure.width('字',SANS,500),()=>T.measure.ink('。',SANS,500)]:[];};
+window.StudentAgeScene={warm,together,castLength,flatFigure,preserveImplicitEntries,planSceneDrag,nativePositionPlayer,nativePositionFrames,nativeRoleOrder,normalizeNativeMoves,staticPortraitSize,bubbleAssets,releaseBubbleAssets,bubbleY,bubbleGlyph,portraitBox,portraitCacheKey,portraitFrames,portraitSizes,protagonistGender,portraitIdentity,routes,pathTo,blank,apply,reconstruct,roleEntry,setRoleEntry,portraitSource,portraitCandidates,backgroundPath,Renderer,Player};
 })();

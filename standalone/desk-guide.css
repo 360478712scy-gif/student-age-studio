@@ -1,0 +1,72 @@
+/* 引导：压暗的画面、取景框、牵线和说明窗 */
+#desk-guide{position:fixed;inset:0;z-index:2900;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:hidden;color:var(--ink);background:none;pointer-events:none}
+.g-dim{position:absolute;inset:0;background:rgba(5,8,12,.68);pointer-events:auto;animation:g-in .28s ease-out}
+[data-theme=day] .g-dim{background:rgba(24,40,52,.5)}
+@keyframes g-in{from{opacity:0}}
+.g-ring{--a:linear-gradient(var(--fill),var(--fill));position:absolute;left:0;top:0;pointer-events:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--fill) 34%,transparent),0 0 34px -4px color-mix(in srgb,var(--fill) 40%,transparent)}
+.g-ring::before{content:"";position:absolute;inset:-5px;background:var(--a) 0 0/20px 2px,var(--a) 0 0/2px 20px,var(--a) 100% 0/20px 2px,var(--a) 100% 0/2px 20px,var(--a) 0 100%/20px 2px,var(--a) 0 100%/2px 20px,var(--a) 100% 100%/20px 2px,var(--a) 100% 100%/2px 20px;background-repeat:no-repeat}
+.g-ring.pop::before{animation:g-lock .42s cubic-bezier(.2,1.2,.4,1)}
+@keyframes g-lock{from{inset:-32px;opacity:0}}
+.g-ring.nudge{animation:g-nudge .32s ease}
+@keyframes g-nudge{40%{box-shadow:0 0 0 7px color-mix(in srgb,var(--fill) 38%,transparent)}}
+.g-line{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;opacity:0}
+.g-line[data-on]{opacity:1;transition:opacity .2s .1s}
+.g-line path{fill:none;stroke:var(--fill);stroke-width:1.5}
+.g-line circle{fill:var(--solid,var(--win));stroke:var(--fill);stroke-width:1.7}
+.g-win{position:absolute;left:0;top:0;width:min(384px,calc(100vw - 28px));pointer-events:auto;background:var(--rim),var(--sheen),var(--pop);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--fill) 38%,transparent),var(--drop);transition:transform .26s var(--ease)}
+.g-in{padding:16px 22px 18px}
+.g-win header{display:flex;align-items:baseline;gap:13px}
+.g-win header b{font:300 31px/38px var(--num);color:var(--brass)}
+.g-win h3{flex:1;margin:0;font:600 18px/38px var(--head);letter-spacing:.04em}
+.g-win header .icon-button{align-self:center;margin-right:-8px}
+.g-bar{display:flex;gap:3px;margin:8px 0 14px}
+.g-bar i{flex:1;height:3px;background:var(--edge)}
+.g-bar [data-ok]{background:var(--fill)}
+.g-bar [data-now]{background:linear-gradient(90deg,var(--fill) 50%,var(--edge) 0)}
+.g-win p{margin:0;line-height:1.75;color:var(--ink2)}
+.g-task{display:grid;grid-template-columns:16px minmax(0,1fr);gap:12px;margin-top:15px;padding:11px 14px;font-weight:560;background:var(--brass-wash);box-shadow:inset 2px 0 0 var(--fill)}
+.g-task i{position:relative;width:16px;height:16px;margin-top:3px;box-shadow:inset 0 0 0 1.5px var(--fill)}
+.g-task i::before{content:"";position:absolute;inset:4.5px;background:var(--fill);animation:g-now 1.3s ease-in-out infinite}
+@keyframes g-now{50%{opacity:.35}}
+.g-task[data-ok]{background:color-mix(in srgb,var(--teal) 13%,transparent);box-shadow:inset 2px 0 0 var(--teal)}
+.g-task[data-ok] i{background:var(--teal);box-shadow:none}
+.g-task[data-ok] i::before{inset:2px 5px 5px;width:5px;height:9px;background:none;border:solid var(--win);border-width:0 2px 2px 0;transform:rotate(42deg);animation:none}
+.g-win footer{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 22px 13px;border-top:1px solid var(--edge2);background:var(--win2)}
+.g-win footer .primary{min-width:104px;min-height:38px}
+.g-win footer .quiet{margin-left:-12px}
+.g-win[data-won] footer .primary{animation:g-call 1.5s ease-in-out .3s infinite}
+@keyframes g-call{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--fill) 24%,transparent)}}
+.g-win[data-mid]{width:min(480px,calc(100vw - 28px));text-align:center}
+.g-win[data-mid] .g-in{display:grid;justify-items:center;padding:34px 40px 26px}
+.g-win[data-mid] img{width:92px;height:92px;filter:drop-shadow(0 12px 22px rgba(0,0,0,.35))}
+.g-win[data-mid] h3{margin-top:16px;font-size:23px;letter-spacing:.07em}
+.g-win[data-mid] p{margin-top:8px}
+.g-win[data-mid] footer{justify-content:center;padding:15px 24px 19px}
+.g-win[data-mid] footer button{min-width:136px;min-height:42px}
+.g-disc{display:grid;place-items:center;width:78px;height:78px;border-radius:50%;color:var(--teal);box-shadow:inset 0 0 0 1.5px var(--teal),0 0 0 7px color-mix(in srgb,var(--teal) 14%,transparent)}
+.g-disc .ico{width:32px;height:32px}
+/* 首次提示 */
+.g-tip{position:fixed;z-index:1200;right:22px;bottom:46px;width:306px;padding:15px 18px 14px;color:var(--ink);background:var(--rim),var(--sheen),var(--pop);box-shadow:inset 0 0 0 1px var(--edge),inset 3px 0 0 var(--fill),var(--drop);animation:g-tip .3s var(--ease)}
+@keyframes g-tip{from{opacity:0;transform:translateX(18px)}}
+.g-tip strong{display:flex;align-items:center;gap:9px;font:600 15px/1.5 var(--head)}
+.g-tip strong .ico{width:17px;height:17px;color:var(--brass)}
+.g-tip p{margin:4px 0 13px;color:var(--ink2)}
+.g-tip div{display:flex;align-items:center;gap:7px}
+.g-tip .sp{flex:1}
+.g-tip button{min-height:32px}
+.g-tip .quiet{margin-left:-10px;color:var(--ink3)}
+/* 操作说明 */
+.g-all .w-hd .b-find{width:250px;margin:0 12px 0 0}
+.g-doc{padding-bottom:12px}
+.g-doc header{position:sticky;top:-8px;z-index:1;display:flex;align-items:center;gap:12px;min-height:52px;margin:0 -30px;padding:6px 30px 0;background:var(--win)}
+.g-doc header h3{margin:0;font-size:16px;color:var(--ink)}
+.g-doc header small{display:flex;align-items:center;gap:5px;color:var(--teal)}
+.g-doc header small .ico{width:13px;height:13px}
+.g-doc .sp{flex:1}
+.g-doc dl{display:grid;grid-template-columns:132px minmax(0,1fr);margin:0}
+.g-doc dt,.g-doc dd{margin:0;padding:10px 0;border-top:1px solid var(--edge2)}
+.g-doc dt{padding-right:18px;font-weight:560}
+.g-doc dd{line-height:1.75;color:var(--ink2)}
+.g-keys{grid-template-columns:1fr auto!important}
+/* 说的不是助手时，助手的浮窗先让开 */
+[data-guide]:not([data-guide=ai]) #desk-ai{visibility:hidden}

@@ -1,4 +1,5 @@
 """Explicit talk deltas preserve unloaded records and revision/transaction guarantees."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import copy
 import sys
 import unittest

@@ -3,6 +3,7 @@
 Windows users reported the editor freezing permanently. Every unbounded wait on a
 request path is covered here: the project save lock and the portrait-size measurement.
 """
+import isolate  # noqa: F401  never the settings of whoever runs this
 import json,os,sys,tempfile,threading,time,unittest,urllib.error,urllib.request
 from pathlib import Path
 from unittest.mock import patch
@@ -72,19 +73,19 @@ class UnboundedWaitTests(unittest.TestCase):
     try:
      with urllib.request.urlopen(request,timeout=20) as response:return response.status,json.load(response)
     except urllib.error.HTTPError as error:return error.status,json.load(error)
-   payload={'projectId':project.id,'revision':revision,'talkPatch':{'version':1,'upsert':{'900001001':{'id':900001001,'content':'锁被占用'}},'deleted':[]}}
+   payload={'projectId':project.id,'story':{'revision':revision,'rows':{'talks':{'set':{'900001001':{'id':900001001,'content':'锁被占用'}},'remove':[]}}}}
    lock_path=project.path/'StudentAgeStudio/.save.lock';lock_path.parent.mkdir(parents=True,exist_ok=True)
    try:
-    # Another editor window is saving: the request answers with a retryable message
+    # Another editor window is saving: the request says which part is still to be written
     # instead of hanging on the lock for as long as that window lives.
     with lock_path.open('a+b') as holder:
      platform_support.lock_file(holder)
      with patch.object(platform_support,'LOCK_TIMEOUT',0.4):
-      started=time.monotonic();status,body=post('/api/save',payload);elapsed=time.monotonic()-started
-     self.assertEqual(status,409);self.assertEqual(body.get('code'),'save_busy');self.assertLess(elapsed,10)
+      started=time.monotonic();status,body=post('/api/save-all',payload);elapsed=time.monotonic()-started
+     self.assertEqual(status,200);self.assertFalse(body['ok']);self.assertTrue(body['failed'][0]['message']);self.assertLess(elapsed,10)
      platform_support.unlock_file(holder)
     # Saving works again as soon as the lock is free.
-    status,body=post('/api/save',payload)
+    status,body=post('/api/save-all',payload)
     self.assertEqual(status,200);self.assertTrue(body.get('ok'))
    finally:
     host.shutdown();host.server_close();host.media_warmup.close();thread.join();store.close()

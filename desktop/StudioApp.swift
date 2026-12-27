@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import AppKit
 import WebKit
 
@@ -13,10 +14,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     var attempts = 0
     var readyTimer: Timer?
     var allowedOrigin: String?
+    var page: URL?                                                       // 已打开的界面地址，含本次会话的令牌
+    var restarts: [Date] = []
     var isClosing = false
     var assetFolderPanel: NSOpenPanel?
     var closeRequestID: String?
     var closeErrorBanner: NSBox?
+    var iconRoot: URL?
+    var microphone: MicrophoneBridge?
     var terminationReply: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -30,28 +35,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = menu
         window = StudioWindow(contentRect: NSRect(x: 0,y: 0,width: 1440,height: 920), styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
-        let version = Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "b1.2.0hotfix"
-        window.title = "拾光工坊·模组编辑器-\(version)"; window.minSize = NSSize(width: 1000,height: 680); if let screen = NSScreen.main { window.setFrame(screen.visibleFrame, display: false) }; window.delegate = self
-        window.backgroundColor = NSColor(red: 0.957,green: 0.965,blue: 0.980,alpha: 1)
+        let version = Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "2.0.0"
+        window.title = "拾光工坊 2.0 · 学生时代模组编辑器 · \(version)"; window.minSize = NSSize(width: 1000,height: 680); if let screen = NSScreen.main { window.setFrame(screen.visibleFrame, display: false) }; window.delegate = self
+        // 固定了日间或夜间时按设置来，否则跟随系统；网页打开后由网页告知当前主题
+        let userData = ProcessInfo.processInfo.environment["STUDIO_USER_DATA_ROOT"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("StudentAgeStudio")
+        let settings = userData.appendingPathComponent("display-settings.json")
+        let saved = ((try? Data(contentsOf: settings)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String:Any])?["theme"] as? String
+        let systemIsLight = NSApp.effectiveAppearance.bestMatch(from: [.aqua,.darkAqua]) == .aqua
         let config = WKWebViewConfiguration(); config.websiteDataStore = .nonPersistent()
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.add(self, name: "studioCloseDecision")
         config.userContentController.add(self, name: "studioAssetFolder")
+        config.userContentController.add(self, name: "studioTheme")
         config.userContentController.addUserScript(WKUserScript(
-            source: "window.STUDIO_NATIVE_CAPABILITIES = Object.freeze({videoFolder: true});",
+            source: "window.STUDIO_NATIVE_CAPABILITIES = Object.freeze({videoFolder: true, microphone: true, moreFolders: true});",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web = WKWebView(frame: window.contentView!.bounds, configuration: config)
+        microphone = MicrophoneBridge(web: web)
         web.autoresizingMask = [.width,.height]; web.uiDelegate = self; web.navigationDelegate = self
         window.contentView!.addSubview(web); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         let sourceRoot = ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"]
         let resourceRoot = sourceRoot.map { URL(fileURLWithPath:$0) } ?? Bundle.main.resourceURL!
-        if sourceRoot != nil { window.title = "拾光工坊 · 源码预览（未打包）" }
-        let logoURL = resourceRoot.appendingPathComponent("standalone/icon.png")
-        let logo = (try? Data(contentsOf:logoURL).base64EncodedString()) ?? ""
-        web.loadHTMLString("<body style='margin:0;background:radial-gradient(ellipse at top left,#dceaff,transparent 65%),#f4f6fa;color:#243246;font-family:system-ui;display:grid;place-items:center;height:100vh'><div style='text-align:center'><img width='112' height='112' src='data:image/png;base64,\(logo)'><h1 style='font-size:40px;letter-spacing:.2em;margin:24px 0 8px'>拾光工坊</h1><p style='color:#5a687b'>学生时代模组编辑器</p></div></body>",baseURL:nil)
+        if sourceRoot != nil { window.title = "拾光工坊 2.0 · 源码预览（未打包）" }
+        iconRoot = resourceRoot.appendingPathComponent("standalone")
+        let mode = ["night","day"].contains(saved ?? "") ? saved! : "auto"
+        showTheme(mode: mode, day: mode == "day" || (mode == "auto" && systemIsLight))
+        // 与网页里的进场画面同一构图、同一底色，换页时看不出接缝
+        let mark = { (name: String) in "url(data:image/svg+xml;base64,\((try? Data(contentsOf: self.iconRoot!.appendingPathComponent(name)).base64EncodedString()) ?? ""))" }
+        web.loadHTMLString("""
+        <meta name='color-scheme' content='light dark'><style>:root{--eye:46%;--c:#f0b053;--m:\(mark("mark-night.svg"))}body{margin:0;height:100vh;overflow:hidden;font-family:-apple-system,"PingFang SC";color:#f0ede4;background:radial-gradient(circle at 50% var(--eye),#0b171e,#03050a 78vh)}
+        i{position:absolute;left:calc(50% - 106px);top:calc(var(--eye) - 106px);width:212px;height:212px;border-radius:50%;background:conic-gradient(var(--c) 0 34%,transparent 34% 50%,var(--c) 50% 62%,transparent 62%);-webkit-mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2.3px) calc(100% - .7px),transparent);animation:t 2.6s linear infinite}
+        b{position:absolute;left:calc(50% - 74px);top:calc(var(--eye) - 74px);width:148px;height:148px;background:var(--m) center/contain no-repeat}h1{position:absolute;left:0;right:0;top:calc(var(--eye) + 126px);margin:0;padding-left:.32em;text-align:center;font-size:25px;line-height:1.4;font-weight:600;letter-spacing:.32em}em{margin-left:.2em;font-size:.7em;font-style:normal;letter-spacing:.06em;color:var(--c)}@keyframes t{to{rotate:360deg}}
+        @media(max-height:760px){:root{--eye:38%}i,b{scale:.86}h1{top:calc(var(--eye) + 108px);font-size:22px}}
+        @media(prefers-color-scheme:light){:root{--c:#f39a1f;--m:\(mark("mark-day.svg"))}body{color:#24323a;background:radial-gradient(circle at 50% var(--eye),#fff 14vh,#cfe2f1 112vh)}em{color:#a8570a}}</style><i></i><b></b><h1>拾光工坊<em>2.0</em></h1>
+        """, baseURL: nil)
         startServer(resourceRoot: resourceRoot, sourceRoot: sourceRoot)
     }
-    func startServer(resourceRoot: URL, sourceRoot: String?) {
+    /// 窗口底色、标题栏与程序坞图标随界面的日间、夜间切换
+    func showTheme(mode: String, day: Bool) {
+        window.appearance = mode == "auto" ? nil : NSAppearance(named: day ? .aqua : .darkAqua)
+        window.backgroundColor = day ? NSColor(red: 0.90,green: 0.945,blue: 0.975,alpha: 1) : NSColor(red: 0.024,green: 0.043,blue: 0.063,alpha: 1)
+        guard let folder = iconRoot, let picture = NSImage(contentsOf: folder.appendingPathComponent(day ? "icon-day.png" : "icon.png")) else { return }
+        // 系统图标四周留白，网页用的图片没有，这里补上
+        NSApp.applicationIconImage = NSImage(size: NSSize(width: 1024,height: 1024), flipped: false) { _ in picture.draw(in: NSRect(x: 100,y: 100,width: 824,height: 824)); return true }
+    }
+    func startServer(resourceRoot: URL, sourceRoot: String?, port: Int = 0) {
         do {
             let resource = resourceRoot
             let program = resource.appendingPathComponent("standalone/update_bootstrap.py")
@@ -60,17 +89,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             guard FileManager.default.fileExists(atPath: executable) else { throw NSError(domain:"Studio",code:1,userInfo:[NSLocalizedDescriptionKey:"应用运行环境不完整，请重新解压完整的 Mac 版应用。"])}
             readyFile = FileManager.default.temporaryDirectory.appendingPathComponent("student-age-studio-\(UUID().uuidString).json")
             let p = Process(); p.executableURL = URL(fileURLWithPath: executable)
-            p.arguments = ["-B","-u",program.path,"--port","0","--ready-file",readyFile.path]
+            p.arguments = ["-B","-u",program.path,"--port",String(port),"--ready-file",readyFile.path]
             var environment = ProcessInfo.processInfo.environment
             environment.removeValue(forKey: "PYTHONHOME"); environment.removeValue(forKey: "PYTHONPATH")
             environment["PYTHONNOUSERSITE"] = "1"; environment["PYTHONDONTWRITEBYTECODE"] = "1"
             environment["STUDIO_UPDATE_MANAGED"] = sourceRoot == nil ? "1" : "0"
+            // 语音输入：本机识别由旁边的小程序完成，麦克风只由界面使用
+            let ear = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("StudioEar").path
+            if environment["STUDIO_EAR"] == nil && FileManager.default.isExecutableFile(atPath: ear) { environment["STUDIO_EAR"] = ear }
+            // 服务中途退出后重新启动时沿用原来的令牌，已打开的界面可以继续使用
+            if let token = page?.fragment { environment["STUDIO_SESSION_TOKEN"] = token }
             p.terminationHandler = { [weak self] child in
-                DispatchQueue.main.async {
-                    guard let self = self, !self.isClosing, child.terminationStatus == 42 else { return }
-                    self.readyTimer?.invalidate(); self.attempts = 0; self.allowedOrigin = nil
-                    self.startServer(resourceRoot: resourceRoot, sourceRoot: sourceRoot)
-                }
+                DispatchQueue.main.async { self?.serverLeft(child, resourceRoot: resourceRoot, sourceRoot: sourceRoot) }
             }
             p.environment = environment; p.currentDirectoryURL = resource
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
@@ -78,20 +108,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             readyTimer = Timer.scheduledTimer(withTimeInterval: 0.15,repeats: true) { [weak self] _ in self?.checkReady() }
         } catch { fail(error.localizedDescription) }
     }
+    /// 窗口还开着而服务已经结束。退出码 42 表示换到了新版本，需要重新载入界面；其余为意外退出，用原来的端口和令牌重新启动，界面接着使用
+    func serverLeft(_ child: Process, resourceRoot: URL, sourceRoot: String?) {
+        guard !isClosing, child === server else { return }
+        let updated = child.terminationReason == .exit && child.terminationStatus == 42, starting = readyTimer?.isValid == true
+        var port = 0
+        if updated { page = nil; allowedOrigin = nil }
+        else {
+            guard let old = page?.port else { return }                   // 界面还没有打开过，由 checkReady 说明原因
+            if !starting { port = old }                                  // 刚才没能启动，说明原来的端口尚未释放，换一个新的
+        }
+        microphone?.stop(); readyTimer?.invalidate(); attempts = 0
+        if updated || mayRetry() { startServer(resourceRoot: resourceRoot, sourceRoot: sourceRoot, port: port) }
+        else { web.evaluateJavaScript("window.STUDIO_NOTIFY?.('编辑服务无法启动。重新打开应用后，由草稿恢复内容。',true)", completionHandler: nil) }
+    }
+    /// 一分钟内最多重试五次，避免反复重启
+    func mayRetry() -> Bool { restarts = restarts.filter { $0.timeIntervalSinceNow > -60 } + [Date()]; return restarts.count <= 5 }
     func checkReady() {
         attempts += 1
         if let bytes = try? Data(contentsOf: readyFile), let json = try? JSONSerialization.jsonObject(with: bytes) as? [String:Any], let text = json["url"] as? String, let url = URL(string:text) {
-            readyTimer?.invalidate(); allowedOrigin = "\(url.scheme!)://\(url.host!):\(url.port!)"; web.load(URLRequest(url:url)); try? FileManager.default.removeItem(at:readyFile)
-        } else if attempts > 200 || server?.isRunning == false { readyTimer?.invalidate(); fail("编辑服务未能启动。可以从项目目录运行 standalone/server.py 查看原因。") }
+            readyTimer?.invalidate(); try? FileManager.default.removeItem(at:readyFile)
+            if url == page { return }                                    // 地址与令牌都没有变，界面接着使用
+            page = url; allowedOrigin = "\(url.scheme!)://\(url.host!):\(url.port!)"; web.load(URLRequest(url:url))
+            // 在线更新与版本回退之后，标题显示实际运行的版本
+            if let running = json["version"] as? String, ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"] == nil { window.title = (running.hasPrefix("1.") ? "拾光工坊 · " : "拾光工坊 2.0 · ") + "学生时代模组编辑器 · \(running)" }
+        } else if page == nil && (attempts > 800 || server?.isRunning == false) { readyTimer?.invalidate(); fail("编辑服务未能启动。" + (ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"] == nil ? "再次打开仍失败时，请重新解压完整的 Mac 版应用包。" : "可从项目目录运行 standalone/server.py 查看原因。")) }
     }
     func fail(_ text:String) {
         let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
         web.loadHTMLString("""
-        <!doctype html><html lang="zh-CN"><meta charset="utf-8"><style>
-        body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f6fa;color:#243246;font:16px/1.8 system-ui}
-        main{max-width:620px;padding:36px;border:1px solid #d5dfea;border-radius:12px;background:#ffffff}h1{font-size:24px;margin-top:0}p{white-space:pre-wrap;overflow-wrap:anywhere}.hint{color:#5a687b}
-        </style><main><h1>工作台启动失败</h1><p>\(escaped)</p><p class="hint">关闭此窗口后，可以重新打开工作台。</p></main></html>
+        <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>
+        body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.8 -apple-system,"PingFang SC";color:#f0ede4;background:radial-gradient(circle at 50% 40%,#1b2a31,#060b10 90vh)}
+        main{box-sizing:border-box;width:min(620px,calc(100vw - 48px));padding:26px 32px;background:rgba(24,29,33,.92);border:1px solid rgba(255,255,255,.16);border-top:2px solid #f0b053}h1{margin:0 0 10px;font-size:19px;letter-spacing:.06em}p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.hint{margin-top:14px;opacity:.66;font-size:13px}
+        @media(prefers-color-scheme:light){body{color:#24323a;background:radial-gradient(circle at 50% 40%,#fff 14vh,#cfe2f1 112vh)}main{background:rgba(255,255,255,.94);border-color:rgba(52,112,156,.28);border-top-color:#f39a1f}}
+        </style><main><h1>编辑器启动失败</h1><p>\(escaped)</p><p class="hint">关闭此窗口后可重新打开。未保存的修改仍保留在草稿中。</p></main></html>
         """,baseURL:nil)
+    }
+    /// 只允许编辑器自己的页面使用麦克风。系统会先以本应用的名义询问一次，这里不再重复询问
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        decisionHandler(type == .microphone && "\(origin.protocol)://\(origin.host):\(origin.port)" == allowedOrigin ? .grant : .deny)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
@@ -117,8 +172,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         if message.name == "studioAssetFolder" {
             guard message.frameInfo.isMainFrame, message.webView === web,
                   let request = message.body as? [String:Any], let id = request["id"] as? String,
-                  let kind = request["kind"] as? String, ["portrait", "background", "cg", "audio", "video", "social", "avatar", "mods", "game", "cache"].contains(kind) else { return }
+                  let kind = request["kind"] as? String, ["portrait", "background", "cg", "audio", "video", "social", "avatar", "item", "mods", "game", "cache", "backup", "comfyui"].contains(kind) else { return }
             chooseAssetFolder(id, kind:kind)
+            return
+        }
+        if message.name == "studioTheme" {
+            guard message.frameInfo.isMainFrame, message.webView === web, let theme = message.body as? [String:Any], let shown = theme["shown"] as? String else { return }
+            showTheme(mode: theme["mode"] as? String ?? "auto", day: shown == "day")
             return
         }
         guard message.name == "studioCloseDecision", message.frameInfo.isMainFrame, message.webView === web,
@@ -130,7 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         guard assetFolderPanel == nil else { finishAssetFolder(id, path:nil); return }
         let panel=NSOpenPanel();assetFolderPanel=panel
         panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=false;panel.canCreateDirectories=true
-        panel.title="选择" + (["portrait":"人物立绘", "background":"场景", "cg":"CG", "audio":"声音", "video":"视频素材", "social":"动态配图", "avatar":"人物头像", "mods":"可编辑模组", "game":"游戏", "cache":"缓存"][kind] ?? "素材") + "文件夹"
+        panel.title="选择" + (["portrait":"人物立绘", "background":"场景", "cg":"CG", "audio":"声音", "video":"视频素材", "social":"动态配图", "avatar":"人物头像", "item":"物品图片", "mods":"可编辑模组", "game":"游戏", "cache":"缓存", "backup":"备份", "comfyui":"ComfyUI "][kind] ?? "素材") + "文件夹"
         panel.prompt="使用此文件夹"
         panel.beginSheetModal(for:window) { [weak self] result in
             self?.assetFolderPanel=nil
@@ -157,14 +217,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     }
 
     @objc func dismissCloseError() { closeErrorBanner?.removeFromSuperview();closeErrorBanner=nil }
-    func applicationWillTerminate(_ notification:Notification) { readyTimer?.invalidate();server?.terminate();if let file=readyFile{try? FileManager.default.removeItem(at:file)} }
+    func applicationWillTerminate(_ notification:Notification) { microphone?.stop();readyTimer?.invalidate();stopServer();if let file=readyFile{try? FileManager.default.removeItem(at:file)} }
+    /// 先请服务自行收尾，由它结束启动过的 AI 工具与 ComfyUI；几秒内没有退出时强制结束，最后清理仍在读取素材的子进程
+    func stopServer() {
+        guard let server = server, server.isRunning else { return }
+        window?.orderOut(nil); server.interrupt()
+        let limit = Date(timeIntervalSinceNow: 6)
+        while server.isRunning && Date() < limit { RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) }
+        if server.isRunning { server.terminate() }
+        kill(-server.processIdentifier, SIGTERM)
+    }
     func windowShouldClose(_ sender:NSWindow)->Bool {
         if isClosing { return true }
         if closeRequestID == nil { NSApp.terminate(nil) }
         return false
     }
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
+        microphone?.stop()
         if let requestID=closeRequestID { finishClose(requestID,allowed:false,error:"页面暂时无法响应。") }
+        if page != nil, mayRetry() { webView.reload() }                              // 页面进程被系统结束后画面是空白的；重新载入后由草稿恢复内容
     }
     func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         guard let url=navigationAction.request.url else{decisionHandler(.cancel);return}
@@ -172,5 +243,145 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     }
     func webView(_ webView:WKWebView,runOpenPanelWith parameters:WKOpenPanelParameters,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping([URL]?)->Void){let panel=NSOpenPanel();panel.canChooseFiles=true;panel.canChooseDirectories=false;panel.allowsMultipleSelection=parameters.allowsMultipleSelection;panel.beginSheetModal(for:window){result in completionHandler(result == .OK ? panel.urls:nil)}}
 }
+/// 收音。WKWebView 自己的网页收音实测会断续，所以由主程序收好，每 0.1 秒交给网页一段 16 kHz 单声道 PCM16，之后的步骤与 Windows 相同。
+/// 网页：webkit.messageHandlers.studioMicrophone.postMessage({action: "start" | "stop" | "settings", id})
+/// 主程序：window.STUDIO_MICROPHONE({id, pcm}) 或 ({id, problem: "usageText" | "denied" | "noDevice"})
+@MainActor final class MicrophoneBridge: NSObject, WKScriptMessageHandler {
+    static let name = "studioMicrophone"
+    private weak var web: WKWebView?
+    private let source: AudioSource
+    private var id = 0                                                   // 正在为哪一次说话收音，0 表示没有
+
+    init(web: WKWebView, source: AudioSource? = nil) {
+        self.web = web; self.source = source ?? Microphone()
+        super.init()
+        web.configuration.userContentController.add(self, name: Self.name)
+    }
+    /// 页面重新载入、网页进程退出、应用退出时也要调用。
+    func stop() { id = 0; source.stop() }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.webView === web,
+              let request = message.body as? [String: Any], let action = request["action"] as? String else { return }
+        let id = request["id"] as? Int ?? 0
+        switch action {
+        case "start": stop(); self.id = id; Task { await begin(id) }     // 先记下编号：紧跟着的 stop 才认得出它
+        case "stop": if id == self.id { stop() }
+        case "settings": NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone")!)
+        default: break
+        }
+    }
+    private func begin(_ id: Int) async {
+        if let problem = await Self.permit() { return tell(id, "problem", problem) }
+        for attempt in 0..<6 {                                           // 刚授权时设备可能还没就绪
+            guard self.id == id else { return }                          // 询问权限时已经松手：不能再开始录音
+            do {
+                try source.start(deliver: { [weak self] block in
+                    let pcm = block.withUnsafeBytes { Data($0) }.base64EncodedString()
+                    DispatchQueue.main.async { self?.tell(id, "pcm", pcm) }
+                }, lost: { [weak self] in self?.tell(id, "problem", "noDevice"); self?.stop() })
+                return
+            } catch {
+                if attempt == 5 { tell(id, "problem", "noDevice"); return stop() }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+    private func tell(_ id: Int, _ key: String, _ value: String) {
+        guard self.id == id else { return }
+        web?.evaluateJavaScript("window.STUDIO_MICROPHONE?.({id:\(id),\(key):\"\(value)\"})", completionHandler: nil)
+    }
+    private static func permit() async -> String? {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return nil
+        case .notDetermined:
+            // 没有用途说明时继续请求，系统会直接结束进程
+            guard !((Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String) ?? "").isEmpty else { return "usageText" }
+            return await AVCaptureDevice.requestAccess(for: .audio) ? nil : "denied"
+        default: return "denied"
+        }
+    }
+}
+
+@MainActor protocol AudioSource: AnyObject {
+    /// deliver 在采集线程上调用，每次 1600 个采样；lost 在主线程上调用，表示设备没有了。
+    func start(deliver: @escaping @Sendable ([Int16]) -> Void, lost: @escaping @MainActor @Sendable () -> Void) throws
+    func stop()
+}
+
+/// 用 AVCaptureSession 而不是 AVAudioEngine：后者的 installTap 遇到格式不符会抛出 Objective-C 异常，直接结束整个编辑器。
+@MainActor final class Microphone: AudioSource {
+    private var session: AVCaptureSession?, device: AVCaptureDevice?, tap: Tap?, observers: [NSObjectProtocol] = []
+    private let control = DispatchQueue(label: "studio.microphone.control"), audio = DispatchQueue(label: "studio.microphone.audio")
+
+    func start(deliver: @escaping @Sendable ([Int16]) -> Void, lost: @escaping @MainActor @Sendable () -> Void) throws {
+        try open(deliver)
+        // 拔掉耳机或设备出错：换到系统当前的输入设备继续，换不了才算没有设备
+        for name in [AVCaptureDevice.wasDisconnectedNotification, AVCaptureSession.runtimeErrorNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let origin = (note.object as AnyObject?).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, let origin, origin == self.session.map(ObjectIdentifier.init) || origin == self.device.map(ObjectIdentifier.init) else { return }
+                    self.shut()
+                    do { try self.open(deliver) } catch { lost() }
+                }
+            })
+        }
+    }
+    func stop() {
+        observers.forEach(NotificationCenter.default.removeObserver); observers = []
+        shut()
+    }
+    private func open(_ deliver: @escaping @Sendable ([Int16]) -> Void) throws {
+        let session = AVCaptureSession(), output = AVCaptureAudioDataOutput(), tap = Tap(deliver)
+        guard let device = AVCaptureDevice.default(for: .audio) else { throw CocoaError(.fileNoSuchFile) }
+        let input = try AVCaptureDeviceInput(device: device)
+        output.setSampleBufferDelegate(tap, queue: audio)
+        guard session.canAddInput(input), session.canAddOutput(output) else { throw CocoaError(.featureUnsupported) }
+        session.addInput(input); session.addOutput(output)
+        (self.session, self.device, self.tap) = (session, device, tap)
+        control.async { session.startRunning() }                         // 会等到设备启动，不能放在主线程或采集线程
+    }
+    private func shut() {
+        if let session { control.async { session.stopRunning() } }
+        (session, device, tap) = (nil, nil, nil)
+    }
+}
+
+/// 把设备给的任何 PCM 变成 16 kHz 单声道 PCM16，凑满 0.1 秒交出去。只在采集线程上使用。
+final class Tap: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    static let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
+    private let deliver: @Sendable ([Int16]) -> Void
+    private var converter: AVAudioConverter?, rest: [Int16] = []
+    init(_ deliver: @escaping @Sendable ([Int16]) -> Void) { self.deliver = deliver }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) { take(sample) }
+    func take(_ sample: CMSampleBuffer) {
+        let frames = CMSampleBufferGetNumSamples(sample)
+        guard frames > 0, let kind = CMSampleBufferGetFormatDescription(sample),
+              let buffer = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(cmAudioFormatDescription: kind), frameCapacity: AVAudioFrameCount(frames)) else { return }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList) == noErr else { return }
+        take(buffer)
+    }
+    func take(_ buffer: AVAudioPCMBuffer) {
+        if converter?.inputFormat != buffer.format {                     // 换过输入设备后格式会变
+            converter = AVAudioConverter(from: buffer.format, to: Self.format)
+            converter?.primeMethod = .none
+            if buffer.format.channelCount > 1 { converter?.channelMap = [0] }
+        }
+        let room = AVAudioFrameCount(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate) + 32
+        guard let converter, let out = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: room) else { return }
+        nonisolated(unsafe) var given = false
+        converter.convert(to: out, error: nil) { _, status in
+            status.pointee = given ? .noDataNow : .haveData
+            defer { given = true }
+            return given ? nil : buffer
+        }
+        rest += UnsafeBufferPointer(start: out.int16ChannelData![0], count: Int(out.frameLength))
+        while rest.count >= 1600 { deliver(Array(rest.prefix(1600))); rest.removeFirst(1600) }
+    }
+}
+
 let app=NSApplication.shared
 let delegate=AppDelegate();app.delegate=delegate;app.run()

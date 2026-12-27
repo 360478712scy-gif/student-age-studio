@@ -1,7 +1,26 @@
-#editor-music{position:fixed;z-index:75;left:0;bottom:24px;display:flex;align-items:center;transition:transform .25s ease;color:var(--text);font-size:13px}#editor-music.collapsed{transform:translateX(calc(-100% + 15px))}#editor-music svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.music-card{display:flex;align-items:center;gap:12px;width:310px;padding:13px 12px 13px 18px;background:var(--panel);backdrop-filter:blur(20px);border:1px solid var(--line);border-radius:0 18px 18px 0;box-shadow:0 5px 24px #0003}.music-details{min-width:0;flex:1}.music-details small{display:block;opacity:.7;margin:3px 0}.music-title{padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important;max-width:205px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;font-weight:600}.music-controls{display:flex;align-items:center;gap:3px;margin-top:6px}.music-controls button{padding:4px!important;min-width:0!important;border:0!important;background:transparent!important;box-shadow:none!important}.music-controls input{width:58px;padding:0;accent-color:var(--jade)}.music-handle{padding:5px 0!important;min-width:15px!important;width:18px;height:44px;border-radius:0 9px 9px 0!important;background:var(--panel)!important}.music-handle svg{width:14px}.vinyl{width:65px;height:65px;border-radius:50%!important;min-width:65px!important;padding:0!important;display:grid;place-items:center;background:repeating-radial-gradient(circle,#252528 0 2px,#17171b 3px 4px)!important;box-shadow:inset 0 0 0 2px #454548,0 3px 10px #0005!important;border:0!important;}.record-face{display:grid;place-items:center;border-radius:50%;width:100%;height:100%;animation:music-spin 5s linear infinite;animation-play-state:paused}.playing .record-face{animation-play-state:running}.record-label{border-radius:50%;width:25px;height:25px;display:grid;place-items:center;background:var(--jade);color:white;box-shadow:inset 0 0 0 3px #fff2}.music-list{position:absolute;bottom:calc(100% + 10px);left:10px;width:340px;max-height:min(480px,65vh);overflow:auto;padding:15px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 30px #0004}.music-list header{display:flex;align-items:center;justify-content:space-between}.music-list>button{display:block;text-align:left;width:100%;margin:5px 0}.music-list>button[aria-pressed=true]{border-color:var(--jade)}.music-import{display:block;margin:16px 0}.music-import input{display:block;max-width:100%;font-size:11px}.music-notice{position:absolute;bottom:100%;left:15px;width:290px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px}.music-list~.music-notice{bottom:auto;top:100%;margin:0}.collapsed .music-notice{display:none}@keyframes music-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.record-face{animation:none}#editor-music{transition:none}}
-
-#editor-music button.vinyl{border-radius:50%!important;background:repeating-radial-gradient(circle,#252528 0 2px,#17171b 3px 4px)!important;}
-
-.music-import-local{padding:10px;border:1px dashed var(--line);border-radius:10px}.music-special-import{margin-top:12px}.music-special-import summary{cursor:pointer;opacity:.8}
-
-#editor-music .music-list button{background:var(--panel);color:var(--text);border-color:var(--line)}#editor-music .music-list button[aria-pressed=true]{border-color:var(--jade)}
+/* 背景音乐：平时收在底部状态栏的一个小按钮里，点开才浮出来 */
+#editor-music{position:fixed;right:14px;bottom:calc(var(--hint-h) + 8px);z-index:75;display:none;width:320px;background:var(--pop);box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 var(--shine),var(--drop)}
+#editor-music.show{display:block;animation:desk-rise .16s var(--ease)}
+.music-card{display:flex;align-items:center;gap:14px;padding:13px 14px}
+.vinyl{width:52px;height:52px;min-height:0;padding:0;border-radius:50%;background:repeating-radial-gradient(circle,#26282b 0 2px,#17191b 3px 4px)}
+.vinyl:hover{background:repeating-radial-gradient(circle,#26282b 0 2px,#17191b 3px 4px)}
+.record-face{display:grid;place-items:center;width:100%;height:100%}
+#editor-music.show.playing .record-face{animation:desk-spin 6s linear infinite}
+.record-label{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;font-size:11px;color:var(--on-fill);background:var(--fill)}
+.music-details{flex:1;min-width:0}
+.music-title{display:block;max-width:100%;min-height:24px;padding:0;overflow:hidden;text-overflow:ellipsis;text-align:left;background:none;box-shadow:none;font-weight:600}
+.music-title:hover{background:none;color:var(--brass)}
+.music-details small{display:block}
+.music-controls{display:flex;align-items:center;gap:2px;margin-top:4px}
+.music-controls button{width:30px;min-height:28px;padding:0;background:none;box-shadow:none}
+.music-controls button:hover{background:none;color:var(--brass)}
+.music-controls input{flex:1;min-width:50px}
+#editor-music svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:square}
+.music-handle{display:none}
+.music-list{max-height:min(420px,56vh);overflow:auto;padding:8px 0 12px;border-top:1px solid var(--edge2)}
+.music-list header{display:flex;align-items:center;justify-content:space-between;padding:4px 14px}
+.music-list>button{display:grid;justify-items:start;width:100%;min-height:38px;padding:4px 14px;background-color:transparent;box-shadow:none;text-align:left;font-weight:400}
+.music-list>button[aria-pressed=true]{color:var(--brass);font-weight:600}
+.music-import,.music-special-import,.music-import-local{display:block;padding:8px 14px;font-size:12.5px;color:var(--ink3)}
+.music-import input{max-width:100%}
+.music-notice{padding:8px 14px 12px;font-size:12.5px;color:var(--ink2)}

@@ -42,6 +42,20 @@ class ModMergeTests(unittest.TestCase):
         self.assertEqual([o['name'] for o in person['options']], ['小红', '小红（乙版）'])
         with self.assertRaises(b.ApiError): mod_merge.preview(self.store, [self.a.id])
 
+    def test_sounds_dialogues_outside_events_and_message_titles_of_every_mod_stay(self):
+        side = lambda project, name, value: (project.path / 'StudentAgeStudio' / name).write_bytes(b.json_bytes(value))
+        for project, talk, person in ((self.a, 1500000001, '甲'), (self.b, 1600000001, '乙')):
+            side(project, 'audio-cues.json', {'version': 1, 'sfx': {str(talk): [{'audioId': 42, 'time': 0}]}, 'bgm': [{'id': 'g', 'audioId': 42, 'talkIds': sorted({1500000001, talk})}]})
+            side(project, 'message-state.json', {'titles': {str(talk): person}})
+            side(project, 'editor-state.json', {'externalDialogueIds': [talk], 'externalDialogueFolders': {person: {'talkIds': [talk]}}, 'assetAssociations': {'cg': {str(talk): {'personIds': [3]}}}})
+        merged = self.store.project(mod_merge.merge(self.store, [self.a.id, self.b.id], {}, '合并')['id'])
+        read = lambda name: json.loads((merged.path / 'StudentAgeStudio' / name).read_text(encoding='utf-8'))
+        cues, state = read('audio-cues.json'), read('editor-state.json')
+        self.assertEqual(set(cues['sfx']), {'1500000001', '1600000001'})
+        self.assertEqual([(g['id'], g['talkIds']) for g in cues['bgm']], [('g', [1500000001]), ('g-2', [1600000001])], 'a line keeps one range of music')
+        self.assertEqual(read('message-state.json')['titles'], {'1500000001': '甲', '1600000001': '乙'})
+        self.assertEqual((state['externalDialogueIds'], set(state['externalDialogueFolders']), len(state['assetAssociations']['cg'])), ([1500000001, 1600000001], {'甲', '乙'}, 2))
+
     def test_merge_creates_a_new_mod_with_the_union_and_chosen_versions(self):
         result = mod_merge.merge(self.store, [self.a.id, self.b.id], {'person:PersonCfg:3': self.b.id, 'file::Textures/Role/hong.png': self.b.id}, '合并测试')
         merged = self.store.project(result['id'])

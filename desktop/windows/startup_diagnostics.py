@@ -1,5 +1,6 @@
 """Read-only Windows startup probes; called only after failure or by explicit QA."""
 import argparse
+import ast
 import importlib
 import json
 import os
@@ -81,14 +82,14 @@ def classify_failure(error, install_root, *, dependencies=None, environment=None
     env = os.environ if environment is None else environment
     dependencies = probe_dependencies(environment=env) if dependencies is None else dependencies
     detail = ''.join(traceback.format_exception(type(error), error, error.__traceback__))
-    report = {'code': 'startup_unknown', 'summary': '工作台启动失败，请查看详细日志。',
+    report = {'code': 'startup_unknown', 'summary': '编辑器启动失败，请查看详细日志。',
               'details': detail, 'dependencies': dependencies, 'installRoot': str(root)}
     dll = root / 'runtime/_internal/pythonnet/runtime/Python.Runtime.dll'
     packaged = (root / 'runtime').is_dir()
     if packaged and not dll.is_file():
         report.update(code='package_missing', summary='安装包缺少 Python.NET 运行库文件，请重新完整解压官方安装包。')
     elif dependencies.get('netfx') == 'missing':
-        report.update(code='netfx_missing', summary='未检测到兼容的 .NET Framework，工作台无法创建 Windows 窗口。')
+        report.update(code='netfx_missing', summary='未检测到兼容的 .NET Framework，编辑器无法创建 Windows 窗口。')
     elif dependencies.get('netfx') == 'too_old':
         report.update(code='netfx_too_old', summary='已安装的 .NET Framework 版本低于本客户端 WinForms 的要求（4.6.2）。')
     elif env.get('PYTHONNET_RUNTIME', 'netfx').lower() not in ('', 'netfx') or env.get('PYTHONNET_RUNTIME_CONFIG'):
@@ -98,6 +99,33 @@ def classify_failure(error, install_root, *, dependencies=None, environment=None
     elif 'Python.Runtime' in detail or 'clr_loader' in detail or 'pythonnet' in detail or isinstance(error, ModuleNotFoundError) and error.name in ('clr', 'pythonnet', 'clr_loader'):
         report.update(code='pythonnet_load', summary='Windows 的 Python.NET 桥接运行库加载失败。诊断窗口将检查本安装包完整性与下载限制。')
     return report
+
+
+# Not part of any client: the other system's own modules, and the speech library that is fetched on request.
+ELSEWHERE = {'fcntl', 'grp', 'pwd', 'resource', 'termios'} if os.name == 'nt' else {'msvcrt', 'winreg'}
+ELSEWHERE.add('sherpa_onnx')
+
+
+def missing_modules(folder):
+    """Modules that some file of the editor imports, also inside a function, and that this runtime does not have.
+    A frozen client contains only what its packager has found, so a gap would first show when that function runs."""
+    own, wanted = set(), set()
+    for path in Path(folder).glob('*.py'):
+        own.add(path.stem)
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Import):
+                wanted.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                wanted.add(node.module)
+    missing = []
+    for name in sorted(wanted):
+        if name.split('.')[0] in own | ELSEWHERE:
+            continue
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            missing.append(name)
+    return missing
 
 
 def write_report(report, path):
@@ -125,6 +153,9 @@ def diagnostic_cli(argv=None):
             raise RuntimeError('WEBVIEW_REQUIREMENT: edgechromium unavailable')
         report = {'code': 'ok', 'summary': 'Python.NET 和 WebView2 窗口宿主导入通过。',
                   'dependencies': dependencies, 'installRoot': str(root), 'readOnly': True}
+        missing = missing_modules(os.environ['STUDIO_BASE_WEB']) if os.environ.get('STUDIO_BASE_WEB') else []
+        if missing:
+            report.update(code='package_missing', missingModules=missing, summary='安装包缺少运行模块：' + '、'.join(missing) + '。请重新完整解压官方安装包。')
     except Exception as error:
         report = classify_failure(error, root, dependencies=dependencies)
         report['readOnly'] = True

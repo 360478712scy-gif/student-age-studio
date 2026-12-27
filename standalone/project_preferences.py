@@ -57,10 +57,10 @@ class ProjectPreferences:
     def __init__(self, store, api):
         self.store, self.api = store, api
         self.path = store.asset_catalog.settings_path.with_name('project-preferences.json')
-        self.saved = api.read_json(self.path, {})
-        if not isinstance(self.saved, dict): raise api.ApiError('模组读取设置损坏，原文件已保留。', 422)
+        from user_preferences import read
+        self.saved = read(self.path) or {}
         self.ignored = {}
-        for row in self.saved.get('ignoredProjects', []):
+        for row in self.saved.get('ignoredProjects') if isinstance(self.saved.get('ignoredProjects'), list) else []:
             if not isinstance(row, dict) or not isinstance(row.get('path'), str): continue
             path = Path(row['path'])
             if path.is_absolute() and row.get('id') == project_id(path):
@@ -122,9 +122,8 @@ class ProjectPreferences:
         with store.lock:
             store._project_paths = {k:p for k,p in store._project_paths.items() if k not in self.ignored}
             store._project_metadata = {k:v for k,v in store._project_metadata.items() if not self.blocked(k)}
-            for cache in (store._revision_cache, store._revision_file_digests, store._portrait_person_cache,
-                          store._workshop_tables, store.record_ids.cache, store.conditions.mod_cache,
-                          store.conditions.table_cache):
+            for cache in (store._revision_cache, store._revision_seen, store._revision_file_digests, store._portrait_person_cache,
+                          store._workshop_tables, store.record_ids.cache, *([store.record_ids.files] if store.record_ids.files else []),):
                 # These bounded caches are disposable. Clearing avoids retaining nested rows from ignored mods.
                 cache.clear()
             store.asset_catalog.cache.clear()

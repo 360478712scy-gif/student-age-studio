@@ -1,4 +1,5 @@
 """Large multi-event TXT exports retain Unicode and do not touch source files."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import codecs,sys,tempfile,unittest
 from pathlib import Path
 from types import SimpleNamespace

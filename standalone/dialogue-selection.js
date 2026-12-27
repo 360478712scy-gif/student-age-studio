@@ -8,7 +8,7 @@ function create(o){
  function render(){
   const key=o.scope();if(key!==scope){reset();scope=key;}
   const allowed=new Set(o.allowed().map(Number));for(const n of chosen)if(!allowed.has(n))chosen.delete(n);
-  if(!writable())reset();
+  if(!writable()&&!o.busy?.())reset();   // 正在保存时只是暂时不能改，选中的保留
   const target=o.toolbar();if(!target)return;
   let bar=target.querySelector(':scope > .dialogue-selection-tools');
   if(!bar){bar=document.createElement('div');bar.className='dialogue-selection-tools';target.prepend(bar);}
@@ -25,15 +25,7 @@ function create(o){
  async function remove(){
   if(!writable()||!chosen.size||pending||removing)return;
   const selection=[...chosen],key=o.scope(),before=signature();
-  const dialog=document.createElement('dialog');dialog.className='save-review-dialog dialogue-delete-confirm';
-  dialog.innerHTML=`<h2>删除选中的 ${selection.length} 句对话？</h2><p>删除后可以撤销。</p><footer><button data-batch-cancel>取消</button><button class="danger-button" data-batch-confirm>删除 ${selection.length} 句</button></footer>`;
-  document.body.append(dialog);
-  const confirmed=await new Promise(resolve=>{
-   pending=value=>{dialog.close();dialog.remove();pending=null;resolve(value);};
-   dialog.querySelector('[data-batch-cancel]').onclick=()=>pending?.(false);
-   dialog.querySelector('[data-batch-confirm]').onclick=()=>pending?.(true);
-   dialog.oncancel=e=>{e.preventDefault();pending?.(false);};dialog.showModal();dialog.querySelector('[data-batch-cancel]').focus();
-  });
+  const confirmed=await window.Desk.ask({title:`删除 ${selection.length} 句对话`,text:'删除后可以撤销。',yes:'删除',danger:true});
   if(!confirmed)return;
   removing=true;
   try{
@@ -60,7 +52,7 @@ function create(o){
  function context(e){
   const card=e.target.closest(o.selector);if(!active||!card||!writable())return;
   e.preventDefault();e.stopImmediatePropagation();if(!chosen.has(id(card))){chosen.clear();chosen.add(id(card));render();}
-  StudentAgeContextMenu(e,[{label:`删除所选 ${chosen.size} 句对话`,danger:true,action:()=>void remove()},{label:'取消多选',action:()=>{reset();render();}}]);
+  window.Desk.menu({x:e.clientX,y:e.clientY},[{label:'取消多选',icon:'x',run:()=>{reset();render();}},'-',{label:`删除所选 ${chosen.size} 句`,icon:'trash',danger:true,run:remove}]);
  }
  function keydown(e){
   if(!active||e.target.closest('input,textarea,[contenteditable="true"]')||document.querySelector('dialog[open]'))return;
@@ -70,6 +62,8 @@ function create(o){
  }
  function doubleClick(e){if(active&&e.target.closest(o.selector)){e.preventDefault();e.stopImmediatePropagation();}}
  for(const [name,fn]of Object.entries({click,contextmenu:context,keydown,dblclick:doubleClick}))host.addEventListener(name,fn,true);
- return {render,remove,reset,destroy(){disposed=true;pending?.(false);for(const [name,fn]of Object.entries({click,contextmenu:context,keydown,dblclick:doubleClick}))host.removeEventListener(name,fn,true);},get active(){return active;},get size(){return chosen.size;}};
+ /* 对话只是换了编号：选中的跟着换，不取消多选 */
+ function keep(rename=n=>n){const next=[...chosen].map(n=>Number(rename(n)));chosen.clear();for(const n of next)chosen.add(n);if(anchor!==null)anchor=Number(rename(anchor));scope=o.scope();}
+ return {render,remove,reset,keep,destroy(){disposed=true;pending?.(false);for(const [name,fn]of Object.entries({click,contextmenu:context,keydown,dblclick:doubleClick}))host.removeEventListener(name,fn,true);},get active(){return active;},get size(){return chosen.size;}};
 }
 window.StudentAgeDialogueSelection={create};})();

@@ -1,12 +1,11 @@
 """Read installed Unity bundles into a local preview cache; never modify a bundle."""
-from storage_paths import game_cache, auxiliary_cache
+from storage_paths import game_cache
 from pathlib import Path, PurePosixPath
-from platform_support import replace_file
+from platform_support import replace_file, same_bundle
 import argparse
 import gc
 import hashlib
 import json
-import os
 import struct
 import sys
 import threading
@@ -22,6 +21,12 @@ from UnityPy.helpers import CompressionHelper
 DEFAULT_GAME = Path.home() / 'Library/Application Support/CrossOver/Bottles/Steam/drive_c/Program Files (x86)/Steam/steamapps/common/StudentAge'
 # Increment when coverage changes: old bundle timestamps alone must not skip new kinds.
 EXTRACTION_SCOPE = 'workshop-all-textures-atlases-v5-native-portraits'
+# Pictures read by one of these versions stay as they are. When a new version reads more than before, give it a new name,
+# keep the old ones in this list and read only what is new: nobody waits for the whole export a second time.
+KEPT_SCOPES = {EXTRACTION_SCOPE}
+# What an author looks at first: heads and portraits, items, backgrounds. The rest follows.
+FIRST = ('textures_assets_role', 'res/atlas/item', 'textures_assets_bg', 'textures_assets_kzone-head', 'textures_assets_cg')
+FIRST_INSIDE = ('role_head/', 'role_full/', 'cg_min/', 'cg/')
 TEXTURE_GROUPS = {
     'bg', 'cg', 'cg2', 'role_full', 'role_head', 'role_half', 'role_comic',
     'ending', 'item', 'book', 'icon', 'kzone', 'kzone_head', 'kzone_dlc',
@@ -469,7 +474,7 @@ def _portrait_dimensions(game, catalog, paths, deadline, unpack=False, persist=T
     return {p: exported_sizes[v] for p, v in wanted.items() if v in exported_sizes}, needs_unpack
 
 
-def extract(game, progress=None):
+def extract(game, progress=None, retry=False):
     game = Path(game).resolve()
     output = game_cache(game)
     cache = output / 'assets'
@@ -493,14 +498,21 @@ def extract(game, progress=None):
             relative = str(path.relative_to(folder)).lower()
             if 'textures_assets_' in relative or 'atlas_assets_' in relative:
                 sources.append(path)
-    sources.sort(key=lambda p: ('textures_assets_' in str(p), str(p)))
+    def turn(path):
+        name = path.relative_to(game).as_posix().lower()
+        return next((i for i, first in enumerate(FIRST) if first in name), len(FIRST)), 'textures_assets_' in name, name
+    sources.sort(key=turn)
+    # Bundles the game no longer has: a new version of them brings pictures of the same names, which replace these.
+    replaced = {picture for key in outputs if not (game / key).is_file() for picture in outputs[key]}
+    tried = {} if retry else current.get('tried', {})  # bundles with something unreadable are not opened again at every start
     failures = []
     exported = 0
     reused = 0
+    changed = not manifest.exists() or current.get('extractionScope') != EXTRACTION_SCOPE or current.get('unityPyVersion') != UnityPy.__version__
 
     def persist():
         write_json(manifest, {**current, 'assetMap': mapping, 'bundles': done,
-                             'bundleScopes': scopes, 'bundleOutputs': outputs, 'extractionScope': EXTRACTION_SCOPE,
+                             'bundleScopes': scopes, 'bundleOutputs': outputs, 'extractionScope': EXTRACTION_SCOPE, 'tried': tried,
                              'unityPyVersion': UnityPy.__version__, 'failures': failures})
 
     def save_picture(reader, resource, kind, aliases, stale=False):
@@ -508,6 +520,8 @@ def extract(game, progress=None):
         # Namespaced aliases prevent an atlas and texture with the same short name
         # from accidentally reusing each other's pixels.
         portable = None if stale else cached_file(output, mapping, [kind + '/' + resource])
+        if portable in replaced:
+            portable = None
         if portable:
             reused += 1
         else:
@@ -521,12 +535,15 @@ def extract(game, progress=None):
             if suffix == '.jpg':
                 picture.convert('RGB').save(temporary, format='JPEG', quality=90)
             else:
-                picture.save(temporary, format='PNG', compress_level=3)
+                picture.save(temporary, format='PNG', compress_level=1)
             replace_file(temporary, destination)
             portable = 'assets/' + destination.name
+            replaced.discard(portable)
             exported += 1
         active_outputs.add(portable)
-        for alias in [resource, kind + '/' + resource, *aliases]:
+        # A picture of its own goes before a piece of an atlas with the same short name, whichever is read first.
+        short = [] if kind == 'Atlas' and mapping.get('Textures/' + resource) else [resource]
+        for alias in [*short, kind + '/' + resource, *aliases]:
             mapping[alias] = portable
         if kind == 'Textures' and resource.startswith('role_full/'):
             mapping[resource.split('/', 1)[1]] = portable
@@ -538,17 +555,22 @@ def extract(game, progress=None):
     for index, path in enumerate(sources):
         stamp = f'{path.stat().st_size}:{path.stat().st_mtime_ns}'
         key = str(path.relative_to(game))
-        if done.get(key) == stamp and scopes.get(key) == EXTRACTION_SCOPE and key in outputs and all((output/p).is_file() for p in outputs[key]):
+        if same_bundle(done.get(key), path) and scopes.get(key) in KEPT_SCOPES and key in outputs and all((output/p).is_file() for p in outputs[key]):
             continue
+        if same_bundle(tried.get(key), path) and scopes.get(key) in (None, *KEPT_SCOPES):
+            failures.extend(f for f in current.get('failures', []) if f.get('source') == key)
+            continue
+        changed = True
         if progress:
             progress(index, len(sources), path.name, exported)
         active_outputs = set()
         environment = None
         bundle_failures = len(failures)
-        stale = key in done and done[key] != stamp
+        stale = key in done and not same_bundle(done[key], path)
         try:
             environment = UnityPy.load(str(path))
             containers = list(environment.container.items())
+            containers.sort(key=lambda item: next((i for i, first in enumerate(FIRST_INSIDE) if '/' + first in item[0].lower().replace('\\', '/')), len(FIRST_INSIDE)))
             # A texture and its tight-packed sprite share a resource alias. Keep
             # the full texture canvas, including transparent margins, for portraits.
             texture_resources = {resource_name(name, 'textures') for name, pointer in containers
@@ -587,13 +609,19 @@ def extract(game, progress=None):
                 done[key] = stamp
                 scopes[key] = EXTRACTION_SCOPE
                 outputs[key] = sorted(active_outputs)
+                tried.pop(key, None)
+            else:
+                tried[key] = stamp
+                for failure in failures[bundle_failures:]:
+                    failure['source'] = key
             persist()
         except Exception as exc:
             failures.append({'bundle': key, 'error': type(exc).__name__, 'detail': str(exc)[:400]})
         finally:
             environment = None
             gc.collect()
-    persist()
+    if changed or current.get('failures', []) != failures:  # an unchanged file keeps its time, and everything read from it stays valid
+        persist()
     return {'exported': exported, 'reused': reused, 'resourceKeys': len(mapping),
             'failures': len(failures), 'manifest': str(manifest)}
 
@@ -619,6 +647,7 @@ if __name__ == '__main__':
     parser.add_argument('--game', default=str(DEFAULT_GAME))
     parser.add_argument('--portrait-measure', action='store_true')
     parser.add_argument('--paths', default='[]')
+    parser.add_argument('--retry', action='store_true', help='open bundles again in which something could not be read')
     args = parser.parse_args()
     if args.portrait_measure:
         try:
@@ -631,5 +660,5 @@ if __name__ == '__main__':
         print(json.dumps({'measured': len(paths)}), flush=True)
     else:
         result = extract(args.game, lambda i, n, name, count: print(json.dumps(
-            {'bundle': i + 1, 'total': n, 'name': name, 'exported': count}), flush=True))
+            {'bundle': i + 1, 'total': n, 'name': name, 'exported': count}), flush=True), retry=args.retry)
         print(json.dumps(result), flush=True)

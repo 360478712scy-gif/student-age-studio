@@ -11,16 +11,19 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server as b
-from talk_segments import Generation, SegmentError, records
+from talk_segments import SegmentError, packed_rows, strict_rows
 
 
 class RecordTests(unittest.TestCase):
-    def test_exact_tokens_utf8_and_nested_boundaries(self):
+    def test_values_utf8_and_nested_boundaries(self):
         raw = b'\xef\xbb\xbf' + '{\r\n "1": {"id":1, "content":"中文😀}\\\"\\\\\\n", "future":[{"x":1.234567890123456789e+09,"big":9007199254740993}]}\r\n}'.encode()
-        output = dict(records(raw))['1']
-        self.assertIn(b'1.234567890123456789e+09', output)
-        self.assertIn(b'9007199254740993', output)
-        self.assertEqual(json.loads(raw)['1'], json.loads(output))
+        output = strict_rows(raw)['1']
+        self.assertEqual(output['future'][0], {'x': 1234567890.1234567, 'big': 9007199254740993})
+        self.assertEqual(json.loads(raw)['1'], output)
+        kept = {}
+        packed_rows({'1': output}, kept.__setitem__)
+        self.assertIn(b'9007199254740993', kept['1'])
+        self.assertEqual(json.loads(kept['1']), output)
 
     def test_reject_ambiguous_or_damaged_source(self):
         cases = ['{"1":{"id":1},"1":{"id":1}}', '{"1":{"id":1,"x":1,"x":2}}',
@@ -28,8 +31,8 @@ class RecordTests(unittest.TestCase):
                  '{"1":{"id":1},}', '{"1":', '{} garbage', '[]', '{"1":{"id":1,"x":NaN}}']
         for raw in cases:
             with self.subTest(raw=raw), self.assertRaises(ValueError):
-                list(records(raw.encode()))
-        self.assertEqual(list(records(b'{}')), [])
+                strict_rows(raw.encode())
+        self.assertEqual(strict_rows(b'{}'), {})
 
 
 class SegmentTests(unittest.TestCase):
@@ -100,14 +103,14 @@ class SegmentTests(unittest.TestCase):
         worker = threading.Thread(target=host.serve_forever, daemon=True)
         worker.start()
         try:
-            with patch('playback_repair.repair'), patch.object(self.store, 'clean_orphan_dialogues'), patch.object(self.store.talk_segments, 'open', side_effect=OSError('cache unavailable')):
+            with patch('playback_repair.repair'), patch.object(self.store.talk_segments, 'open', side_effect=OSError('cache unavailable')):
                 url = host.origin+'/api/project?'+urllib.parse.urlencode({'id': self.ident, 'talkStorage': 'segmented'})
                 request = urllib.request.Request(url, headers={'X-Studio-Token':host.token})
                 with urllib.request.urlopen(request) as response:
                     data = json.load(response)
             self.assertNotIn('segmentedTalks', data)
             self.assertEqual({key:json.loads(text) for key,text in data['indexedTalks']['rows']}, self.talks)
-            self.assertIn('cache unavailable', data['warnings'][0])
+            self.assertFalse(data.get('warnings'), '作者对此无能为力，只记入日志')
             self.assert_source_unchanged()
         finally:
             host.shutdown()
@@ -120,7 +123,8 @@ class SegmentTests(unittest.TestCase):
         self.write('TalkCfg', self.talks)
         _, gen = self.open()
         self.assertEqual(json.loads(gen.page(['1'])['rows'][0][1]), self.talks['1'])
-        self.assertEqual(gen.summaries['1']['excerpt'], '')
+        self.assertEqual(gen.packed()['summaries']['1']['excerpt'], '')
+        self.assertFalse(gen.packed()['summaries']['1']['hasText'])
 
     def test_search_paging_and_missing_distinct_from_empty(self):
         _, gen = self.open()
@@ -149,6 +153,21 @@ class SegmentTests(unittest.TestCase):
         _, rebuilt = self.open()
         self.assertNotEqual(rebuilt.generation, gen.generation)
 
+    def test_a_window_left_alone_can_still_read_its_lines(self):
+        _, first = self.open()
+        for turn in range(10):  # the assistant or another window writes and reads again and again
+            self.events['7']['title'] = f'第 {turn} 次'
+            self.write('EvtCfg', self.events)
+            self.open()
+        kept = self.store.talk_segments.get(self.ident, first.generation)
+        self.assertEqual(json.loads(kept.page(['1'])['rows'][0][1]), self.talks['1'])
+        self.assertTrue(kept.resting, 'only the lines on disk are kept, not the whole story in memory')
+        self.assertEqual(sum(not g.resting for g in self.store.talk_segments.generations.values()), 6)
+        with patch('talk_segments.RESTING', 0):
+            self.write('EvtCfg', {**self.events, '7': {**self.events['7'], 'title': '再写'}})
+            self.open()
+        self.assertEqual(len(self.store.talk_segments.generations), 6)
+
     def test_relation_change_and_atomic_replace_invalidate(self):
         _, gen = self.open()
         self.events['7']['talkId'] = [200]
@@ -171,7 +190,7 @@ class SegmentTests(unittest.TestCase):
         self.assert_source_unchanged()
 
     def test_build_failure_never_publishes_generation(self):
-        with patch('talk_segments.os.fsync', side_effect=OSError('disk full')):
+        with patch('talk_segments.os.rename', side_effect=OSError('disk full')):
             with self.assertRaises(OSError):
                 self.open()
         self.assertEqual(self.store.talk_segments.generations, {})
@@ -180,21 +199,25 @@ class SegmentTests(unittest.TestCase):
 
     def test_build_concurrent_edit_rejected(self):
         original = self.store.load
-        def changed(ident, original_events=()):
-            data = original(ident, original_events)
+        def changed(ident, original_events=(), **more):
+            data = original(ident, original_events, **more)
             self.write('EvtCfg', {})
             return data
         with patch.object(self.store, 'load', side_effect=changed), self.assertRaises(b.ApiError):
             self.open()
         self.assertFalse(self.store.talk_segments.generations)
 
-    def test_bad_duplicate_source_rejected_without_modification(self):
+    def test_a_file_with_a_slip_is_read_in_pages_too(self):
+        """Other tools leave line breaks inside texts, doubled numbers and trailing commas behind. The game reads such a file, and so
+        does the tolerant loader: what it says is cut into pages like any other table, and the file stays as it is."""
         path = self.cfg/'TalkCfg.json'
-        path.write_text('{"1":{"id":1},"1":{"id":1}}')
-        raw = path.read_bytes()
-        with self.assertRaises(SegmentError):
-            self.open()
-        self.assertEqual(path.read_bytes(), raw)
+        for text in ('{"1":{"id":1,"content":"旧"},"1":{"id":1,"content":"新"}}', '{"1":{"id":1,"content":"第一行\n第二行\t末"}}', '{"1":{"id":1,"content":"多一个逗号"},}'):
+            path.write_text(text, encoding='utf-8')
+            raw = path.read_bytes()
+            _, gen = self.open()
+            row = json.loads(gen.page(['1'])['rows'][0][1])
+            self.assertEqual(row['content'], b.read_json(path, {})['1']['content'])
+            self.assertEqual(path.read_bytes(), raw)
 
     def test_partial_save_matches_full_oracle_and_preserves_other_tables(self):
         descriptor, gen = self.open()
@@ -224,7 +247,7 @@ class SegmentTests(unittest.TestCase):
 
     def test_event_then_screen_effect_save_keeps_generation_and_original_pages(self):
         descriptor, gen = self.open()
-        entries, summaries, packed = gen.entries, gen.summaries, gen.packed()
+        entries, packed = gen.entries, gen.packed()
         events = {**self.events, '10': {'id': 10, 'talkId': []}}
         row = json.loads(gen.page(['5'])['rows'][0][1]); row['screenEffect'] = [4009]
         with patch.object(self.store, 'load', side_effect=AssertionError('save must not reload generation')):
@@ -234,7 +257,7 @@ class SegmentTests(unittest.TestCase):
                                       'talkGeneration': gen.generation,
                                       'talkPatch': {'version': 1, 'upsert': {'5': row}, 'deleted': []}})
         self.assertTrue(first['talkGenerationAdvanced'] and second['talkGenerationAdvanced'])
-        self.assertIs(gen.entries, entries); self.assertIs(gen.summaries, summaries); self.assertIs(gen.packed(), packed)
+        self.assertIs(gen.entries, entries); self.assertIs(gen.packed(), packed)
         self.assertEqual(json.loads(gen.page(['5'])['rows'][0][1]), self.talks['5'])
         self.assertEqual(gen.page(['6'])['revision'], second['revision'])
         actual = b.read_json(self.cfg / 'TalkCfg.json')
@@ -246,7 +269,7 @@ class SegmentTests(unittest.TestCase):
     def test_other_table_save_with_active_generation_does_not_rebuild_or_read_talks(self):
         self.write('ItemCfg', {'10': {'id': 10, 'name': '旧名称'}})
         descriptor, gen = self.open()
-        entries, summaries, packed = gen.entries, gen.summaries, gen.packed()
+        entries, packed = gen.entries, gen.packed()
         context = self.store.talk_segments.request_context
         context.token = gen.generation
         self.addCleanup(delattr, context, 'token')
@@ -255,7 +278,7 @@ class SegmentTests(unittest.TestCase):
             result = self.store.table_save({'projectId': self.ident, 'revision': descriptor['revision'],
                                            'name': 'ItemCfg', 'scope': 'local', 'rows': {'10': {'id': 10, 'name': '新名称'}}})
         self.assertFalse(any(Path(call.args[0]).name == 'TalkCfg.json' for call in read.call_args_list))
-        self.assertIs(gen.entries, entries); self.assertIs(gen.summaries, summaries); self.assertIs(gen.packed(), packed)
+        self.assertIs(gen.entries, entries); self.assertIs(gen.packed(), packed)
         self.assertEqual(gen.page(['5'])['revision'], result['revision'])
         self.assertEqual(json.loads(gen.page(['5'])['rows'][0][1]), self.talks['5'])
         self.assertEqual((self.cfg / 'TalkCfg.json').read_bytes(), self.before['Cfgs/zh-cn/TalkCfg.json'])
@@ -273,22 +296,22 @@ class SegmentTests(unittest.TestCase):
         self.assert_source_unchanged()
 
 
-class PackedSummaryTest(unittest.TestCase):
-    def test_packed_summaries_restore_every_record_field(self):
-        import talk_segments
-        rows = {str(i): {'id': i, 'content': 't', 'bg': 0 if i % 3 else 7, 'nextTalk': [i + 1] if i % 2 else [],
-                         'roles': [], **({'extra': None} if i == 4 else {})} for i in range(1, 9)}
-        summaries = {k: {'fields': list(r), 'truthyFields': [], 'record': {f: v for f, v in r.items() if f != 'content'},
-                         'excerpt': 't', 'hasText': True} for k, r in rows.items()}
-        packed = talk_segments.packed_summaries(copy.deepcopy(summaries))
-        self.assertNotIn('truthyFields', json.dumps(packed))
-        for key, summary in summaries.items():
+class PackedRowTest(unittest.TestCase):
+    def test_packed_rows_restore_every_field(self):
+        rows = {str(i): {'id': i, 'content': ' t' * 60 if i != 5 else ' ', 'bg': 0 if i % 3 else 7, 'nextTalk': [i + 1] if i % 2 else [],
+                         'flag': False if i % 2 else 0, 'roles': [], **({'extra': None} if i == 4 else {})} for i in range(1, 9)}
+        before, kept = copy.deepcopy(rows), {}
+        packed = packed_rows(rows, kept.__setitem__)
+        self.assertEqual(rows, before)
+        for key, row in rows.items():
             item = packed['summaries'][key]
             fields = packed['fieldSets'][item['fieldSet']]
-            self.assertEqual(fields, summary['fields'])
-            restored = {f: item['record'].get(f, packed['recordDefaults'].get(f)) for f in fields if f != 'content'}
-            self.assertEqual(restored, summary['record'])
-            self.assertEqual(item['record']['id'], summary['record']['id'])
+            self.assertEqual(fields, list(row))
+            restored = {f: item['record'][f] if f in item['record'] else packed['recordDefaults'][f] for f in fields if f != 'content'}
+            self.assertEqual(json.dumps(restored), json.dumps({f: v for f, v in row.items() if f != 'content'}))  # 0 and false stay apart
+            self.assertEqual(item['record']['id'], row['id'])
+            self.assertEqual((item['excerpt'], item['hasText']), (row['content'][:80], bool(row['content'].strip())))
+            self.assertEqual(json.loads(kept[key]), row)
 
 
 if __name__ == '__main__':

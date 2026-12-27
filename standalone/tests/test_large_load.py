@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server as b
-from talk_segments import records, SegmentError
+from talk_segments import strict_rows, SegmentError
 
 
 class LargeLoadTests(unittest.TestCase):
@@ -117,15 +117,12 @@ class LargeLoadTests(unittest.TestCase):
 
     def test_segment_records_validate_all_500000_rows_and_reject_invalid_tail(self):
         raw = ('{' + ','.join('"' + str(ident) + '":{"id":' + str(ident) + '}' for ident in range(1, 500001)) + '}').encode()
-        count, last = 0, None
-        for last in records(raw):
-            count += 1
-        self.assertEqual(count, 500000)
-        self.assertEqual(last, ('500000', b'{"id":500000}'))
+        rows = strict_rows(raw)
+        self.assertEqual(len(rows), 500000)
+        self.assertEqual(rows['500000'], {'id': 500000})
         damaged = raw.replace(b'"500000":{"id":500000}', b'"500000":{"id":499999}')
         with self.assertRaises(SegmentError):
-            for _ in records(damaged):
-                pass
+            strict_rows(damaged)
 
 
 if __name__ == '__main__':

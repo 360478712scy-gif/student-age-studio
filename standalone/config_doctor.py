@@ -1,7 +1,6 @@
 """Read-only diagnosis and explicit, backed-up safe JSON separator repair."""
 import hashlib
 import json
-from pathlib import Path
 import asset_package_repair
 
 
@@ -28,7 +27,8 @@ def inspect(store, project_id, api):
             data = path.read_bytes()
             digest.update(data)
             text = data.decode('utf-8-sig')
-            analysis = api.analyze_json_text(text)
+            kept = []
+            analysis = api.analyze_json_text(text, keep=kept)
             if not analysis['valid']:
                 repair = api.analyze_json_text(text, repair=True)
                 fixable = bool(repair['valid'] and repair['fixes'])
@@ -49,10 +49,10 @@ def inspect(store, project_id, api):
                     issues.append({'path':relative, 'message':'无法安全检查素材路径：'+str(error), 'fixable':False})
             # Known table naming is separate from auxiliary mappings such as CustomKeyMap.
             if relative.startswith('Cfgs/') and path.name.endswith('Cfg.json'):
-                rows=json.loads(api.compatible_json(text),strict=False)
+                rows=kept[0] if kept else json.loads(api.compatible_json(text),strict=False)
                 try: api.validate_map(rows,path.name,allow_zero=True)
                 except api.ApiError as error:
-                    issues.append({'path':relative,'message':error.message,'fixable':False,'action':'键与行编号哪一个正确无法自动确定，保留原文，请在 JSON 中修改。'})
+                    issues.append({'path':relative,'message':error.message,'fixable':False,'action':'键与行编号不一致，无法自动判断，已保留原文，请在 JSON 中修改。'})
         except (OSError, UnicodeError, ValueError, RecursionError) as error:
             issues.append({'path':relative,'message':'无法读取：'+str(error),'fixable':False})
     if revision != store.revision(project):

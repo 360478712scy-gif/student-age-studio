@@ -1,5 +1,5 @@
 """Extract Unity's original Live2D models and evaluate their expression animations without starting the game."""
-from storage_paths import game_cache, auxiliary_cache
+from storage_paths import game_cache
 import gc
 import json
 import hashlib
@@ -10,7 +10,7 @@ import shutil
 import zlib
 from pathlib import Path
 from extract_game_assets import UnityPy,bundle_members,connect_dependencies
-from native_core import Model
+from native_core import Model,renderer
 
 class Reader:
  _MAX_ENVS=2
@@ -34,7 +34,7 @@ class Reader:
    env=UnityPy.load(str(path))
    for name,obj in env.container.items():
     key=Path(name).stem.lower()
-    if key not in ('personcfg','personfacecfg') or not ('zh-cn/' in name.lower()) or obj.type.name!='TextAsset':continue
+    if key not in ('personcfg','personfacecfg','clothtypecfg','hairtypecfg') or not ('zh-cn/' in name.lower()) or obj.type.name!='TextAsset':continue
     data=json.loads(obj.read().m_Script,strict=False)
     if isinstance(data,list):data={str(r['id']):r for r in data}
     self.config.setdefault(key,{}).update(data)
@@ -56,7 +56,7 @@ class Reader:
    env=self.environment(path)
    for resource,obj in env.container.items():
     if resource.lower().endswith(('/'+name+'_dlc.prefab','/'+name+'.prefab')):return path,obj
-  raise ValueError('找不到原版人物模型：'+name)
+  raise ValueError('未找到原版人物模型：'+name)
  def extract(self,name):
   path,root=self.model_asset(name);key=name+'-'+str(path.stat().st_mtime_ns);folder=self.cache/key;meta=folder/'model.json'
   if meta.exists():
@@ -93,7 +93,7 @@ class Reader:
   for row in rows:
    ptr=textures.get(row['id'])
    if ptr and row['texture'] not in texture_paths:
-    file=folder/('texture-'+str(row['texture'])+'.png');ptr.read().image.save(file);texture_paths[row['texture']]=str(file)
+    file=folder/('texture-'+str(row['texture'])+'.png');ptr.read().image.save(file,compress_level=1);texture_paths[row['texture']]=str(file)
   layers={}
   if controller:
    ctrl=controller.deref().read_typetree();clip_ptrs=controller.read().m_AnimationClips;tos=dict(ctrl['m_TOS'])
@@ -119,38 +119,52 @@ class Reader:
     layers[lname]=variants
   result=dict(moc=str(mocpath),textures=[texture_paths[i] for i in range(max(texture_paths)+1)],layers=layers,source=str(path),name=name)
   meta.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');return result
- def render(self,role,grade,cloth,selected=0,progress=None,gender=1):
-  cfg=self.configs();person=cfg['personcfg'].get(str(role));models=person.get('l2d2' if grade else 'l2d',[]) if person else []
-  if not models:raise ValueError('此人物使用静态立绘')
+ def weights(self,cloth,grade):
+  """Outfit number → the model's own numbers for clothes, hair and accessory, as L2DModel.SetCloth and SetHair look
+  them up. A changed hairstyle travels in the outfit number: hair × 100000 + outfit."""
+  hair,cloth=divmod(cloth,100000)
+  cfg=self.configs();row=cfg.get('clothtypecfg',{}).get(str(cloth));hairs=cfg.get('hairtypecfg',{})
+  pick=lambda values,high:(values[0] if len(values)==1 or not high else values[1]) if values else 0
+  if row is None:row={'blend':[cloth if cloth<=1 else 0]}
+  worn=lambda number,high:max(0,pick((hairs.get(str(number)) or {}).get('blend') or [],high)) if number else 0
+  return max(0,pick(row.get('blend') or [],grade)),worn(hair,grade) if hair else worn(row.get('hair'),True),worn(row.get('hair2'),True)
+ def model_name(self,role,grade,cloth,gender=1):
+  person=self.configs()['personcfg'].get(str(role));models=person.get('l2d2' if grade else 'l2d',[]) if person else []
+  row=self.configs().get('clothtypecfg',{}).get(str(cloth%100000));blend=(row or {}).get('blend') or []
+  # CfgExtension.IsUseImg: some of the protagonist's outfits exist as a picture only.
+  drawn=role==0 and row is not None and (not blend or (blend[0] if len(blend)==1 or not grade else blend[1])==-1)
+  if not models or drawn:raise ValueError('此人物使用静态立绘')
+  return models[1 if len(models)>1 and (gender if role==0 else person.get('gender'))==2 else 0]
+ def looks(self,layers,name,weights):
+  """(parameters of the outfit, {expression weight: parameters}, {expression: weight}) for one model."""
+  def nearest(layer,weight):
+   variants=layers.get(layer,{});return variants[min(variants,key=lambda k:abs(int(k)-weight))] if variants else {}
+  faces={int(face):row.get(name,-1) for face,row in self.configs().get('personfacecfg',{}).items() if int(face)<100 and row.get(name,-1)>=0};faces.setdefault(0,-1)
+  outfit=dict(layers.get('Base Layer',{}).get('0',{}))
+  for layer,weight in zip(('Cloth','Hair','Item'),weights):outfit.update(nearest(layer,weight))
+  return outfit,{weight:nearest('Expression',weight) for weight in dict.fromkeys([faces[0],*faces.values()])},faces
+ def render(self,role,grade,cloth,selected=0,progress=None,gender=1,tall=1000):
   from portraits import portrait_key
+  name=self.model_name(role,grade,cloth,gender);weights=self.weights(cloth,grade)
   cache_name=portrait_key(role,grade,cloth,gender)
-  name=models[1 if len(models)>1 and (gender if role==0 else person.get('gender'))==2 else 0];asset=self.extract(name);native=Model(Path(asset['moc']).read_bytes(),self.game);layers=asset['layers'];faces={}
-  for face,row in cfg.get('personfacecfg',{}).items():
-   mapped=row.get(name,-1)
-   if int(face)<100 and mapped>=0:faces[int(face)]=mapped
-  faces.setdefault(0,-1)
-  def parameters(face):
-   result={};base=layers.get('Base Layer',{});result.update(base.get('0',{}))
-   for layer,weight in [('Cloth',cloth),('Hair',0),('Item',0),('Expression',faces.get(face,-1))]:
-    variants=layers.get(layer,{})
-    if variants:
-     key=min(variants,key=lambda k:abs(int(k)-weight));result.update(variants[key])
-   return result
+  asset=self.extract(name);native=Model(Path(asset['moc']).read_bytes(),self.game);layers=asset['layers'];outfit,looks,faces=self.looks(layers,name,weights)
+  def parameters(face):return {**outfit,**looks[faces.get(face,faces[0])]}
   base=native.evaluate(parameters(0));points=[v for r in base if r['visible'] and r['opacity']>.01 for v in r['vertices']]
   if not points:raise ValueError('模型没有可显示的图层')
   x0=min(v[0] for v in points);y0=min(v[1] for v in points);width=max(v[0] for v in points)-x0;height=max(v[1] for v in points)-y0
   # One frame per model/cloth for every expression; retain a small margin for facial motion.
   width*=1.04;height*=1.04;x0-=width*.02;y0-=height*.02
-  out=self.home/'portrait-cache';out.mkdir(exist_ok=True);width_px=max(160,min(1024,round(1000*width/height)))
+  size='' if tall==1000 else f'-{tall}'
+  out=self.home/('portrait-cache'+size);out.mkdir(exist_ok=True);width_px=max(160,min(round(1.024*tall),round(tall*width/height)))
   raster=None
   rendered={}
   available=[]
-  status_root=self.home/'native-portrait-status';status_root.mkdir(exist_ok=True)
+  status_root=self.home/('native-portrait-status'+size);status_root.mkdir(exist_ok=True)
   status_path=status_root/f'{cache_name}.json'
   source='Windows Raster + Cubism Core' if sys.platform=='win32' else 'macOS Metal + Cubism Core'
   inputs=[p for p in self.bundles if 'l2d' in p.name or 'cfgs' in p.name]
   stamps=[[str(p.relative_to(self.game)),p.stat().st_size,p.stat().st_mtime_ns] for p in inputs]
-  signature=hashlib.sha256(json.dumps([1,stamps,layers,faces,role,grade,cloth,gender,width_px,[x0,y0,width,height]],sort_keys=True).encode()).hexdigest()
+  signature=hashlib.sha256(json.dumps([1,stamps,layers,faces,role,grade,cloth if weights==(cloth,0,0) else list(weights),gender,width_px,[x0,y0,width,height]],sort_keys=True).encode()).hexdigest()
   metadata=dict(frame={'bounds':[x0,y0,width,height],'model':name},faces=sorted(faces),sameAsDefault=[f for f,v in faces.items() if f and v==faces.get(0)],model=name,source=source,renderSignature=signature,complete=False)
   def status():
    temp=status_path.with_suffix('.tmp');temp.write_text(json.dumps(dict(metadata,available=available)),encoding='utf-8');os.replace(temp,status_path)
@@ -166,13 +180,19 @@ class Reader:
    target=out/f'{cache_name}-{face}.png'
    if face in faces and target.is_file() and (not legacy or target.stat().st_mtime_ns>=newest):
     available.append(face);rendered[json.dumps(parameters(face),sort_keys=True)]=target
-  available=sorted(set(available))
-  if set(available)==set(faces):
-   metadata['complete']=True;status();return available
-  if sys.platform=='win32':
-   from portrait_raster import Raster
-   raster=Raster(asset['textures'],[x0,y0,width,height],width_px,1000)
+  available=sorted(set(available));metal=renderer(self.game)
+  complete=set(available)==set(faces)
+  if complete:metadata['complete']=True
   status()
+  # The moving figure first: it shows every expression at once, long before the last picture is drawn.
+  if tall==1000:
+   from portrait_motion import MOTION,prepare
+   prepare(self,cache_name,name,outfit,looks,faces,stamps)
+   if selected==MOTION:return available
+  if complete:return available
+  if not metal:
+   from portrait_raster import Raster
+   raster=Raster(asset['textures'],[x0,y0,width,height],width_px,tall)
   for face in sorted(faces,key=lambda f:(f!=0,f!=selected,f)):
    if face in available:continue
    target=out/f'{cache_name}-{face}.png';tmp=out/(target.stem+'.native.json');png=out/(target.stem+'.native.png')
@@ -183,9 +203,9 @@ class Reader:
      drawables=native.evaluate(parameters(face))
      if raster:raster.render(drawables,png)
      else:
-      scene=dict(textures=asset['textures'],drawables=drawables,bounds=[x0,y0,width,height],width=width_px,height=1000)
+      scene=dict(textures=asset['textures'],drawables=drawables,bounds=[x0,y0,width,height],width=width_px,height=tall)
       tmp.write_text(json.dumps(scene),encoding='utf-8')
-      subprocess.run([str(Path(__file__).parent/'native/PortraitMetal'),str(tmp),str(png)],check=True,capture_output=True,timeout=30)
+      subprocess.run([str(metal),str(tmp),str(png)],check=True,capture_output=True,timeout=30)
     os.replace(png,target)
     rendered[signature]=target
    finally:tmp.unlink(missing_ok=True);png.unlink(missing_ok=True)
@@ -197,10 +217,10 @@ class Reader:
 
 if __name__=='__main__':
  import argparse
- p=argparse.ArgumentParser();p.add_argument('--game',required=True);p.add_argument('--role',type=int,default=3);p.add_argument('--grade',type=int,default=1);p.add_argument('--cloth',type=int,default=0);p.add_argument('--face',type=int,default=0);p.add_argument('--gender',type=int,choices=(1,2),default=1);a=p.parse_args()
+ p=argparse.ArgumentParser();p.add_argument('--game',required=True);p.add_argument('--role',type=int,default=3);p.add_argument('--grade',type=int,default=1);p.add_argument('--cloth',type=int,default=0);p.add_argument('--face',type=int,default=0);p.add_argument('--gender',type=int,choices=(1,2),default=1);p.add_argument('--tall',type=int,choices=range(500,4097),default=1000,metavar='PIXELS');a=p.parse_args()
  from platform_support import lock_file,unlock_file
  home=game_cache(Path(a.game));home.mkdir(exist_ok=True)
  with (home/'native-portraits.lock').open('a+b') as lock:
   lock_file(lock)
-  try:print(Reader(a.game).render(a.role,a.grade,a.cloth,a.face,progress=lambda done,all:print(len(done),'/',len(all),flush=True),gender=a.gender))
+  try:print(Reader(a.game).render(a.role,a.grade,a.cloth,a.face,progress=lambda done,all:print(len(done),'/',len(all),flush=True),gender=a.gender,tall=a.tall))
   finally:unlock_file(lock)

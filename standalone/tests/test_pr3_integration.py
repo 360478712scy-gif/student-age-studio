@@ -1,4 +1,5 @@
 """Integration edge cases found while adapting ruoxingzhi's PR 3 to 1.3.11."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import errno,json,sys,time,unittest
 from pathlib import Path
 from unittest.mock import patch

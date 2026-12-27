@@ -1,10 +1,9 @@
 import save_review
 """Transactional Penguin profiles, avatar registrations and message boards."""
-from storage_paths import game_cache, auxiliary_cache
-import copy
+from storage_paths import game_cache
+from plain import clone
 import math
-from headshots import head_paths, crop_head, has_affection
-from asset_labels import asset_name
+from headshots import head_paths, crop_head
 
 PROFILE = 'KZoneProfileCfg'
 BOARD = 'KZoneMessageBoardCfg'
@@ -19,39 +18,20 @@ class SpaceEditor:
     def local(self, project, name): return self.store.social.local(project, name)
     def merged(self, project, name): return {**self.store.catalog_rows(name), **self.local(project, name)}
 
-    def load(self, project_id):
-        with self.store.lock:
-            p = self.store.project(project_id)
-            people = self.merged(p, 'PersonCfg')
-            local_people = self.local(p, 'PersonCfg')
-            from character_rules import references
-            fonts = references(self.store,p)['KZoneFontCfg']
-            layouts = self.b.read_json(p.path/'StudentAgeStudio/space-layouts.json',{})
-            if not isinstance(layouts,dict): raise self.b.ApiError('空间位置配置损坏，请保留文件后修复。')
-            return {'project':p.public(), 'revision':self.store.revision(p),
-                    'profiles':self.local(p, PROFILE), 'messages':self.local(p, BOARD), 'avatars':self.local(p, AVATAR),
-                    'referenceProfiles':self.store.catalog_rows(PROFILE), 'referenceMessages':self.store.catalog_rows(BOARD),
-                    'referenceAvatars':self.store.catalog_rows(AVATAR), 'themes':self.merged(p, 'KZoneColorCfg'),
-                    'audio':{k:{**v, 'displayName':asset_name(v, 'audio')} for k,v in self.merged(p,'AudioCfg').items() if v.get('type') == 1},
-                    'people':[{'id':int(k),'name':r['name'],'custom':k in local_people,'kzoneHeadId':r.get('kzoneHeadId',0),'hasAffection':has_affection(r)} for k,r in people.items() if r.get('name')],
-                    'posts':self.merged(p,'KZoneContentCfg'), 'fonts':fonts, 'layouts':layouts, 'defaults':copy.deepcopy(DEFAULT)}
-
     def head(self, project_id, person_id):
+        path = None
         with self.store.lock:
             p = self.store.project(project_id)
             person = self.merged(p, 'PersonCfg').get(str(person_id))
-            if not person: raise self.b.ApiError('找不到这个人物。', 404)
+            if not person: raise self.b.ApiError('未找到该人物。', 404)
             for resource in head_paths(person):
                 try: return self.store.project_asset(p, resource)
                 except self.b.ApiError: pass
-            for field in ('url','url2'):
-                values = person.get(field) or []
-                for resource in values if isinstance(values,list) else [values]:
-                    try:
-                        path = self.store.project_asset(p, resource)
-                        return crop_head(path,game_cache(self.store.game) / 'headshot-cache')
-                    except self.b.ApiError: pass
-            raise self.b.ApiError('此人物尚未提供头像或立绘。', 404)
+            for resource in (r for field in ('url', 'url2') for r in (person.get(field) or []) if isinstance(r, str)):
+                try: path = self.store.project_asset(p, resource); break
+                except self.b.ApiError: pass
+        if path is None: raise self.b.ApiError('此人物尚未提供头像或立绘。', 404)
+        return crop_head(path, game_cache(self.store.game) / 'headshot-cache')  # takes a moment: saving must not wait for it
 
     def save(self, payload):
         with self.store.lock:
@@ -60,7 +40,7 @@ class SpaceEditor:
             save_review.revision(payload, revision, self.b.ApiError, '模组已被其他窗口修改，请保留草稿后重新载入。')
             old_layouts = self.b.read_json(p.path/'StudentAgeStudio/space-layouts.json',{})
             if not isinstance(old_layouts,dict): raise self.b.ApiError('空间位置配置损坏，请保留文件后修复。')
-            layouts = copy.deepcopy(payload.get('layouts',old_layouts))
+            layouts = clone(payload.get('layouts',old_layouts))
             if not isinstance(layouts,dict): raise self.b.ApiError('空间位置配置无效。')
             for key,layout in layouts.items():
                 if not str(key).isdigit() or not isinstance(layout,dict): raise self.b.ApiError('空间位置配置无效。')
@@ -73,7 +53,7 @@ class SpaceEditor:
                 layouts[key]={**old_layouts.get(key,{}),**layout}
             fields = {'profiles':PROFILE,'messages':BOARD,'avatars':AVATAR}
             old = {key:self.store.preserve_editing_rows(p,name,self.local(p,name)) for key,name in fields.items()}
-            rows = {key:self.store.social.merged_incoming(payload[key],old[key],name) if key in payload else copy.deepcopy(old[key]) for key,name in fields.items()}
+            rows = {key:self.store.social.merged_incoming(payload[key],old[key],name,payload.get('complete')) if key in payload else clone(old[key]) for key,name in fields.items()}
             rows = {key:self.store.preserve_editing_rows(p,name,rows[key]) for key,name in fields.items()}
             merged = {key:{**self.store.catalog_rows(name),**rows[key]} for key,name in fields.items()}
             people = self.merged(p,'PersonCfg'); themes = self.merged(p,'KZoneColorCfg'); audio = self.merged(p,'AudioCfg')
@@ -106,7 +86,10 @@ class SpaceEditor:
                 for key,row in rows['avatars'].items():
                     if row == old['avatars'].get(key): continue
                     if not isinstance(row.get('icon'),str): raise self.b.ApiError('请先选择或导入头像图片。')
-                    self.store.project_asset(p,row['icon'])
+                    try: self.store.project_asset(p,row['icon'])
+                    except self.b.ApiError:
+                        # The game's own avatars are valid even while their pictures are still being read.
+                        if row['icon'] not in {r.get('icon') for r in self.store.catalog_rows(AVATAR).values()}: raise
                 removed = set(old['avatars'])-set(rows['avatars'])-set(self.store.catalog_rows(AVATAR))
                 if any(str(row.get('icon',0)) in removed for row in merged['profiles'].values()) or any(str(row.get('kzoneHeadId',0)) in removed for row in people.values()): raise self.b.ApiError('头像仍被人物或空间使用，无法删除。')
                 removed_messages = set(old['messages'])-set(rows['messages'])-set(self.store.catalog_rows(BOARD))

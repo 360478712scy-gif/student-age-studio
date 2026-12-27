@@ -76,10 +76,10 @@ class ProjectPreferenceTests(unittest.TestCase):
         self.store.active_project_id=self.local;seen=[];warm=self.server.media_warmup
         with patch.object(self.store,'projects',side_effect=AssertionError('must not enumerate subscriptions')),patch.object(warm,'run_stage'),patch.object(warm,'scan_media',side_effect=lambda store,projects,*a:seen.append([p.id for p in projects]) or 0):
             warm.scan()
-        self.assertEqual(seen,[[self.local],[self.local]])
+        self.assertEqual(seen,[[self.local]])  # a second pass only follows when the first stage made new pictures
         self.change(ignoredProjectIds=[self.mods[0].id]);self.store.active_project_id=self.mods[0].id;seen=[];warm=self.server.media_warmup
         with patch.object(warm,'run_stage'),patch.object(warm,'scan_media',side_effect=lambda store,projects,*a:seen.append(projects) or 0):warm.scan()
-        self.assertEqual(seen,[[],[]])
+        self.assertEqual(seen,[[]])
     def test_ignored_nested_custom_folder_skipped(self):
         self.change(ignoredProjectIds=[self.mods[0].id])
         warm=self.server.media_warmup

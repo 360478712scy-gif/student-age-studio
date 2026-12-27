@@ -13,7 +13,7 @@ function harness(talks){
  const context={window:{STUDIO_EVENTS:{refresh(){}}},S,IndexedTalks:Indexed,Remote,jsonSegment:()=>null,clone:Indexed.clone,editable:()=>true,
   localStoryIds:key=>new Set(S.localIds[key]||[]),history:()=>history.push(Indexed.clone(S.doc)),Branches:{cleanup:(doc,folders)=>{counts.cleanup++;return folders;}},
   StudentAgeEventOwnership:{sync:(...args)=>{counts.ownership++;return Ownership.sync(...args);}},syncExternal:()=>counts.external++,updateDirty:()=>{S.dirty=context.signatureFromParts([S.doc,S.order])!==S.saved;},render(){},renderChrome(){},visibleIds:()=>[1],runRenumber:async()=>{counts.renumber++;return true;}};
- vm.createContext(context);vm.runInContext(keys+'\n'+signatures+'\n'+bridge,context);return {S,counts,history,api:context.window.STUDIO_STORY_JSON};
+ vm.createContext(context);vm.runInContext(keys+'\n'+signatures+'\n'+require('./app-parts.cjs').app('sameValue')+bridge,context);return {S,counts,history,api:context.window.STUDIO_STORY_JSON};
 }
 (async()=>{
  // The large table is genuinely unloaded. Non-graph JSON writes must not build
@@ -21,9 +21,9 @@ function harness(talks){
  const n=250000,summaries={};for(let i=1;i<=n;i++)summaries[i]={record:{id:i,nextTalk:[]},fields:['id','nextTalk','content'],excerpt:'已有对话',hasText:true};
  let requests=0;const talks=Remote.create({version:1,generation:'json-save',ids:Object.keys(summaries),summaries},async()=>{requests++;throw Error('unrelated save requested dialogue bodies');},'old');
  const large=harness(talks),owners=large.S.doc.talkOwners;
- const gift=plain(large.api.read('GiftEvtCfg'));gift[20].type=[1];await large.api.write('GiftEvtCfg',gift);large.api.saved('GiftEvtCfg',gift,'gift-saved');
- assert.deepEqual(plain(large.S.doc.giftEvents[20]),{id:20,talkId:[[1,2]],type:[1],future:{keep:true}});assert.equal(large.S.revision,'gift-saved');assert.equal(large.S.dirty,false);
- const people=plain(large.api.read('PersonCfg'));people[30].name='改名';await large.api.write('PersonCfg',people);large.api.saved('PersonCfg',people,'person-saved');
+ const gift=plain(large.api.read('GiftEvtCfg'));gift[20].type=[1];await large.api.write('GiftEvtCfg',gift);large.api.saved('GiftEvtCfg',gift);
+ assert.deepEqual(plain(large.S.doc.giftEvents[20]),{id:20,talkId:[[1,2]],type:[1],future:{keep:true}});assert.equal(large.S.dirty,false);
+ const people=plain(large.api.read('PersonCfg'));people[30].name='改名';await large.api.write('PersonCfg',people);large.api.saved('PersonCfg',people);
  assert.equal(large.S.doc.persons[30].name,'改名');assert.deepEqual(plain(large.S.doc.persons[30].future),{keep:true});assert.equal(large.S.dirty,false);
  assert.equal(large.S.doc.talkOwners,owners);assert.deepEqual(large.counts,{ownership:0,cleanup:0,external:0,renumber:0});assert.equal(requests,0);assert.equal(Remote.stats(talks).loaded,0);
  assert.equal(large.history[0].giftEvents[20].type[0],0);assert.equal(large.history[1].persons[30].name,'人物');

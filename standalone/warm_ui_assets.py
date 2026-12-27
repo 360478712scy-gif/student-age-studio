@@ -6,19 +6,17 @@ then reported in `failed` so the caller can give them up. Items listed in --skip
 up earlier and are not attempted at all."""
 import argparse,json,time
 from pathlib import Path
-from storage_paths import game_cache
 MAX_TRIES=5
 RETRY_TRIES=1
 
 
 def warm(game,skip=()):
     from preview_ui import resources as preview
-    from space_assets import resources as space
     from social_media import emoji_atlas
     from paper_ui import base_papers
     from character_rules import native_rules
     from minigame_assets import image_file
-    jobs=[('剧情界面',lambda:preview(game)),('人物空间',lambda:space(game)),('动态表情',lambda:emoji_atlas(game)),('纸条',lambda:base_papers(game)),('礼物',lambda:base_papers(game,'GiftEvtCfg'))]
+    jobs=[('剧情界面',lambda:preview(game)),('动态表情',lambda:emoji_atlas(game)),('纸条',lambda:base_papers(game)),('礼物',lambda:base_papers(game,'GiftEvtCfg'))]
     from ui_resources import resource_manifest
     jobs.extend(('编辑器界面 '+kind,lambda kind=kind:resource_manifest(kind,game)) for kind in ('phone','goal','talk','cg'))
     rules=native_rules(game)

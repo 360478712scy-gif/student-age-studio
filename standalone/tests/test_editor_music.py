@@ -1,3 +1,4 @@
+import isolate  # noqa: F401  never the settings of whoever runs this
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))

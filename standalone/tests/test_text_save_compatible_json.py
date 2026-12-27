@@ -1,4 +1,5 @@
 """Save JSON accepted by the normal reader through the audio-aware text path."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import copy
 import json
 import unittest

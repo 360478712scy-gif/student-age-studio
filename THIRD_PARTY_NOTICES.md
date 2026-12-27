@@ -9,6 +9,10 @@ StudentAge Studio's original editor code is licensed under GPL-3.0-only.
 - Optional Live2D Cubism Core binaries, proprietary SDK runtimes, native compiled helpers and bundled third-party JavaScript distributions are not included. Obtain optional SDKs from their respective vendors and follow their licenses. The editor's GPL does not grant rights to those components or to game assets.
 - The name of the game identifies compatibility. This is an independent community editor.
 
+- `standalone/desk-font.css` embeds a subset (digits, Latin letters, punctuation) of **Outfit**, Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts), under the SIL Open Font License, Version 1.1: https://openfontlicense.org. The font may be used, studied, modified and redistributed under that license; it may not be sold by itself.
+- Speech recognition on this computer is optional and not part of the download. When the author installs it in the settings, the editor fetches it from its publishers and checks fixed SHA-256 values: **sherpa-onnx** 2.0.4 (Apache License 2.0, https://github.com/k2-fsa/sherpa-onnx), which contains **ONNX Runtime** (MIT License, Copyright Microsoft Corporation, https://github.com/microsoft/onnxruntime), and the speech model **X-ASR streaming zipformer zh-en** in its sherpa-onnx conversion (Apache License 2.0). On macOS 26 and later the system's own dictation is used instead.
+- The AI assistant talks to programs the author has installed (such as Codex, Claude Code, Antigravity, DeepSeek Harness, ComfyUI) or to services the author has set up. None of them is included, and each keeps its own terms.
+
 - certifi 提供 Mozilla 根证书集合，按其 MPL-2.0 许可分发；客户端同时保留系统信任根并校验 HTTPS 证书与主机名。
 
 ## Optional Windows offline prerequisite

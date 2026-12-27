@@ -1,10 +1,12 @@
 """Allocate native-compatible IDs and rename typed references in one transaction."""
 from __future__ import annotations
-import copy
+from plain import clone
 import math
 import json
+import os
 import secrets
 import gameplay_features
+import references
 from pathlib import Path
 from platform_support import file_fingerprint
 
@@ -12,6 +14,7 @@ POST = 'KZoneContentCfg'
 COMMENT = 'KZoneCommentCfg'
 LINKED = {'LoveVindicateRateCfg':'PersonCfg','LoveBadmintonCfg':'PersonCfg','DIYCfg':'ItemCfg','BirthdayPaintGuessCfg':'PersonCfg','PersonGrowCfg': 'PersonCfg', 'KZoneProfileCfg': 'PersonCfg',
           'ModFaceCfg': 'PersonCfg', 'ActionEvtCfg': 'ActionCfg', 'ShopCfg': 'ItemCfg / BookCfg'}
+OWNER = {'PersonCfg': '人物', 'ItemCfg': '物品', 'ActionCfg': '行动', 'ItemCfg / BookCfg': '物品或书籍'}
 DERIVED = {'TalkCfg': ('EvtCfg', 1000), 'OptionCfg': ('EvtCfg', 100),
            COMMENT: (POST, 100), 'ModFaceCfg': ('PersonCfg', 1000)}
 CHILDREN = {'PersonCfg': ['PersonGrowCfg', 'KZoneProfileCfg', 'BirthdayPaintGuessCfg', 'LoveVindicateRateCfg', 'LoveBadmintonCfg'], 'ActionCfg': ['ActionEvtCfg'],
@@ -29,10 +32,76 @@ def rule(table, ident=None, owner=None):
             'end': 3999999 if table == 'BookCfg' else 1999999, 'step': 1000 if table == 'PhoneMsgCfg' else 1}
 
 
+def spans(ids):
+    """[first, how many, first, how many ...]. Ids come in long runs: a hundred thousand of them are a few thousand runs."""
+    out = []
+    for ident in sorted(ids):
+        if out and out[-2] + out[-1] == ident: out[-1] += 1
+        else: out += [ident, 1]
+    return out
+
+
+def spread(runs):
+    found = set()
+    for first, count in zip(runs[::2], runs[1::2]): found.update(range(first, first + count))
+    return found
+
+
 class RecordIds:
     def __init__(self, store, backend):
         self.store, self.b = store, backend
         self.cache, self.reserved, self.history = {}, set(), {}
+        self.files, self.changed, self.base = None, False, None
+
+    def shelf(self):
+        """What is known about every table file from earlier runs: reading forty subscribed mods anew at each start took seconds."""
+        from storage_paths import cache_root
+        return cache_root() / 'AssetCache/record-ids-v1.json'
+
+    def listing(self, project):
+        """{table: (path, stamp)} of a mod, from one folder listing. Links are left out, nothing reads them."""
+        out = {}
+        try:
+            with os.scandir(self.b.safe_path(project.path, 'Cfgs/zh-cn')) as entries:
+                for entry in entries:
+                    if not entry.name.endswith('.json') or entry.name.casefold() == 'customkeymap.json' or entry.is_symlink(): continue
+                    state = entry.stat(follow_symlinks=False)
+                    out[entry.name[:-5]] = (entry.path, [state.st_size, state.st_mtime_ns, state.st_ctime_ns, state.st_ino])
+        except (OSError, self.b.ApiError): return {}  # one mod that cannot be read costs its own numbers, not the editor
+        return out
+
+    def runs(self, path, stamp):
+        if self.files is None:
+            try: saved = json.loads(self.shelf().read_text(encoding='utf-8'))
+            except (OSError, ValueError): saved = {}
+            self.files = saved if isinstance(saved, dict) else {}
+        known = self.files.get(path)
+        if not known or known[0] != stamp:
+            known = self.files[path] = [stamp, spans(self.keys(Path(path)))]
+            self.cache.pop(Path(path), None)  # the runs say the same in a fraction of the memory
+            self.changed = True
+        return known[1]
+
+    def keep(self, seen):
+        """Write what was learned, without files that no longer take part."""
+        if not self.changed: return
+        self.changed = False
+        try: self.b.atomic_write(self.shelf(), json.dumps({p: v for p, v in self.files.items() if p in seen}, separators=(',', ':')).encode(), fsync=False)
+        except OSError: pass
+
+    def occupied_runs(self):
+        """The same as occupied(), as runs and without building a set of every number."""
+        stamp = self.store.table_stamp()
+        if not self.base or self.base[0] != stamp:
+            self.base = (stamp, {name: spans(ids) for name, ids in self.originals().items()})
+        out, seen = {name: list(runs) for name, runs in self.base[1].items()}, set()
+        for project in self.store.projects():
+            for name, (path, state) in self.listing(project).items():
+                seen.add(path)
+                try: out.setdefault(name, []).extend(self.runs(path, state))
+                except (self.b.ApiError, OSError): continue
+        self.keep(seen)
+        return out
 
     def keys(self, path):
         stamp = file_fingerprint(path)
@@ -41,7 +110,7 @@ class RecordIds:
             if not isinstance(rows,dict): raise self.b.ApiError('配置表不是有效对象。')
             # Native loaders use dictionary keys; reserve them even when another
             # editor serializes a redundant row.id as a string or stale value.
-            self.cache[path] = (stamp, {int(k) for k in rows if str(k).isdigit()})
+            self.cache[path] = (stamp, {int(k) for k in rows if str(k).isdecimal()})
         return self.cache[path][1]
 
     def check_exclusions(self):
@@ -50,25 +119,30 @@ class RecordIds:
         saved = load(preference_path()).get('idCheckExcludedProjects', [])
         return {v for v in saved if isinstance(v, str)} if isinstance(saved, list) else set()
 
+    def originals(self, tables=None):
+        catalog = self.store.catalog()
+        names = set(catalog.get('tables', {})) | set(catalog.get('schemas', {})) | set(gameplay_features.NAMES)
+        names.update(['EvtCfg', 'TalkCfg', 'OptionCfg', 'PersonCfg', POST, COMMENT, 'ModFaceCfg'])
+        if tables is not None: names.intersection_update(tables)
+        occupied = {n.removesuffix('.json'): {int(k) for k in self.store.catalog_rows(n.removesuffix('.json')) if str(k).isdecimal()} for n in names}
+        if tables is None or 'TalkCfg' in tables:
+            occupied.setdefault('TalkCfg', set()).update(int(k) for k in catalog.get('baseTalkIds', []) if str(k).isdecimal())
+        if tables is None or 'OptionCfg' in tables:  # the choices of the original only live beside its dialogue
+            occupied.setdefault('OptionCfg', set()).update(self.store.original_dialogue.numbers('OptionCfg'))
+        return occupied
+
     def occupied(self, exclude=None, exclude_projects=(), tables=None, include_catalog=True):
-        occupied = {}
-        if include_catalog:
-            catalog = self.store.catalog()
-            names = set(catalog.get('tables', {})) | set(catalog.get('schemas', {})) | set(gameplay_features.NAMES)
-            names.update(['EvtCfg', 'TalkCfg', 'OptionCfg', 'PersonCfg', POST, COMMENT, 'ModFaceCfg'])
-            if tables is not None: names.intersection_update(tables)
-            occupied = {n.removesuffix('.json'): {int(k) for k in self.store.catalog_rows(n.removesuffix('.json')) if str(k).isdigit()} for n in names}
-            if tables is None or 'TalkCfg' in tables:
-                occupied.setdefault('TalkCfg', set()).update(int(k) for k in catalog.get('baseTalkIds', []) if str(k).isdigit())
+        occupied = self.originals(tables) if include_catalog else {}
         for project in self.store.projects():
             if project.id == exclude or project.id in exclude_projects: continue
-            for name, path in self.store.cfg_table_files(project).items():
-                if tables is not None and name[:-5] not in tables: continue
-                try: occupied.setdefault(name[:-5], set()).update(self.keys(path))
+            for name, (path, state) in self.listing(project).items():
+                if tables is not None and name not in tables: continue
+                try: occupied.setdefault(name, set()).update(spread(self.runs(path, state)))
                 except (self.b.ApiError, OSError): continue  # Only known, readable configurations participate.
         return occupied
 
-    def public(self, project_id):
+    def public(self, project_id, wire=False):
+        """wire: runs instead of plain lists, for the window. The list of a normal game is otherwise a megabyte."""
         # Scanning every mod's tables reads the disk and is slow while the game cache is being written, so it
         # runs outside the store lock (which dialogue loading and saving also need). The project's revision,
         # read before and after, shows whether a save landed during the scan; then the scan runs again.
@@ -76,7 +150,7 @@ class RecordIds:
             with self.store.lock:
                 before = self.store.revision(self.store.project(project_id))
             with self.store.catalog_scope():
-                used = self.occupied()
+                used = self.occupied_runs() if wire else self.occupied()
             with self.store.lock:
                 project = self.store.project(project_id)
                 revision = self.store.revision(project)
@@ -87,13 +161,13 @@ class RecordIds:
             # asset import) are not on disk yet; publish them so scaffolds in
             # this window never claim them.
             return {'projectId': project.id, 'revision': revision,
-                    'tables': {n: sorted(v) for n, v in used.items() if v}, 'linked': LINKED,
+                    **({'runs': {n: v for n, v in used.items() if v}} if wire else {'tables': {n: sorted(v) for n, v in used.items() if v}}), 'linked': LINKED,
                     'rules': {n: rule(n) for n in used if n not in DERIVED},
                     'reservedIds': sorted(self.reserved)}
 
     def allocate(self, table, rows=None, owner=None):
         with self.store.catalog_scope(): used = self.occupied()
-        blocked = set().union(*used.values(), self.reserved, getattr(self, 'draft_reserved', set()), {int(k) for k in (rows or {}) if str(k).isdigit()})
+        blocked = set().union(*used.values(), self.reserved, getattr(self, 'draft_reserved', set()), {int(k) for k in (rows or {}) if str(k).isdecimal()})
         if table in ('EvtCfg', POST, 'PersonCfg'):
             for child, (parent, factor) in DERIVED.items():
                 if parent == table: blocked.update(i // factor for i in used.get(child, ()))
@@ -113,7 +187,7 @@ class RecordIds:
         # The preferred block is full: fall back to the rest of the game's range.
         # Probes stay bounded so a saturated registry raises instead of hanging
         # the request thread in a billions-long scan.
-        for ident in range(high + step, min(2147483647, high + step + 100000 * step), step):
+        for ident in range(low + count * step, min(2147483647, low + (count + 100000) * step), step):
             if ident not in blocked:
                 self.reserved.add(ident)
                 return ident
@@ -128,12 +202,12 @@ class RecordIds:
                 table = Path(relative).stem
                 path = self.b.safe_path(project.path, relative)
                 old = self.keys(path) if path.exists() else set()
-                new = {int(k) for k in json.loads(data) if str(k).isdigit()} - old
+                new = {int(k) for k in json.loads(data) if str(k).isdecimal()} - old
                 # Only an explicit manual rename (including its undo/redo) may
                 # reuse external IDs. Automatically created records still check.
                 new -= set((allowed_ids or {}).get(table, ()))
                 # A native override is deliberate; its ID is owned by the game.
-                new -= {int(k) for k in self.store.catalog_rows(table) if str(k).isdigit()}
+                new -= {int(k) for k in self.store.catalog_rows(table) if str(k).isdecimal()}
                 if new: candidates[table] = new
             if not candidates: return []
             occupied = self.occupied(exclude=project.id, exclude_projects=self.check_exclusions(), tables=set(candidates), include_catalog=False)
@@ -143,44 +217,8 @@ class RecordIds:
                 if conflict: notes.append(f'{table} 的 ID {"、".join(map(str, conflict[:5]))}{"…" if len(conflict) > 5 else ""} 已被其他模组使用，同时启用时会互相覆盖。')
             return notes
 
-    def collision_report(self, payload):
-        """Read source names for advisory conflicts without editing any project."""
-        with self.store.lock, self.store.catalog_scope():
-            project = self.store.project(payload.get('projectId'))
-            table = self.store.table_name(payload.get('table'))
-            old, ident = self._id(payload.get('oldId')), self._id(payload.get('newId'))
-            related = {child: factor for child, (parent, factor) in DERIVED.items() if parent == table}
-            related.update({child: 1 for child in CHILDREN.get(table, ())})
-            tables = {table, *related}
-            conflicts = []
-            excluded = self.check_exclusions()
-
-            def collect(source, name, rows):
-                matches = ([ident] if ident in rows else []) if name == table else (
-                    [min(found)] if (found := [i for i in rows if i // related[name] == ident]) else [])
-                kind = 'id' if name == table else 'related'
-                if not matches and name == table == 'PhoneMsgCfg' and old % 1000 == 1:
-                    found = [i for i in rows if i // 1000 == ident // 1000]
-                    if found: matches, kind = [min(found)], 'related'
-                if matches: conflicts.append({**source, 'table': name, 'id': matches[0], 'kind': kind})
-
-            for name in sorted(tables):
-                rows = {int(k) for k in self.store.catalog_rows(name) if str(k).isdigit()}
-                if name == 'TalkCfg': rows.update(int(k) for k in self.store.catalog().get('baseTalkIds', []) if str(k).isdigit())
-                collect({'projectId': None, 'name': '原版游戏', 'source': 'original'}, name, rows)
-            for other in self.store.projects():
-                if other.id == project.id or other.id in excluded: continue
-                for filename, path in self.store.cfg_table_files(other).items():
-                    name = filename.removesuffix('.json')
-                    if name not in tables: continue
-                    try: rows = self.keys(path)
-                    except (self.b.ApiError, OSError): continue
-                    collect({'projectId': other.id, 'name': other.name,
-                             'source': 'workshop' if other.readonly else 'local'}, name, rows)
-            return {'id': ident, 'conflicts': conflicts}
-
     def _id(self, value):
-        if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).isdigit() or not 0 < int(value) <= 2147483647:
+        if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).isdecimal() or not 0 < int(value) <= 2147483647:
             raise self.b.ApiError('ID 必须是 1 至 2147483647 之间的整数。')
         return int(value)
 
@@ -190,24 +228,31 @@ class RecordIds:
         if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value): return mapping.get(str(int(value)), value) if value == int(value) else value
         return value
 
+    def orders(self):
+        """Conditions and effects that only this version of the game knows, by their first number."""
+        stamp = self.store.table_stamp()
+        if getattr(self, '_orders', (None,))[0] != stamp:
+            found = {}
+            for kind in ('condition', 'effect'):
+                for row in self.store.catalog().get('commands', {}).get(kind) or []:
+                    if isinstance(row, dict) and row.get('template'): found.setdefault(kind, {}).setdefault(row['template'][0], []).append(row)
+            self._orders = (stamp, {'condition': {}, 'effect': {}, **found})
+        return self._orders[1]
+
     def rewrite(self, table, rows, mappings):
-        result = copy.deepcopy(rows)
-        schema = self.store.table_schema(table)
-        fields = {f['name']: f for f in schema.get('fields', [])}
-        explicit = {'TalkCfg': {'nextTalk':'TalkCfg','nextTalk2':'TalkCfg','option':'OptionCfg','roleIds':'PersonCfg','highlights':'PersonCfg','bg':'BgCfg','audio':'AudioCfg','vocals':'AudioCfg'},
-                    'NegotiationCfg':{'talks':'TalkCfg','talks2':'TalkCfg'},
-                    'TalkInputMinigameCfg':{'talkId':'TalkCfg','jumps':'TalkCfg'},
-                    'LoveDrawCfg':{'talkId':'TalkCfg'}, 'LoveGreetingCfg':{'talkId':'TalkCfg'}, 'NpcActivityCfg':{'talkId':'TalkCfg'},
-                    'MinigameActionCfg':{'startTalk':'TalkCfg','winTalk':'TalkCfg','loseTalk':'TalkCfg'},
-                    'OptionCfg': {'talkId':'TalkCfg','talkId2':'TalkCfg','nextEvtId':'EvtCfg'},
-                    'EvtCfg': {'talkId':'TalkCfg','options':'OptionCfg','npc':'PersonCfg'}, 'ActionCfg':{'evtId':'EvtCfg'}, 'ActionEvtCfg':{'evts':'EvtCfg'}, POST:{'role':'PersonCfg','options':COMMENT},
-                    COMMENT:{'roles':'PersonCfg','options':COMMENT,'parent':COMMENT},
-                    'KZoneMessageBoardCfg':{'roles':'PersonCfg','reply':'KZoneMessageBoardCfg'},
-                    'KZoneProfileCfg':{'icon':'KZoneAvatarCfg','bgm':'AudioCfg'}, 'PersonCfg':{'kzoneHeadId':'KZoneAvatarCfg','clickAudio':'AudioCfg'},
-                    'GiftEvtCfg':{'npc':'PersonCfg','item':'ItemCfg / BookCfg','talkId':'TalkCfg'}, 'PhoneMsgCfg':{'role':'PersonCfg','next':'PhoneMsgCfg'}, 'InteractCfg':{'npc':'PersonCfg','talkId':'TalkCfg','map':'MapCfg'}, 'IntentCfg':{'npc':'PersonCfg','before':'IntentCfg','finishTalk':'TalkCfg','failTalk':'TalkCfg'}, 'PersonGrowCfg':{'focusAttrId':'PersonAttrCfg','trait':'TraitsCfg','speciality':'TraitsCfg','state':'PersonStateCfg'},
-                    'BgCfg':{'audio':'AudioCfg','gaozhongUrl':'BgCfg'}}
-        commands = self.store.catalog().get('commands', {})
-        templates = {k: list(commands.get(k, [])) + self.b.read_json(Path(__file__).with_name(k+'-templates.json'), []) for k in ('condition','effect')}
+        result = clone(rows)
+        fields = {f['name']: f for f in self.store.table_schema(table).get('fields', [])}
+        orders, extra = references.commands(fields.values()), self.orders()
+
+        def follow(value, targets):  # in one step: a second one could turn two numbers that change places back again
+            return self.remap(value, {old: new for target in reversed(targets) for old, new in mappings.get(target, {}).items()})
+
+        def place(row, places):
+            """One small list: only these places are numbers of records, and each is looked up as it was before."""
+            before, found = row[:], {}
+            for index, target in places: found.setdefault(index, []).append(target)
+            for index, targets in found.items():
+                if index < len(row): row[index] = follow(before[index], targets)
         for row in result.values():
             if not isinstance(row, dict): continue
             for name, value in list(row.items()):
@@ -248,66 +293,52 @@ class RecordIds:
                             binding['id'] = self.remap(binding.get('id'), mappings.get('GiftEvtCfg', {}))
                             if 'npc' in binding: binding['npc'] = self.remap(binding['npc'], mappings.get('PersonCfg', {}))
                     continue
-                if table == 'GiftEvtCfg' and name in ('talkId', 'item'):
-                    mapping = mappings.get('TalkCfg', {}) if name == 'talkId' else {**mappings.get('ItemCfg', {}), **mappings.get('BookCfg', {})}
-                    row[name] = self.remap(value, mapping)
-                    continue
                 f = fields.get(name, {})
-                reference = explicit.get(table, {}).get(name) or (f.get('range') or {}).get('table')
-                reference = str(reference or '').split('.')[-1]
-                pairs = []
-                if table in (POST, COMMENT) and name == 'comments': pairs = [(0, COMMENT)]
-                elif table == POST and name == 'thumbs': pairs = [(0, 'PersonCfg')]
-                elif table == 'TalkCfg' and name == 'roles': pairs = [(0, 'PersonCfg')]
-                elif f.get('itemFields'): pairs = [(p['index'], (p.get('range') or {}).get('table')) for p in f['itemFields'] if (p.get('range') or {}).get('table')]
-                if pairs and isinstance(value, list):
-                    for pair in value:
-                        if isinstance(pair, list):
-                            for index, target in pairs:
-                                if index < len(pair): pair[index] = self.remap(pair[index], mappings.get(target, {}))
-                elif reference in mappings:
-                    if f.get('listDepth', 0) >= 2 and isinstance(value, list):
-                        for pair in value:
-                            if isinstance(pair, list) and pair: pair[0] = self.remap(pair[0], mappings[reference])
-                    else: row[name] = self.remap(value, mappings[reference])
-                if table == 'TalkCfg' and name == 'screenEffect' and isinstance(value,list) and len(value)>1 and value[0]==4015:
-                    value[1] = self.remap(value[1], mappings.get('CGCfg', {}))
-                if table=='TalkCfg' and name=='screenEffect' and isinstance(value,list) and len(value)>1:
-                    if value[0] in (4007,4018):value[1]=self.remap(value[1],mappings.get('BgCfg',{}))
-                    if value[0]==4004:value[1]=self.remap(value[1],mappings.get('ItemCfg',{}))
-                    if value[0]==4007:value[2:]=[self.remap(v,mappings.get('PersonCfg',{})) for v in value[2:]]
-                kind = str(f.get('editorType', '')).lower()
-                if kind not in templates:
-                    kind = 'effect' if name in ('effect','effects','effect2','usingEffect','reward') else 'condition' if name in ('condition','conditions','cond','check','precondition') else None
-                if kind and isinstance(value,list):
+                pairs = references.PAIRS.get(table, {}).get(name) or [(p['index'], target) for p in f.get('itemFields') or [] for target in references.tables((p.get('range') or {}).get('table'))]
+                if pairs:
+                    for pair in value if isinstance(value, list) else ():
+                        if isinstance(pair, list): place(pair, pairs)
+                    continue
+                kind = orders.get(name) or ('effect' if name in references.GIVING else 'condition' if name in references.ASKING else None)
+                if kind and isinstance(value, list):
                     for command in value:
-                        if not isinstance(command,list): continue
-                        before = command[:]
-                        for template in templates[kind]:
-                            if len(before)!=len(template.get('template',[])) or not all(int(i)<len(before) and before[int(i)]==v for i,v in template.get('match',{}).items()): continue
-                            for p in template.get('parameters',[]):
-                                ref = (p.get('range') or {}).get('table')
-                                if ref in mappings and p.get('index',len(command))<len(command): command[p['index']] = self.remap(before[p['index']],mappings[ref])
-                        if len(before)>=3:
-                            target=None
-                            if before[0]==111 or before[0]==50 and before[1] in (1,2,4,20,100) or before[0]==3 and abs(before[1])==1:target='EvtCfg'
-                            elif before[0]==40 and before[1] in (1,-1,10):target='ActionCfg'
-                            elif before[0]==7 and before[1] in (0,1,-1,101,9001,9002,9003,9004,9005,9006):target='PersonCfg'
-                            if target:command[2]=self.remap(before[2],mappings.get(target,{}))
-                            if before[0]==7 and before[1]==101:command[3:]=self.remap(before[3:],mappings.get('MapCfg',{}))
+                        if isinstance(command, list): place(command, references.named(kind, command, extra[kind].get(command[0], ()) if command and isinstance(command[0], (int, float)) else ()))
+                    continue
+                if table == 'TalkCfg' and name == 'screenEffect':
+                    if isinstance(value, list): place(value, references.screen(value))
+                    continue
+                targets = references.points(table, name, row) or references.tables((f.get('range') or {}).get('table'))
+                if targets: row[name] = follow(value, targets)
         return result
 
-    def editor_changes(self, project, mappings):
+    def editor_changes(self, project, mappings, only=()):
         m = lambda table,v:self.remap(v,mappings.get(table,{}))
         result = {}
-        for filename in ('editor-state.json','audio-cues.json','deleted-talks.json','social-state.json','character-outfits.json','character-romance.json','space-layouts.json','goal-images.json','message-state.json'):
+        for filename in ('switch-names.json','event-notes.json','event-folders.json','outlines.json','editor-state.json','audio-cues.json','deleted-talks.json','social-state.json','character-outfits.json','character-romance.json','space-layouts.json','goal-images.json','message-state.json'):
+            if only and filename not in only: continue
             relative = 'StudentAgeStudio/'+filename
             path = self.b.safe_path(project.path,relative)
             if not path.exists(): continue
             old = self.b.read_json(path,{})
             if not isinstance(old,dict): raise self.b.ApiError('编辑记录格式异常，不能安全修改编号。')
-            data = copy.deepcopy(old)
-            if filename=='message-state.json':
+            data = clone(old)
+            if filename in ('switch-names.json','event-notes.json'):
+                table='ToggleCfg' if filename=='switch-names.json' else 'EvtCfg'
+                data={str(m(table,int(k))) if str(k).isdecimal() else k:v for k,v in data.items()}
+            elif filename=='event-folders.json':
+                for row in data.values():
+                    if isinstance(row,dict) and isinstance(row.get('events'),list):row['events']=m('EvtCfg',row['events'])
+            elif filename=='outlines.json':
+                # A chapter may point at events and options by number; keys and titles stay as they are.
+                def moved(table,v):return [moved(table,x) for x in v] if isinstance(v,list) else m(table,v) if isinstance(v,int) and not isinstance(v,bool) else v
+                for row in data.values():
+                    for part in (row,row.get('next')) if isinstance(row,dict) else ():
+                        for e in part.get('events') or [] if isinstance(part,dict) else ():
+                            for field in ('link','original','after','not_after','then'):
+                                if field in e:e[field]=moved('EvtCfg',e[field])
+                            if 'after_option' in e:e['after_option']=moved('OptionCfg',e['after_option'])
+                            if isinstance(e.get('condition'),list):e['condition']=self.rewrite('EvtCfg',{'0':{'id':0,'condition':e['condition']}},mappings)['0']['condition']
+            elif filename=='message-state.json':
                 for field in ('titles','previewDelays'):
                     if field in data:data[field]={str(m('PhoneMsgCfg',int(k))):v for k,v in data[field].items()}
             elif filename in ('goal-images.json','space-layouts.json','character-romance.json'):
@@ -347,7 +378,7 @@ class RecordIds:
                 folders={}
                 for key,f in data.get('branchFolders',{}).items():
                     parts=key.split(':');parts[0]=str(m('TalkCfg',int(parts[0])))
-                    if len(parts)==2 and parts[1].isdigit():parts[1]=str(m('OptionCfg',int(parts[1])))
+                    if len(parts)==2 and parts[1].isdecimal():parts[1]=str(m('OptionCfg',int(parts[1])))
                     for field in ('parentTalkId','routerId','exitId','endId','talkIds','baseNext','failureNext'):
                         if field in f:f[field]=m('TalkCfg',f[field])
                     if 'optionId' in f:f['optionId']=m('OptionCfg',f['optionId'])
@@ -393,17 +424,17 @@ class RecordIds:
             revision=self.store.revision(project)
             if payload.get('revision')!=revision:raise self.b.ApiError('模组已变化，请重新打开编号设置。',409,'conflict')
             table=self.store.table_name(payload.get('table'));old=self._id(payload.get('oldId'));new=self._id(payload.get('newId'))
-            if table in LINKED:raise self.b.ApiError('此编号随 '+LINKED[table]+' 同步，请修改所属内容的 ID。')
+            if table in LINKED:raise self.b.ApiError(f'此编号与所属的{OWNER.get(LINKED[table],"内容")}相同，请在{OWNER.get(LINKED[table],"所属内容")}中修改编号。')
             files=self.store.cfg_table_files(project)
             originals={name[:-5]:self.b.read_json(path,{}) for name,path in files.items()}
             for name,values in originals.items():
-                if not isinstance(values,dict) or any(not str(k).isdigit() or not isinstance(v,dict) for k,v in values.items()):raise self.b.ApiError('配置表格式异常，不能安全修改编号。')
+                if not isinstance(values,dict) or any(not str(k).isdecimal() or not isinstance(v,dict) for k,v in values.items()):raise self.b.ApiError('配置表格式异常，不能安全修改编号。')
             if str(old) not in originals.get(table,{}):raise self.b.ApiError('只能修改当前模组内已有内容的 ID，请先保存。')
             r=rule(table,old)
             if old==new:return {'ok':True,'revision':revision,'mappings':{},'updatedTables':[]}
             if not 1<=new<=2147483647:raise self.b.ApiError('ID 应为 1 到 2147483647 之间的整数。')
             if table=='PhoneMsgCfg' and old%1000==1 and new%1000!=1:raise self.b.ApiError('短信首句 ID 必须以 001 结尾。')
-            rows=copy.deepcopy(originals);mappings={table:{str(old):new}}
+            rows=clone(originals);mappings={table:{str(old):new}}
             # A number already used inside this mod is never refused: the two records swap
             # places (their derived children move with them) instead of blocking the change.
             swap=str(new) in originals.get(table,{}) and not (table=='PhoneMsgCfg' and old%1000==1)
@@ -415,7 +446,7 @@ class RecordIds:
                 for key,row in list(merged.items()):
                     if int(key)//factor==old:
                         mappings.setdefault(child,{})[key]=new*factor+int(key)%factor
-                        rows.setdefault(child,{})[key]=copy.deepcopy(row)
+                        rows.setdefault(child,{})[key]=clone(row)
                     elif swap and int(key)//factor==new and key in rows.get(child,{}):
                         mappings.setdefault(child,{})[key]=old*factor+int(key)%factor
             if table=='EvtCfg':derive('TalkCfg',1000);derive('OptionCfg',100)
@@ -424,7 +455,7 @@ class RecordIds:
             for child in CHILDREN.get(table,[]):
                 row=rows.get(child,{}).get(str(old))
                 if row is None and str(old) in self.store.catalog_rows(table):row=self.store.catalog_rows(child).get(str(old))
-                if row is not None:rows.setdefault(child,{})[str(old)]=copy.deepcopy(row);mappings.setdefault(child,{})[str(old)]=new
+                if row is not None:rows.setdefault(child,{})[str(old)]=clone(row);mappings.setdefault(child,{})[str(old)]=new
                 if swap and str(new) in rows.get(child,{}):mappings.setdefault(child,{})[str(new)]=old
             if table=='PhoneMsgCfg' and old%1000==1:
                 for key in rows.get(table,{}):
@@ -450,6 +481,8 @@ class RecordIds:
     def commit(self,project,changes,revision,mappings):
         original={name:(self.b.safe_path(project.path,name).read_bytes() if self.b.safe_path(project.path,name).exists() else b'{}') for name in changes}
         backup=self.store.commit(project,changes,revision,allowed_record_ids={name:set(mapping.values()) for name,mapping in mappings.items()})
+        import save_all
+        save_all.renumbered(project,mappings,self.b)  # words another save has replaced belong to the same record
         after=self.store.revision(project);token=secrets.token_hex(16)
         self.history[token]={'project':project.id,'revision':after,'changes':original,'mappings':{table:{str(v):int(k) for k,v in m.items()} for table,m in mappings.items()}}
         while len(self.history)>1 and (len(self.history)>30 or sum(len(raw) for entry in self.history.values() for raw in entry['changes'].values())>64*1024*1024):self.history.pop(next(iter(self.history)))

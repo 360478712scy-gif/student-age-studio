@@ -99,7 +99,6 @@ class PluginModeTests(unittest.TestCase):
   p.save(self.store,dict(projectId=self.id,editing=False),b)
   import external_usages
   self.assertIn('123456',external_usages.rows_for(self.store,self.project,'MinigameCfg'))
-  self.assertNotIn('123456',external_usages.catalog(self.store,self.id,b)['refs']['MinigameCfg'])
   for f,content in before.items():self.assertEqual(f.read_bytes(),content)
  def test_builtin_overlay_preserves_native_fields_and_registration(self):
   p.save(self.store,self.request(),b)

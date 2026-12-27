@@ -215,6 +215,10 @@ class GameLocations:
         games = self.settings.get('games', {})
         settings = games.get(row['game'], {}) if isinstance(games, dict) else {}
         if not settings and self.settings.get('game') == row['game']: settings = self.settings
+        before = self.settings.get('game')
+        if not settings and isinstance(before, str) and before and not Path(before).is_dir():
+            # The game has moved. The author's own folders stay where they were.
+            settings = (games.get(before) if isinstance(games, dict) else None) or self.settings
         if isinstance(settings, dict):
             mods = settings.get('mods')
             if isinstance(mods, str) and mods.strip() and not is_workshop_path(mods, row['workshop']):
@@ -224,6 +228,15 @@ class GameLocations:
                 row['extraMods'] = list(dict.fromkeys(str(Path(p).expanduser().resolve()) for p in extras
                     if isinstance(p, str) and p.strip() and not is_workshop_path(p, row['workshop'])))
         return row
+
+    def orphaned(self):
+        """The game was moved or removed. Its mods are still there: the folders used last, or None."""
+        game = self.settings.get('game') if isinstance(self.settings.get('game'), str) else None
+        try:
+            row = self._restore_mods({'game': game or '', 'mods': str(preferred_mods_path(local_mod_candidates(game))), 'extraMods': [], 'workshop': None})
+            return row if Path(row['mods']).is_dir() or row['extraMods'] else None
+        except (OSError, RuntimeError, ValueError):
+            return None
 
     def _save(self, row):
         settings = copy.deepcopy(self.settings)
@@ -250,9 +263,9 @@ class GameLocations:
 
     def choose_mods(self, path):
         if not self.active: raise ValueError('请先选择游戏目录。')
-        if not isinstance(path, (str, os.PathLike)) or not str(path).strip(): raise ValueError('请选择自己的本地开发模组文件夹。')
+        if not isinstance(path, (str, os.PathLike)) or not str(path).strip(): raise ValueError('请选择本地模组文件夹。')
         path = user_path(path)
-        if is_workshop_path(path, self.active['workshop']): raise ValueError('订阅目录不能作为本地开发目录，请选择自己的本地开发模组。')
+        if is_workshop_path(path, self.active['workshop']): raise ValueError('订阅模组的文件夹不能用作本地模组文件夹，请选择其他位置。')
         if path.name.casefold() in ('manifest.json', 'modinfo.json'): path = path.parent
         path = path.resolve()
         try:
@@ -262,7 +275,7 @@ class GameLocations:
             try:
                 with probe.open('xb') as stream: stream.write(b'')
             finally: probe.unlink(missing_ok=True)
-        except OSError: raise ValueError('这个模组文件夹无法读写，请选择有写入权限的本地文件夹。')
+        except OSError: raise ValueError('该文件夹无法写入，请选择其他位置。')
         selected = str(path) if local_project_folder(path, self.active['workshop']) else None
         with self.lock:
             row = copy.deepcopy(self.active)

@@ -2,7 +2,7 @@
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright'),assert=require('node:assert/strict');
 (async()=>{const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});try{
  const page=await browser.newPage({viewport:{width:1600,height:1000}});await page.setContent('<div id="large-scene" style="width:1400px;height:788px"></div>');
- await page.addStyleTag({path:'standalone/styles.css'});await page.addScriptTag({path:process.env.SCENE_SOURCE||'standalone/scene.js'});
+ await page.addStyleTag({path:'standalone/styles.css'});for(const f of ['scene-motion.js','scene.js'])await page.addScriptTag({path:'standalone/'+f});
  await page.evaluate(()=>{window.pending=false;window.doc={persons:{1:{id:1,url:['young'],url2:['older'],urlParm:[0,300,.5],urlParm2:[0,550,1.5]}},talks:{1:{id:1,roleIds:[1],content:'test',roles:[[1,1002,1,3,0]]}}};const svg='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="1200"><rect width="400" height="1200" fill="teal"/></svg>');window.r=new StudentAgeScene.Renderer(document.querySelector('#large-scene'),{assetUrl:p=>svg+'#'+p,portraitGeometryPending:p=>p==='older'&&pending});window.s=StudentAgeScene.reconstruct(doc,1,{grade:0});r.draw(doc,s,{edit:true,animate:false});});
  await page.waitForFunction(()=>document.querySelector('.scene-actor img'));
  const before=await page.locator('.scene-actor').boundingBox();

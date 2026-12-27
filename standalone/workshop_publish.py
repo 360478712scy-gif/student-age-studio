@@ -52,7 +52,8 @@ WORKSHOP_TAGS = {'剧情', '其他'}
 # Audios, Textures, manifest.json, deleted-talks.json, …) uploads verbatim
 # like the game's own publisher. Our sidecar must never leave the machine.
 STAGING_SKIP_DIRS = {'Backups'}
-STAGING_SKIP_FILES = {'.save.lock', 'workshop.json', 'workshop-pending.json', 'workshop-binding-backup.json'}
+# Storylines, remarks and other working notes are the author's own and stay on this computer.
+STAGING_SKIP_FILES = {'event-notes.json', 'event-folders.json', 'outlines.json', '.save.lock', 'workshop.json', 'workshop-pending.json', 'workshop-binding-backup.json'}
 
 
 class PublishError(Exception):
@@ -222,7 +223,7 @@ def resolve_preview(api, project, manifest, payload):
     """Locate the cover image. Returns a Path inside the mod or cache."""
     raw = payload.get('previewPath', 'preview.jpg')
     if not isinstance(raw, str) or not raw.strip():
-        raise PublishError('请提供封面图片。', 422, 'publish_preview_missing')
+        raise PublishError('尚未设置封面图片。', 422, 'publish_preview_missing')
     raw = raw.strip()
     candidate = Path(raw)
     if not candidate.is_absolute():
@@ -240,7 +241,7 @@ def resolve_preview(api, project, manifest, payload):
     if not any(resolved == base or base in resolved.parents for base in allowed):
         raise PublishError('封面必须在模组目录或本机缓存内。', 403, 'publish_preview_outside')
     if not resolved.is_file():
-        raise PublishError('找不到封面图片：' + raw + '。', 404, 'publish_preview_missing')
+        raise PublishError('尚未设置封面图片。' if raw == 'preview.jpg' else '未找到封面图片：' + raw + '。', 404, 'publish_preview_missing')
     return resolved
 
 
@@ -309,6 +310,14 @@ class Publisher:
     def busy(self):
         with self._lock:
             return bool(self._worker and self._worker.is_alive())
+
+    def _settle(self):
+        """A finished job may still be tidying up its files: wait for that instead of calling the next one too early."""
+        with self._lock:
+            worker = self._worker
+            over = all(job.state in self.TERMINAL for job in self._jobs.values())
+        if over and worker and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=10)
 
     def status(self, job_id):
         with self._lock:
@@ -401,6 +410,7 @@ class Publisher:
     def start(self, store, api, payload, bridge=None):
         if not isinstance(payload, dict):
             raise PublishError('发布参数必须是对象。')
+        self._settle()
         with self._lock:
             if self._closing or self._blocked:
                 raise PublishError('上次操作尚未确认或编辑器正在关闭，请核实后重启。', 409, 'publish_unavailable')
@@ -461,6 +471,7 @@ class Publisher:
         value = payload.get('publishedFileId')
         if not isinstance(value, str) or not value.isdigit() or not 0 < int(value) < 2 ** 64:
             raise PublishError('请输入有效的工坊条目编号。', 422, 'publish_binding_invalid')
+        self._settle()
         with self._lock:
             if self.busy() or self._closing:
                 raise PublishError('请等待当前发布结束。', 409, 'publish_busy')

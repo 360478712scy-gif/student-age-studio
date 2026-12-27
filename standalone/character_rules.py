@@ -35,8 +35,8 @@ def native_rules(game):
 
 
 def references(store, project):
-    import copy
-    result = copy.deepcopy(native_rules(store.game))
+    from plain import clone
+    result = clone(native_rules(store.game))
     import plugin_mode, sys
     games, stages, plugin_ids = plugin_mode.references(project, sys.modules[type(store).__module__])
     result["MinigameCfg"].update(games)

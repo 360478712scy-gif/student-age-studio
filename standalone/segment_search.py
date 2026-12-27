@@ -8,8 +8,11 @@ from pathlib import Path
 
 @functools.lru_cache(maxsize=1)
 def dictionary():
-    source = Path(__file__).with_name('search-pinyin.js').read_text(encoding='utf-8')
-    return json.JSONDecoder().raw_decode(source.split('/* PINYIN_START */', 1)[1].lstrip())[0]
+    try:
+        source = Path(__file__).with_name('search-pinyin.js').read_text(encoding='utf-8')
+        return json.JSONDecoder().raw_decode(source.split('/* PINYIN_START */', 1)[1].lstrip())[0]
+    except (OSError, ValueError, IndexError):  # without pronunciations the words themselves are still found
+        return {}
 
 
 def normalize(value):

@@ -1,11 +1,11 @@
 "use strict";
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path'),assert=require('node:assert/strict');
-const source=fs.readFileSync(path.resolve(__dirname,'../app.js'),'utf8');
+const {app}=require('./app-parts.cjs');
 let pluginMode=false,notices=[];
 const S={selected:1,doc:{talks:{1:{id:1,audio:0},2:{id:2,audio:0}},audioCues:{sfx:{},bgm:[{id:'music',audioId:7,talkIds:[1,2],loop:true,volume:1}]}},audios:[{id:7,type:1},{id:8,type:2},{id:9,type:2}]};
 const c={S,Remote:{info:()=>null,routingTable:rows=>rows},sceneContext:()=>({roots:[1]}),currentStage:()=>({trace:[1,2]}),links:row=>[...(row.nextTalk||[]),...(row.nextTalk2||[]),...(row.option||[]).flatMap(id=>[...(S.doc.options?.[id]?.talkId||[]),...(S.doc.options?.[id]?.talkId2||[])])],window:{STUDIO_WORKSHOP_NAV:{pluginEditing:()=>pluginMode}},Set,Map,Number,Math,Date,JSON,ids:v=>(v||[]).map(Number),visibleIds:()=>[1,2],$:()=>null,talk:()=>S.doc.talks[S.selected],toast:(message,kind)=>notices.push({message,kind}),mutate:(_,fn)=>fn()};
 vm.createContext(c);
-for(const [start,end] of [['function audioData()','function audioName('],['function bgmDraft()','function audioOptions('],['const AUDIO_PLUGIN_NOTICE=','async function previewAudio(']])vm.runInContext(source.slice(source.indexOf(start),source.indexOf(end)),c);
+vm.runInContext(app('audioData','bgmDraft','audioMusicCanReach','audioNeedsPlugin','warnAudioPlugin','addSfx','preserveLegacyAudio','applyBgmDraft'),c);
 c.addSfx(8);
 if(process.env.EXPECT_REPRO){assert(notices.at(-1).message.includes('仅预览'));pluginMode=true;notices=[];c.addSfx(9);assert(notices.length>0);console.log('REPRO: combo warning says preview only and still appears in plugin editing mode');process.exit(0);}
 assert.equal(S.doc.audioCues.sfx[1][0].audioId,8);assert(notices.at(-1).message.includes('UP'));assert(notices.at(-1).message.includes('启用'));assert(!notices.at(-1).message.includes('仅预览'));

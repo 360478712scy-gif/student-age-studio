@@ -1,4 +1,5 @@
 """Native CFG trigger/save regressions; temporary Mods only, no installed game needed."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import copy
 import os
 import sys
@@ -32,14 +33,13 @@ class ExternalUsesTests(unittest.TestCase):
         return dict(projectId=self.ident,revision=d['revision'],talks=d['talks'],folders={'one':{'name':'夹子','talkIds':[9001,9002],'uses':uses}})
     def save(self,uses):return ext.save(self.store,self.request(uses),b)
     def test_idle_authored_background_survives_save_and_default_reset(self):
-        import idle_chats
         self.write('BgCfg',{'100':{'id':100,'name':'教室'},'101':{'id':101,'name':'花园'}})
         self.write('InteractCfg',{'900':{'id':900,'npc':3,'talkId':9001,'map':[]}})
         for background in [101,-1,-2,0]:
             with self.subTest(background=background):
                 doc=self.store.load(self.ident);line=copy.deepcopy(doc['talks']['9001']);line['bg']=background
                 untouched=copy.deepcopy(doc['talks']['9002'])
-                idle_chats.save(self.store,dict(projectId=self.ident,revision=doc['revision'],rows={},talks={'9001':line}),b)
+                self.store.save(dict(projectId=self.ident,revision=doc['revision'],talkPatch={'version':1,'upsert':{'9001':line},'deleted':[]}))
                 actual=self.read('TalkCfg')
                 self.assertEqual(actual['9001']['bg'],background)
                 self.assertEqual(actual['9001']['future'],{'keep':9})

@@ -1,11 +1,12 @@
 """Normalize native portrait framing and queue original game expression rendering."""
-from storage_paths import game_cache, auxiliary_cache
+from storage_paths import game_cache
 import json
-import re
 import time
 from pathlib import Path
 from PIL import Image
-from platform_support import replace_file,worker_command,process_options
+from platform_support import replace_file,worker_command,process_options,quiet_command
+import native_core
+import portrait_motion
 
 
 def normalize_portrait(path):
@@ -38,6 +39,8 @@ _RETRY_SECONDS=15
 _MAX_PENDING=4
 _STALL_SECONDS=600
 _background=set()
+_drawing=None      # (key, name, process) of the job at work
+_interrupted=set()
 _guard=threading.Lock()
 _stopping=threading.Event()
 _processes=set()
@@ -47,6 +50,12 @@ def portrait_key(role,grade,cloth,gender=1):
 
 
 def native_cache_faces(game,role,grade,cloth,gender=1):
+    """The numbers that can be fetched under portrait-cache: finished expressions, and the outfit's motion once it is there."""
+    ready=portrait_motion.state(game,portrait_key(role,grade,cloth,gender))
+    return drawn_faces(game,role,grade,cloth,gender)+([portrait_motion.MOTION] if isinstance(ready,dict) else [])
+
+
+def drawn_faces(game,role,grade,cloth,gender=1):
     root=game_cache(Path(game));name=portrait_key(role,grade,cloth,gender)
     try:
         metadata=json.loads((root/'native-portrait-status'/(name+'.json')).read_text(encoding='utf-8'))
@@ -54,16 +63,37 @@ def native_cache_faces(game,role,grade,cloth,gender=1):
         return sorted(f for f in metadata.get('available',[]) if isinstance(f,int) and 0<=f<=99 and (root/'portrait-cache'/f'{name}-{f}.png').is_file())
     except (OSError,ValueError,TypeError):return []
 
-def foreground_pending():
-    """True while a request made by the editor page, not the background warmer, is queued or running."""
-    with _guard:return any(key not in _background and not job.done() for key,job in _jobs.items())
+
+def stills(game,role,grade,cloth,gender=1,tall=2048,timeout=600):
+    """A moving person as still pictures large enough for the stage: ({expression: file}, frame). Drawn once and kept.
+    The previews are half as large; they stand in when the large ones cannot be drawn."""
+    home,name=game_cache(Path(game)),portrait_key(role,grade,cloth,gender)
+    def read(size):
+        try:data=json.loads((home/('native-portrait-status'+size)/(name+'.json')).read_text(encoding='utf-8'))
+        except (OSError,ValueError):return None
+        files={f:home/('portrait-cache'+size)/f'{name}-{f}.png' for f in data.get('available') or []}
+        files={f:path for f,path in files.items() if path.is_file()}
+        frame=(data.get('frame') or {}).get('bounds')
+        return (files,frame) if data.get('complete') and 0 in files and frame else None
+    found=read(f'-{tall}')
+    if found or _stopping.is_set():return found or read('')
+    command=worker_command(Path(__file__).parent/'native_portraits.py',game)+['--role',str(role),'--grade',str(grade),'--cloth',str(cloth),'--gender',str(gender),'--tall',str(tall)]
+    process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8',**process_options())
+    with _guard:_processes.add(process)
+    try:error=process.communicate(timeout=timeout)[1]
+    except subprocess.TimeoutExpired:process.kill();error=process.communicate()[1] or '超时'
+    finally:
+        with _guard:_processes.discard(process)
+    found=read(f'-{tall}') or read('')
+    if not found:raise RuntimeError((error or '').strip().splitlines()[-1][-200:] if (error or '').strip() else '未生成图片')
+    return found
 
 
 def expression_status(game,role,grade,cloth,face=0,request=False,gender=1,background=False):
-    if not all(isinstance(v,int) and not isinstance(v,bool) for v in (role,grade,cloth,face)) or role<0 or grade not in (0,1) or not 0<=cloth<=9 or not 0<=face<=99:raise ValueError('人物表情参数无效')
+    if not all(isinstance(v,int) and not isinstance(v,bool) for v in (role,grade,cloth,face)) or role<0 or grade not in (0,1) or not 0<=cloth<10**9 or not (0<=face<=99 or face==portrait_motion.MOTION):raise ValueError('人物表情参数无效')
     if type(gender) is not int or gender not in (1,2):raise ValueError('主角性别无效')
     home=game_cache(Path(game));root=home/'native-portrait-status';name=portrait_key(role,grade,cloth,gender)
-    cached=native_cache_faces(game,role,grade,cloth,gender)
+    cached=drawn_faces(game,role,grade,cloth,gender)
     metadata={}
     try:metadata=json.loads((root/(name+'.json')).read_text(encoding='utf-8'))
     except (OSError,ValueError):pass
@@ -71,12 +101,14 @@ def expression_status(game,role,grade,cloth,face=0,request=False,gender=1,backgr
     key=(str(game),name)
     def run():
         command=worker_command(Path(__file__).parent/'native_portraits.py',game)+['--role',str(role),'--grade',str(grade),'--cloth',str(cloth),'--face',str(face),'--gender',str(gender)]
+        if alone:command=quiet_command(command)
         with _guard:
             if _stopping.is_set():return
             options=process_options()
             if sys.platform=='win32':options['creationflags']|=subprocess.BELOW_NORMAL_PRIORITY_CLASS
             process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8',**options)
             _processes.add(process)
+            global _drawing;_drawing=(key,name,process)
         status_path=root/(name+'.json')
         def progress():
             try:return len(json.loads(status_path.read_text(encoding='utf-8')).get('available',[]))
@@ -93,14 +125,23 @@ def expression_status(game,role,grade,cloth,face=0,request=False,gender=1,backgr
                     elif time.monotonic()-since>_STALL_SECONDS:
                         process.kill();process.communicate()
                         raise RuntimeError('人物表情绘制长时间没有进展，已中断；稍后会自动继续。')
-            if process.returncode and not _stopping.is_set():raise RuntimeError('原版模型读取失败：'+error[-300:])
+            if key in _interrupted:return
+            if process.returncode and not _stopping.is_set():
+                said=error.strip().splitlines()[-1].split(': ',1)[-1].strip() if error.strip() else ''
+                raise RuntimeError('原版模型读取失败'+('：'+said[-200:].rstrip('。') if any('\u4e00'<=c<='\u9fff' for c in said) else ''))
         finally:
             if process.poll() is None:process.kill();process.wait()
-            with _guard:_processes.discard(process)
+            with _guard:_processes.discard(process);_interrupted.discard(key);_drawing=None
     # A face the model does not define never becomes available; only re-render
     # when the set is incomplete, lacks frame metadata, or misses a defined face.
     known=metadata.get('faces') if isinstance(metadata.get('faces'),list) else None
-    needed=not metadata.get('complete') or not metadata.get('frame') or known is None or (face in known and any(defined not in cached for defined in known))
+    motion=portrait_motion.state(game,name);core=native_core.library(game) is not None
+    if request and not core and not cached:
+        # Nothing can be drawn: say so at once, and the original illustration takes over.
+        return dict(metadata,available=[],active=False,status='error',message='缺少动态立绘所需的 Live2D 运行库，暂以静态立绘显示',queueSize=0,retryAfter=_RETRY_SECONDS)
+    # Asked for under its own number, the motion alone is wanted: somebody who enters the story later.
+    alone=face==portrait_motion.MOTION
+    needed=core and (motion is None or not alone and (not metadata.get('complete') or not metadata.get('frame') or known is None or (face in known and any(defined not in cached for defined in known))))
     with _guard:
         # Reap all finished work, including panels no longer being polled.
         # Keep only bounded error text, not Future tracebacks and their object graphs.
@@ -121,12 +162,18 @@ def expression_status(game,role,grade,cloth,face=0,request=False,gender=1,backgr
             job=_pool.submit(run);_jobs[key]=job;error='';_failures.pop(key,None)
             if background:_background.add(key)
             else:_background.discard(key)
+        # A figure that cannot move yet goes before the other pictures of one that already does.
+        # Every finished picture is kept, so the interrupted job simply continues on its next turn.
+        if request and core and motion is None and job is not None and not background and _drawing and _drawing[0]!=key and isinstance(portrait_motion.state(game,_drawing[1]),dict):
+            _interrupted.add(_drawing[0]);_drawing[2].kill()
         queue_size=len(_jobs)
     active=waiting or (job is not None and not job.done())
-    status='ready' if face in cached else 'queued' if waiting else 'rendering' if active else 'unavailable'
-    if error and face not in cached:status='error'
+    there=isinstance(motion,dict) if alone else face in cached
+    status='ready' if there else 'queued' if waiting else 'rendering' if active else 'unavailable'
+    if error and not there:status='error'
     message=error or ('人物读取排队中，会自动继续…' if waiting else '正在从游戏文件读取人物与全部表情…' if active else '这个人物没有对应的模型表情，可导入自定义表情图片。')
-    return dict(metadata,available=cached,active=active,status=status,message='' if face in cached else message,queueSize=queue_size,retryAfter=_RETRY_SECONDS if cooldown else 1)
+    if isinstance(motion,dict) and metadata.get('frame'):metadata=dict(metadata,frame=dict(metadata['frame'],motion=motion))
+    return dict(metadata,available=cached,active=active,status=status,message='' if there else message,queueSize=queue_size,retryAfter=_RETRY_SECONDS if cooldown else 1)
 
 
 def shutdown():

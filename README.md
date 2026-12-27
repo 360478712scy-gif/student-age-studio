@@ -1,23 +1,30 @@
-# 拾光工坊 · StudentAge Studio
+# 拾光工坊 2.0 · StudentAge Studio
 
-《学生时代》的独立模组编辑器。使用本地 Python 服务与网页界面，桌面客户端分别使用 Windows WebView2 和 macOS WKWebView。
+《学生时代》的独立模组编辑器。剧情在舞台上直接编写，人物、物品、手机、玩法、结局等内容各有专门的页面，并内置可读写模组的 AI 助手。
 
-支持剧情与分支、人物、场景和 CG、条件与效果、配置编辑、JSON 侧栏、撤销和备份。模组及素材在本机处理。
+模组与素材均在本机处理。使用 AI 助手时，对话内容会发送给所选择的 AI 工具或模型接口。
 
-## 下载客户端
+## 下载
 
-在 [Releases](https://github.com/360478712scy-gif/student-age-studio/releases) 下载对应系统的客户端 ZIP：
+在 [Releases](https://github.com/360478712scy-gif/student-age-studio/releases) 下载对应系统的压缩包：
 
-- Windows：新版已整合经过校验的 DLL 下载标记处理。下载 `StudentAgeStudio-Windows-x64-版本.zip`，完整解压后打开“拾光工坊.exe”。
-- Mac：下载 `StudentAgeStudio-Mac-arm64-版本.zip`，适用于 Apple Silicon 与 macOS 14 以上；解压后将“拾光工坊.app”拖入“应用程序”。当前为本地签名，尚未 Apple 公证。
+- **Windows 10 / 11（64 位）**：`StudentAgeStudio-Windows-x64-版本.zip`，完整解压后打开“拾光工坊.exe”。需要 WebView2 Runtime，多数系统已自带。
+- **Mac（Apple 芯片，macOS 14 及以上）**：`StudentAgeStudio-Mac-arm64-版本.zip`，解压后将“拾光工坊.app”拖入“应用程序”。目前未经 Apple 公证，首次打开被拦截时，在“系统设置 › 隐私与安全性”中选择“仍要打开”。
 
-客户端自带 Python。首次打开请选择自己的游戏目录，编辑器会在本机缓存中准备气泡、手机、目标面板等界面素材。公开包不附带游戏数据及可选 Live2D SDK。
+客户端自带运行环境，无需安装 Python。首次启动时自动查找游戏与模组文件夹，确认后即可使用。请勿将编辑器解压到游戏的模组文件夹内，否则游戏会将其当作模组读取。
 
-设置中的“素材文件夹”可随时调整首次引导的六类素材目录；“版本与反馈”提供反馈联系方式与爱发电赞助入口。
+## 主要功能
+
+- **剧情**：在舞台上编写对话、安排立绘与动作；剧情线视图显示各事件的先后关系，大纲页规划各章的触发条件与走向；支持选项、条件分支与成功判定，预览的画面与操作同原版一致。
+- **各类内容**：人物、短信、企鹅动态、新闻、物品、商店、行动、探索、小游戏、约会、结局等共 40 个页面，按游戏内的样子编辑和预览。
+- **保存**：一次保存全部页面的修改。同一模组被其他窗口、游戏或 AI 工具改动时自动合并；未能写入的内容保留为草稿，重新打开后恢复。
+- **AI 助手**：自动识别本机的 Codex、Claude Code、Antigravity、DeepSeek Harness，也可填写 OpenAI 格式的模型接口。可编写剧情、规划大纲、配乐、制作素材、检查模组，并记住长期要求；每一步改动均可查看和撤回，删除内容须经确认。
+- **引导**：每个页面配有操作引导，可随时从右上角重新打开。
+- **检查与备份**：检查断开的对话、失效的引用和不会触发的事件；打开模组前可自动备份。
 
 ## 从源码运行
 
-需要 Python 3.12 或以上。Windows 桌面窗口另需 WebView2 Evergreen Runtime；Mac 原生窗口需要 Xcode Command Line Tools。
+需要 Python 3.12 及以上。Windows 桌面窗口另需 WebView2 Runtime，Mac 桌面窗口需要 Xcode 命令行工具。
 
 ```sh
 python -m venv .venv
@@ -26,39 +33,37 @@ python -m pip install -r requirements.txt
 python -B standalone/server.py
 ```
 
-服务会输出仅供本机访问的地址，包含本次会话令牌。在浏览器中打开该地址，在工坊设置里选择自己的游戏及模组目录。不要将会话令牌分享给其他人。
+启动后输出仅供本机访问的地址，其中包含本次会话的令牌，请勿分享给他人。
 
-Mac 原生源码窗口：`python -B desktop/run-source.py`。
-Windows 原生源码窗口：`python -B desktop/windows/main.py`。
+桌面窗口：Mac 运行 `python -B desktop/run-source.py`，Windows 运行 `python -B desktop/windows/main.py`。
 
-公开源码不包含原游戏图片、字体和 Live2D SDK。`tools/prepare_game_ui.py --game 游戏目录` 可从本机游戏准备界面素材；这些文件保留在本机，勿提交到仓库。Live2D 动态预览暂时停用以减少资源占用，静态立绘与已有模型配置保留。参见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+公开源码不包含游戏的图片、字体、配置与 Live2D SDK，编辑器在本机从已安装的游戏中读取。相关说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-## AI 工具（命令行与 MCP）
+## 供外部 AI 工具使用
 
-Claude、Codex 等 AI 助手可以通过命令行或 MCP 读取和修改模组剧情，保存走编辑器自己的流程（版本冲突检查、保存前备份、警告需确认）。让 AI 自己安装：在「工坊设置 → 外观与偏好 → AI 工具」点「复制安装提示词」发给它，或把 [AI安装MCP提示词.md](AI安装MCP提示词.md) 发给它。给 AI 的使用说明见 [AI使用说明.md](AI使用说明.md)，完整说明见 [docs/ai-tools.md](docs/ai-tools.md)。
+编辑器以外的 AI 工具可通过 MCP 或命令行读写模组。在“工坊设置 › 外部 AI 工具”中复制安装提示词并发送给 AI 工具，即可由其完成安装。工具清单与写法见 [docs/ai-tools.md](docs/ai-tools.md)。
 
-## 在线更新
+## 更新
 
-beta.5 起，带更新能力的客户端启动后自动检查并下载 GitHub 轻量更新，也可在 **工坊设置 → 版本与反馈** 手动检查。
+启动后自动检查更新，也可在“工坊设置 › 版本与反馈”中手动检查。下载完成后选择“保存并重启”。新版本无法启动时自动恢复上一版本，也可手动恢复。更新只替换编辑器程序，不改动模组、缓存与原安装文件夹。
 
-1. 更新在后台下载，期间可以继续编辑；也可手动检查并下载。
-2. 下载完成后点击“保存并重启更新”。保存失败会取消重启。
-3. 更新保存到固定用户数据目录的 `Updates/versions`，不覆盖模组、缓存或原安装目录。
-4. 新版本启动失败时回退；也可在相同位置选择“恢复上一版本”。原安装目录仍保留内置版本。
+桌面窗口、运行环境等变化需要下载完整客户端，发布说明中会注明。
 
-现有 b1.2.3 及更早客户端没有更新引导程序，必须先安装一次新客户端。在线更新覆盖编辑器代码和界面，支持相同运行环境 ABI 的后续版本；Python、原生宿主或第三方运行库变化需要新的完整客户端。完整客户端在 beta-1.3.1 Release 下载。beta.5 为一次旧更新协议兼容过渡；其后常规更新写入 updates 分支，不再每次构建完整客户端或创建 Release。
+## 参与开发
 
-默认更新源由内置 `standalone/update-channel.json` 固定。Fork 项目后应在构建客户端前改为自己的仓库。
+采用 GPL-3.0-only 许可，分发修改版本时须遵守其要求，见 [LICENSE](LICENSE)。界面规范见 [docs/ui-language.md](docs/ui-language.md)，发布流程见 [docs/open-source-release.md](docs/open-source-release.md)。
 
-## 发布与贡献
-
-使用 GPL-3.0-only，允许使用、修改及商用；分发修改版本时须遵守 GPL 的源码提供等要求，见 [LICENSE](LICENSE)。
-
-发布流程及首次客户端构建见 [发布说明](docs/open-source-release.md)。提交前至少运行：
+提交前运行全部检查：
 
 ```sh
-python -B -m unittest discover -s standalone/tests -p test_app_updates.py
-python -B tools/build_update.py --out release/student-age-studio-update.zip
+python -B -m unittest discover -s standalone/tests
+node standalone/tests/run.cjs
 ```
 
-请勿提交游戏原始数据、用户模组、机器路径、缓存、密钥或带私人内容的截图。报告问题时请删除私人内容，并描述操作步骤、版本、系统与主题。
+涉及界面的检查需要安装 Playwright，并将其路径写入环境变量 `PLAYWRIGHT_MODULE`；未设置时跳过这部分检查。
+
+Fork 后请将 `standalone/update-channel.json` 改为自己的仓库。请勿提交游戏数据、他人模组、本机路径、缓存与密钥。
+
+## 反馈
+
+QQ 群 1121725122，邮箱 360478712scy@gmail.com。反馈问题时请说明版本、系统与操作步骤，并附上“工坊设置 › 存储与备份”中的错误日志。

@@ -86,6 +86,12 @@ class _Reader:
                 return value
 
 def read_catalog(path):
+    """These files are written by our own workers: parse them in one go, three times cheaper. Only a file that turns
+    out odd, or a computer short of memory, goes through the reader above."""
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8-sig'), strict=False, parse_constant=_Reader.invalid_constant)
+    except (ValueError, RecursionError, MemoryError):
+        pass
     with Path(path).open('r', encoding='utf-8-sig') as stream:
         reader = _Reader(stream)
         result = reader.value()

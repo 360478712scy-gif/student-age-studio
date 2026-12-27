@@ -3,7 +3,7 @@
 Only exact effects and resource rows recorded by the previous save are owned by
 the editor. Other 1163 commands and BetterAudio entries belong to the author.
 """
-import copy
+from plain import clone
 import json
 import struct
 from collections import OrderedDict, deque
@@ -74,7 +74,7 @@ def needs_text_compile(project, payload, api):
 
 
 def remap(cues, mapping):
-    cues = copy.deepcopy(cues)
+    cues = clone(cues)
     def key(value): return str(mapping.get(str(value), value))
     for field in ('sfx', 'nativeAudio', 'nativeSnapshot'):
         if isinstance(cues.get(field), dict): cues[field] = {key(k): v for k, v in cues[field].items()}
@@ -113,7 +113,7 @@ def compile(cues, previous, talks, audios, local_audios, plan, config, allocate,
     previous = previous.get('upAudio', {})
     if not isinstance(previous, dict): previous = {}
     tracked = {**previous, 'version': 1, 'effects': {}, 'aliases': {}}
-    config = copy.deepcopy(config)
+    config = clone(config)
     if not isinstance(config, dict) or not isinstance(config.get('audios', []), list) or not isinstance(config.get('musics', []), list):
         raise ValueError('BetterAudio.json 格式无效，原文件未修改。')
     entries = config.get('audios', [])
@@ -121,7 +121,7 @@ def compile(cues, previous, talks, audios, local_audios, plan, config, allocate,
     occupied = set(audios) | {str(e.get('id')) for e in entries + config.get('musics', []) if isinstance(e, dict)}
 
     def add(key, command):
-        talks[key] = copy.deepcopy(talks[key])
+        talks[key] = clone(talks[key])
         effects = talks[key].get('effect')
         if effects is None:
             effects = talks[key]['effect'] = []
@@ -147,7 +147,7 @@ def compile(cues, previous, talks, audios, local_audios, plan, config, allocate,
             alias = allocate(occupied)
             if not _exact_float_id(alias): raise ValueError('可用 UP 音频编号超出精确范围。')
             key = str(alias); occupied.add(key)
-        row = {**copy.deepcopy(source), 'id': alias}
+        row = {**clone(source), 'id': alias}
         # Default playback keeps AudioCfg's native volume. Explicit slider
         # values are absolute, matching the editor's preview, including zero.
         value = volume if volume != 1 else source.get('volumn', 0) or 1
@@ -159,7 +159,7 @@ def compile(cues, previous, talks, audios, local_audios, plan, config, allocate,
         else: entries.append(entry)
         local_audios[key] = row
         tracked['aliases'][token] = {'id': alias, 'sourceId': ident, 'volume': volume,
-                                     'row': copy.deepcopy(row), 'entry': copy.deepcopy(entry)}
+                                     'row': clone(row), 'entry': clone(entry)}
         config['audios'] = entries
         return alias
 
@@ -176,7 +176,7 @@ def compile(cues, previous, talks, audios, local_audios, plan, config, allocate,
         if key in advanced:
             parents = plan['predecessors'][key]
             starts = key in plan['roots'] or not parents or any(plan['outgoing'].get(p) != sig for p in parents)
-            row['audio'] = 0
+            row['audio'] = -1 if row.get('audio') == -1 else 0  # -1: what follows the story, see native_audio.BACK
             if starts:
                 add(key, [1163, 10, audio_id(sig[0], sig[2]), 0 if sig[1] else 1, -1, 0])
         elif row.get('audio') and audios.get(str(row['audio']), {}).get('type') == 1 and key in possible_up:

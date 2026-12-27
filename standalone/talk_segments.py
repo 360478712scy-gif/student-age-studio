@@ -1,167 +1,97 @@
 """Immutable dialogue pages. Never writes a Mod or owns drafts.
 
-The old loader remains the semantic oracle during cold construction. Warm reads
-seek complete UTF-8 records in a disposable generation, not in the source file.
+Opening a story sends the window every line without its full text; the text follows in pages of a hundred.
+The existing loader stays the only authority on what a line is: each row it returns is written once to a disposable
+file, and pages seek complete records in there, not in the source file. Building takes a single pass over those rows.
 Only the authenticated server selects source paths; clients pass opaque tokens.
 """
-import copy
-from contextlib import closing
-import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import shutil
-import sqlite3
 import tempfile
 import threading
+import time
 import uuid
-from decimal import Decimal
+import zlib
 
 from platform_support import file_fingerprint
 
-VERSION = 1
+VERSION = 2
 PAGE_SIZE = 100
 MAX_PAGE_BYTES = 2 * 1024 * 1024
+KEEP_DAYS = 7
+WHOLE = 6  # snapshots kept ready to open again
+RESTING, RESTING_BYTES = 40, 400 * 1024 * 1024  # older ones whose lines can still be read
 
-
-
-def _default_key(value):
-    """Cheap identity for values that can be a field default: null, booleans, numbers, strings and
-    empty containers. The type is part of the key so 0, 0.0, False and "0" never match each other,
-    exactly as their JSON spellings differ. Anything else is never treated as a default."""
-    kind = type(value)
-    if kind is Decimal:
-        return ('Decimal', str(value))  # 1.0 and 1.00 are equal numbers but different JSON spellings
-    if value is None or kind in (bool, int, float, str):
-        return (kind.__name__, value)
-    if kind is list and not value:
-        return ('list',)
-    if kind is dict and not value:
-        return ('dict',)
-    return None
-
-
-def packed_summaries(summaries):
-    """Wire form of the talk summaries (tens of MB on large mods, parsed by WebView2 on every open).
-    Field lists repeat, so each distinct list is sent once in fieldSets and referenced by index.
-    Records omit values equal to recordDefaults (the most common default-able value of each field);
-    the client restores them, so a record is still every field except content. truthyFields has no consumer."""
-    sets, index, packed, counts, samples = [], {}, {}, {}, {}
-    for summary in summaries.values():
-        for field, value in summary['record'].items():
-            key = _default_key(value)
-            if key is None:
-                continue
-            bucket = counts.setdefault(field, {})
-            bucket[key] = bucket.get(key, 0) + 1
-            samples.setdefault((field, key), value)
-    default_keys = {field: max(bucket.items(), key=lambda item: item[1])[0] for field, bucket in counts.items()}
-    defaults = {field: copy.deepcopy(samples[(field, key)]) for field, key in default_keys.items()}
-    for key, summary in summaries.items():
-        fields = tuple(summary['fields'])
-        if fields not in index:
-            index[fields] = len(sets)
-            sets.append(list(fields))
-        record = {field: copy.deepcopy(value) for field, value in summary['record'].items()
-                  if field == 'id' or field not in default_keys or _default_key(value) != default_keys[field]}
-        packed[key] = {'record': record, 'excerpt': summary['excerpt'],
-                       'hasText': summary['hasText'], 'fieldSet': index[fields]}
-    return {'fieldSets': sets, 'recordDefaults': defaults, 'summaries': packed}
 
 class SegmentError(ValueError):
     pass
 
 
-def digest(data):
-    return hashlib.sha256(data).hexdigest()
+def strict_rows(raw):
+    """The rows of a dialogue table whose structure is beyond doubt. Doubled numbers, comments, trailing commas and
+    rows that disagree with their number raise: such a file is read by the tolerant loader instead. Line breaks and
+    other control characters inside a text are fine: the game's own writer leaves them in."""
+    def pairs(items):
+        row = dict(items)
+        if len(row) != len(items):
+            raise SegmentError('JSON 存在重复键')
+        return row
+
+    def constant(value):
+        raise SegmentError('JSON 数值无效：' + value)
+    rows = json.loads(raw.decode('utf-8-sig'), strict=False, object_pairs_hook=pairs, parse_constant=constant)
+    if not isinstance(rows, dict):
+        raise SegmentError('对话表结构不完整')
+    for key, row in rows.items():
+        if not key.isascii() or not key.isdecimal() or key[0] == '0' and key != '0' or int(key) > 2147483647:
+            raise SegmentError('对话表编号无效')
+        if not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] != int(key):
+            raise SegmentError('对话表键与行内编号不一致')
+    return rows
 
 
-def unique_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise SegmentError('JSON 存在重复键：' + key)
-        result[key] = value
-    return result
+_PLAIN = (int, float, str, bool)
+_encode = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
 
 
-def invalid_constant(value):
-    raise SegmentError('JSON 数值无效：' + value)
-
-
-STRICT = json.JSONDecoder(object_pairs_hook=unique_object, parse_float=Decimal,
-                          parse_constant=invalid_constant)
-
-
-# Faster than a per-character scan and byte-identical to it: C-level find/translate between string
-# literals, each literal kept verbatim, an unterminated one kept verbatim to the end.
-_STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.S)
-_SPACE = str.maketrans('', '', ' \r\n\t')
-
-def compact_record(text):
-    """Remove only structural whitespace; preserve every token's exact spelling."""
-    output = []
-    pos = 0
-    while True:
-        quote = text.find('"', pos)
-        if quote < 0:
-            output.append(text[pos:].translate(_SPACE))
+def common_values(rows):
+    """For each field the value most lines have, judged on a sample. It is sent once instead of with every line."""
+    votes = {}
+    for number, row in enumerate(rows.values()):
+        if number >= 400:
             break
-        output.append(text[pos:quote].translate(_SPACE))
-        match = _STRING.match(text, quote)
-        if match is None:  # unterminated string: kept verbatim, as the character scanner did
-            output.append(text[quote:])
-            break
-        output.append(match.group())
-        pos = match.end()
-    return ''.join(output).encode('utf-8')
+        for field, value in row.items():
+            if field not in ('content', 'id') and (value is None or value == [] or value == {} or type(value) in _PLAIN):
+                bucket = votes.setdefault(field, {})
+                key = (type(value), repr(value))
+                bucket[key] = (bucket.get(key, (0,))[0] + 1, value)
+    return {field: max(bucket.values(), key=lambda item: item[0])[1] for field, bucket in votes.items()}
 
 
-def records(raw):
-    """Strict top-level record iterator; JSON grammar determines every boundary."""
-    text = raw.decode('utf-8-sig')
-    pos, seen = 0, set()
+def packed_rows(rows, take=None):
+    """What the window gets of every line: all fields except the text, plus the first words of it.
 
-    def space():
-        nonlocal pos
-        while pos < len(text) and text[pos] in ' \t\r\n':
-            pos += 1
-
-    def take(char):
-        nonlocal pos
-        space()
-        if pos >= len(text) or text[pos] != char:
-            raise SegmentError('对话表结构不完整，预期 ' + char)
-        pos += 1
-
-    take('{')
-    space()
-    if pos < len(text) and text[pos] == '}':
-        pos += 1
-    else:
-        while True:
-            space()
-            key, pos = STRICT.raw_decode(text, pos)
-            if (not isinstance(key, str) or not key.isascii() or not key.isdecimal()
-                    or str(int(key)) != key or int(key) > 2147483647 or key in seen):
-                raise SegmentError('对话表编号重复或无效')
-            seen.add(key)
-            take(':')
-            space()
-            start = pos
-            row, pos = STRICT.raw_decode(text, pos)
-            if not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] != int(key):
-                raise SegmentError('对话表键与行内编号不一致')
-            yield key, compact_record(text[start:pos])
-            space()
-            if pos < len(text) and text[pos] == '}':
-                pos += 1
-                break
-            take(',')
-    space()
-    if pos != len(text):
-        raise SegmentError('对话表结尾存在额外内容')
+    Field lists repeat, so each distinct list is sent once in fieldSets. Values equal to recordDefaults are left out;
+    the window puts them back. take(key, bytes) receives every complete line as JSON."""
+    defaults = common_values(rows)
+    kinds = {field: type(value) for field, value in defaults.items()}
+    sets, index, packed = [], {}, {}
+    for key, row in rows.items():
+        fields = tuple(row)
+        number = index.get(fields)
+        if number is None:
+            number = index[fields] = len(sets)
+            sets.append(list(fields))
+        record = {field: value for field, value in row.items()
+                  if field != 'content' and not (field in kinds and type(value) is kinds[field] and value == defaults[field])}
+        text = row.get('content') or ''
+        text = text if type(text) is str else str(text)
+        packed[key] = {'record': record, 'excerpt': text[:80], 'hasText': bool(text.strip()), 'fieldSet': number}
+        if take is not None:
+            take(key, _encode(row).encode('utf-8'))
+    return {'fieldSets': sets, 'recordDefaults': defaults, 'summaries': packed}
 
 
 class Generation:
@@ -170,15 +100,15 @@ class Generation:
     Generations are not restored from an untrusted/partially written manifest.
     A server restart builds a new generation. No cleanup can discard user edits.
     """
-    def __init__(self, root, identity, raw, loaded, check):
+    def __init__(self, root, identity, loaded, check):
         self.identity = identity
         self.generation = uuid.uuid4().hex
         self.check = check
         self.entries = {}
-        self.summaries = {}
         self.metrics = {'readBytes': 0, 'parsedRows': 0}
-        self.search_cache = {}
-        self.metadata = copy.deepcopy({k: v for k, v in loaded.items() if k != 'talks'})
+        self.search_cache, self.texts, self.used = {}, None, time.time()
+        # Only ever encoded for the window or read; nothing writes into it.
+        self.metadata = {k: v for k, v in loaded.items() if k != 'talks'}
         self.event_ids = {key: [] for key in loaded.get('events', {})}
         for key, owners in loaded.get('talkOwners', {}).items():
             for event in owners:
@@ -188,80 +118,59 @@ class Generation:
         temporary = Path(tempfile.mkdtemp(prefix='.building-', dir=root))
         self.path = root / self.generation
         try:
-            # Even hidden or deleted local rows must pass strict validation.
-            local = dict(records(raw))
-            (temporary / 'source.json').write_bytes(raw)
-            database = sqlite3.connect(temporary / 'search.sqlite')
-            try:
-                database.execute('CREATE TABLE search (id TEXT PRIMARY KEY, content TEXT, role_name TEXT)')
-                with (temporary / 'records.json').open('wb') as stream:
-                    stream.write(b'{\n')
-                    for index, (key, row) in enumerate(loaded['talks'].items()):
-                        body = local.get(key)
-                        if body is None:
-                            body = json.dumps(row, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8')
-                        # The old loader is the compatibility oracle. Never hide a normalization.
-                        if json.loads(body) != row:
-                            raise SegmentError('新旧读取结果不一致：' + key)
-                        if index:
-                            stream.write(b',\n')
-                        stream.write(json.dumps(key).encode() + b': ')
-                        offset = stream.tell()
-                        stream.write(body)
-                        self.entries[key] = (offset, len(body), digest(body))
-                        self.summaries[key] = {
-                            'fields': list(row), 'truthyFields': [field for field, value in row.items() if value or isinstance(value, (list, dict))],
-                            'record': {field: copy.deepcopy(value) for field, value in row.items() if field != 'content'},
-                            'excerpt': str(row.get('content') or '')[:80],
-                            'hasText': bool(str(row.get('content') or '').strip())}
-                        speakers = [loaded.get('persons', {}).get(str(ident), {}).get('name')
-                                    or ('主角' if ident == 0 else '人物 ' + str(ident))
-                                    for ident in (row.get('roleIds') or []) if isinstance(ident, int) and ident >= 0]
-                        role_name = row.get('roleName') or '、'.join(speakers) or '旁白'
-                        database.execute('INSERT INTO search VALUES (?, ?, ?)',
-                                         (key, str(row.get('content') or ''), str(role_name)))
-                    stream.write(b'\n}\n')
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                database.commit()
-            finally:
-                database.close()
-            manifest = {'version': VERSION, 'generation': self.generation, 'identity': identity,
-                        'sourceDigest': digest(raw), 'entries': self.entries}
-            (temporary / 'index.json').write_text(json.dumps(manifest, ensure_ascii=False), encoding='utf-8')
+            with (temporary / 'records.json').open('wb') as stream:
+                at = 0
+
+                def take(key, body):
+                    nonlocal at
+                    stream.write(body)
+                    stream.write(b'\n')
+                    self.entries[key] = (at, len(body), zlib.crc32(body))
+                    at += len(body) + 1
+                self._packed = packed_rows(loaded['talks'], take)
+            # Lets the cleanup of a mod that is no longer read find its folder.
+            (temporary / 'index.json').write_text(json.dumps({'version': VERSION, 'identity': identity}, ensure_ascii=False), encoding='utf-8')
             self.check()
-            temporary.rename(self.path)
+            os.rename(temporary, self.path)
             self.file_identity = file_fingerprint(self.path / 'records.json')
-            self.search_identity = file_fingerprint(self.path / 'search.sqlite')
-            self.manifest_identity = file_fingerprint(self.path / 'index.json')
         except BaseException:
             shutil.rmtree(temporary, ignore_errors=True)
             shutil.rmtree(self.path, ignore_errors=True)
             raise
+
+    def intact(self):
+        return file_fingerprint(self.path / 'records.json') == self.file_identity
 
     def validate(self):
         # This immutable snapshot is the open document/undo base. External disk
         # edits must not prevent reading its untouched pages to finish a draft.
         # Current project identity is checked by get(); live revisions are still
         # checked by save/commit. Building a new snapshot retains self.check().
-        if (file_fingerprint(self.path / 'records.json') != self.file_identity
-                or file_fingerprint(self.path / 'search.sqlite') != self.search_identity
-                or file_fingerprint(self.path / 'index.json') != self.manifest_identity):
+        if not self.intact():
             raise SegmentError('分段缓存已变化，请重新载入；已有草稿请保留')
+        if time.time() - self.used > 3600:  # still in use: another editor's cleanup leaves it alone
+            self.used = time.time()
+            os.utime(self.path)
 
     def descriptor(self):
         self.validate()
-        return {**copy.deepcopy(self.metadata), 'segmentedTalks': {
-            'version': VERSION, 'generation': self.generation,
-            'ids': list(self.entries), 'pageSize': PAGE_SIZE,
-            # The packed summaries are only serialized, never modified by callers: share them read-only.
-            'eventIds': copy.deepcopy(self.event_ids), **self.packed()}}
+        return {**self.metadata, 'warnings': list(self.metadata.get('warnings') or []), 'segmentedTalks': {
+            'version': 1, 'generation': self.generation, 'ids': list(self.entries), 'pageSize': PAGE_SIZE,
+            'eventIds': self.event_ids, **self._packed}}
 
     def packed(self):
-        # Summaries are fixed for this snapshot; pack them once rather than on every project open.
-        if getattr(self, '_packed', None) is None:
-            self._packed = packed_summaries(self.summaries)
         return self._packed
+
+    def rows(self, keys):
+        """Complete lines, checked against what was written."""
+        with (self.path / 'records.json').open('rb') as stream:
+            for key in keys:
+                offset, length, expected = self.entries[key]
+                stream.seek(offset)
+                body = stream.read(length)
+                if len(body) != length or zlib.crc32(body) != expected:
+                    raise SegmentError('对话缓存区段损坏')
+                yield key, body
 
     def page(self, requested):
         if not isinstance(requested, list) or len(requested) > PAGE_SIZE:
@@ -271,21 +180,18 @@ class Generation:
             raise SegmentError('请求了目录中不存在的对话')
         requested = list(dict.fromkeys(requested))
         self.validate()
-        result, used = [], 0
-        with (self.path / 'records.json').open('rb') as stream:
-            for key in requested:
-                offset, length, expected = self.entries[key]
-                if result and used + length > MAX_PAGE_BYTES:
-                    break
-                stream.seek(offset)
-                body = stream.read(length)
-                if len(body) != length or digest(body) != expected:
-                    raise SegmentError('对话缓存区段损坏')
-                row = json.loads(body)
-                if not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] != int(key):
-                    raise SegmentError('对话缓存编号不一致')
-                result.append([key, body.decode('utf-8')])
-                used += length
+        result, used, wanted = [], 0, []
+        for key in requested:
+            length = self.entries[key][1]
+            if wanted and used + length > MAX_PAGE_BYTES:
+                break
+            wanted.append(key)
+            used += length
+        for key, body in self.rows(wanted):
+            row = json.loads(body)
+            if not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] != int(key):
+                raise SegmentError('对话缓存编号不一致')
+            result.append([key, body.decode('utf-8')])
         self.validate()
         self.metrics['readBytes'] += used
         self.metrics['parsedRows'] += len(result)
@@ -293,36 +199,63 @@ class Generation:
                 'rows': result, 'remaining': requested[len(result):],
                 'readBytes': used, 'parsedRows': len(result)}
 
+    def spoken(self):
+        """(id, text, speaker) of every line, made when somebody searches for the first time."""
+        if self.texts is None:
+            persons, texts = (self.metadata or {}).get('persons', {}), []
+            for key, body in self.rows(self.entries):
+                row = json.loads(body)
+                who = [(persons.get(str(i)) or {}).get('name') or ('主角' if i == 0 else '人物 ' + str(i)) for i in (row.get('roleIds') or []) if isinstance(i, int) and i >= 0]
+                texts.append((key, str(row.get('content') or ''), str(row.get('roleName') or '、'.join(map(str, who)) or '旁白')))
+            texts.sort(key=lambda item: int(item[0]))
+            self.texts = texts
+        return self.texts
+
     def search(self, query, offset=0, limit=PAGE_SIZE, content_only=False, body_only=False):
         if not isinstance(query, str) or len(query) > 2000 or type(offset) is not int or offset < 0:
             raise SegmentError('搜索参数无效')
         if type(limit) is not int or not 1 <= limit <= PAGE_SIZE:
             raise SegmentError('搜索页大小无效')
         self.validate()
-        uri = (self.path / 'search.sqlite').as_uri() + '?mode=ro'
         cache_key = (query, bool(content_only), bool(body_only))
         if cache_key not in self.search_cache:
             from segment_search import matches
-            with closing(sqlite3.connect(uri, uri=True)) as database:
-                database.create_function('studio_matches', 3, lambda ident, content, role: matches(query, None if body_only else ident, content, None if content_only or body_only else role))
-                rows = database.execute('SELECT id FROM search WHERE studio_matches(id, content, role_name) ORDER BY CAST(id AS INTEGER)').fetchall()
-            self.search_cache[cache_key] = [row[0] for row in rows]
+            self.search_cache[cache_key] = [key for key, content, who in self.spoken() if matches(query, None if body_only else key, content, None if content_only or body_only else who)]
             while len(self.search_cache) > 8:
                 self.search_cache.pop(next(iter(self.search_cache)))
         found = self.search_cache[cache_key]
-        self.validate()
         return {'generation': self.generation, 'ids': found[offset:offset + limit],
                 'nextOffset': offset + limit if len(found) > offset + limit else None}
 
+    def rest(self):
+        """Keep only what reading a line takes. A window that has not been looked at for a while still holds this snapshot
+        as the base of its unsaved work; without the lines it could neither save nor write a draft."""
+        self.metadata, self._packed, self.texts, self.event_ids = None, None, None, {}
+        self.search_cache.clear()
+
+    @property
+    def resting(self):
+        return self.metadata is None
+
     def close(self):
         shutil.rmtree(self.path, ignore_errors=True)
+
+
+def sweep(root):
+    """Snapshots of earlier runs are never opened again. A week leaves those of a second editor window alone."""
+    try:
+        for entry in list(os.scandir(root)):
+            if entry.is_dir(follow_symlinks=False) and time.time() - entry.stat(follow_symlinks=False).st_mtime > KEEP_DAYS * 86400:
+                shutil.rmtree(entry.path, ignore_errors=True)
+    except OSError:
+        pass
 
 
 class SegmentService:
     """Bounded immutable sessions; existing full-table transactions stay intact."""
     def __init__(self, store, backend):
         self.store, self.backend = store, backend
-        self.generations = {}
+        self.generations, self.swept = {}, False
         self.request_context = threading.local()
 
     def story_fingerprints(self, project):
@@ -340,7 +273,7 @@ class SegmentService:
             project = self.store.project(project_id)
             revision = self.store.revision(project)
             result = {'projectId': project.id, 'revision': revision, 'unchangedStory': False}
-            generation = self.generations.get(token) if isinstance(token, str) else None
+            generation = self.touch(token)
             if (not generation or project.original_mode
                     or generation.identity['path'] != str(project.path.resolve())
                     or generation.identity['originalMode'] != project.original_mode
@@ -350,9 +283,7 @@ class SegmentService:
                 return result
             # Do not accept corrupt cache files when advancing an unrelated revision.
             try:
-                intact = (file_fingerprint(generation.path / 'records.json') == generation.file_identity
-                          and file_fingerprint(generation.path / 'search.sqlite') == generation.search_identity
-                          and file_fingerprint(generation.path / 'index.json') == generation.manifest_identity)
+                intact = generation.intact()
             except OSError:
                 intact = False
             if not intact: return result
@@ -373,8 +304,11 @@ class SegmentService:
                         'originalMode': project.original_mode, 'language': 'zh-cn', 'version': VERSION,
                         'originalEvents': original_events if project.original_mode else []}
             for token, generation in list(self.generations.items()):
-                if generation.identity == identity:
+                # A window's own save moves the guard on while the snapshot keeps its first content. When the files
+                # later return to that first state, the snapshot is right but its guard is not: build a new one.
+                if not generation.resting and generation.identity == identity and generation.source_state['revision'] == revision:
                     try:
+                        self.touch(token)
                         return generation.descriptor()
                     except (SegmentError, OSError):
                         # Only an explicit reopen rebuilds. A page failure never
@@ -387,8 +321,12 @@ class SegmentService:
             except MemoryError:
                 raise b.ApiError('读取对话时系统内存不足，请释放内存后重试：' + str(source), 503, 'file_memory')
             # Cold only: the existing loader resolves catalog overrides, retained
-            # ownership and audio. No shortened table is ever passed to it.
-            loaded = self.store.load(project_id, original_events)
+            # ownership and audio. No shortened table is ever passed to it, only the one just parsed.
+            try:
+                parsed = {'talks': strict_rows(raw)}
+            except ValueError:  # written by another tool, with a slip the game overlooks: the tolerant loader says what is in it
+                parsed = None
+            loaded = self.store.load(project_id, original_events, parsed=parsed)
             if loaded.get('unreadableTables', {}).get('talks'):
                 raise SegmentError(loaded['unreadableTables']['talks'])
 
@@ -406,19 +344,38 @@ class SegmentService:
             cache = (cache_root() / 'TalkSegments' / 'v1').resolve()
             if cache.is_relative_to(project.path.resolve()):
                 raise SegmentError('分段缓存目录不能放在模组内部')
-            generation = Generation(cache, identity, raw, loaded, check)
+            if not self.swept:
+                self.swept = True
+                threading.Thread(target=sweep, args=(cache,), daemon=True).start()
+            generation = Generation(cache, identity, loaded, check)
             generation.source_state = source_state
             generation.document_revision = revision
             generation.story_fingerprints = self.story_fingerprints(project)
             check()
             self.generations[generation.generation] = generation
-            while len(self.generations) > 4:
-                oldest = next(iter(self.generations))
-                self.generations.pop(oldest).close()
+            self.make_room()
             return generation.descriptor()
 
+    def make_room(self):
+        older = list(self.generations)[:-WHOLE]
+        for token in older:
+            if not self.generations[token].resting:
+                self.generations[token].rest()
+        size = lambda token: sum(entry[1] for entry in self.generations[token].entries.values())
+        total = sum(map(size, older))
+        while older and (len(older) > RESTING or total > RESTING_BYTES):
+            token = older.pop(0)
+            total -= size(token)
+            self.generations.pop(token).close()
+
+    def touch(self, token):
+        """The least recently used snapshot is dropped first, never the one a window is working with."""
+        generation = self.generations.pop(token, None) if isinstance(token, str) else None
+        if generation: self.generations[token] = generation
+        return generation
+
     def get(self, project_id, token):
-        generation = self.generations.get(token) if isinstance(token, str) else None
+        generation = self.touch(token)
         project = self.store.project(project_id)
         if (not generation or generation.identity['path'] != str(project.path.resolve())
                 or generation.identity['originalMode'] != project.original_mode):
@@ -432,7 +389,7 @@ class SegmentService:
         A new open builds a fresh generation. Only this server's successful save
         can advance the guard; an external change always rejects the old token.
         """
-        generation = self.generations.get(token) if isinstance(token, str) else None
+        generation = self.touch(token)
         if not generation or self.store.revision(project) != revision:
             return False
         source = self.backend.safe_path(project.path, 'Cfgs/zh-cn/TalkCfg.json')

@@ -2,7 +2,6 @@
 import hashlib
 import os
 import secrets
-import time
 import threading
 from pathlib import Path
 from PIL import Image
@@ -68,6 +67,35 @@ def crop_head(path, cache):
         cache.mkdir(parents=True, exist_ok=True)
         temporary = target.with_suffix('.' + secrets.token_hex(6) + '.tmp')
         canvas.save(temporary, format='PNG'); os.replace(temporary, target)
+    return target
+
+
+def crop_face(path, cache):
+    """A close square on the face, so that twenty expressions can be told apart side by side."""
+    path, cache = Path(path), Path(cache)
+    target = cache / (hashlib.sha256(('face' + str(path.resolve()) + str(file_fingerprint(path))).encode()).hexdigest() + '.webp')
+    if target.is_file(): return target
+    with _preview_slots:
+        if target.is_file(): return target
+        with Image.open(path) as source:
+            picture = source.convert('RGBA')
+        picture = picture.crop(picture.getbbox() or (0, 0, picture.width, picture.height))
+        tall = picture.height / max(1, picture.width)
+        side = min(picture.width, max(1, round(picture.height * (.25 if tall > 1.9 else .32 if tall > 1.2 else .6))))
+        # Centre on the hair and face, not on the whole body: an outstretched arm must not push the face aside.
+        columns = picture.getchannel('A').crop((0, 0, picture.width, side)).resize((picture.width, 1), Image.Resampling.BOX).tobytes()
+        weight = sum(columns) or 1
+        middle = sum(x * a for x, a in enumerate(columns)) / weight
+        left = min(max(0, round(middle - side / 2)), picture.width - side)
+        picture = picture.crop((left, 0, left + side, side))
+        picture.thumbnail((160, 160), Image.Resampling.LANCZOS)
+        cache.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_suffix('.' + secrets.token_hex(6) + '.tmp')
+        try:
+            picture.save(temporary, format='WEBP', quality=86, method=3)
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
     return target
 
 

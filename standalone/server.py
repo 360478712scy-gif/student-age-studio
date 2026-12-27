@@ -5,10 +5,12 @@ from storage_paths import game_cache, auxiliary_cache
 
 import argparse
 import base64
-import copy
+from plain import clone
+import gc
 import hashlib
 import hmac
 import io
+import itertools
 import json
 import mimetypes
 import math
@@ -36,22 +38,22 @@ sys.dont_write_bytecode = True
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import save_review
+import references
 import gameplay_features
 import original_mode
-from portraits import normalize_portrait, expression_status, native_cache_faces
-from platform_support import lock_file as lock_file_acquire, unlock_file, worker_command, process_options, reveal_file, replace_file, file_fingerprint
+from portraits import expression_status, native_cache_faces
+from platform_support import lock_file as lock_file_acquire, unlock_file, worker_command, process_options, quiet_command, reveal_file, replace_file, file_fingerprint, same_bundle
 from game_locator import GameLocations, settings_path, local_mod_candidates, preferred_mods_path, is_workshop_path
 from error_logs import ErrorLogs
 from startup import StartupPreparation
 from media_warmup import MediaWarmup
-from asset_labels import asset_name
 from record_ids import RecordIds
 from asset_catalog import AssetCatalog
 from social import SocialEditor
 from space import SpaceEditor
 from backups import ModBackups
 from mod_copy import excluded_entry, stable_copy
-from condition_library import ConditionLibrary, UserConditionPresets, named_entries
+from condition_library import UserConditionPresets, named_entries
 import workshop_publish
 
 try:
@@ -66,6 +68,7 @@ TABLES = {
 }
 TALK_FIELDS = {"nextTalk", "nextTalk2", "talkId", "talkId2", "startTalks", "finishTalk", "failTalk", "startTalk", "winTalk", "loseTalk", "talk"}
 MAX_JSON = 96 * 1024 * 1024
+ADDITIVE = {'/api/bench-new', '/api/bench-talk-new', '/api/bench-link', '/api/bench-dialogue', '/api/image-import', '/api/audio-import', '/api/manifest-cover', '/api/video-library-import', '/api/video-settings', '/api/goals-save', '/api/asset-catalog-import'}
 MAX_IMAGE = 24 * 1024 * 1024
 # Positive-only cache for audio converter lookups (negatives re-resolve).
 _afconvert_path = None
@@ -101,6 +104,14 @@ def json_bytes(value):
 
 def compatible_json(text):
     """Match the game's Newtonsoft comment/trailing-comma syntax without touching strings."""
+    try:
+        json.loads(text, strict=False)
+        return text  # plain JSON has nothing to strip, and looking for it costs many times a parse
+    except (ValueError, RecursionError):
+        return strip_json(text)
+
+
+def strip_json(text):
     strings = r'"(?:\\.|[^"\\])*"'
     text = re.sub(strings + r'|//[^\r\n]*|/\*[\s\S]*?\*/',
                   lambda match: match[0] if match[0].startswith('"') else re.sub(r'[^\r\n]', ' ', match[0]), text)
@@ -109,7 +120,7 @@ def compatible_json(text):
 
 def load_compatible_json(text):
     """Recover only missing separators before an explicit field on a new line."""
-    text = compatible_json(text)
+    text = strip_json(text)
     field = re.compile(r'"(?:\\.|[^"\\])*"[ \t\r\n]*:')
     # Re-decoding establishes that the preceding value is complete. Bound the
     # retries and total input scanned so a damaged large file cannot loop forever.
@@ -149,7 +160,7 @@ def _json_line_col(text, pos):
     return line, col
 
 
-def analyze_json_text(text, repair=False, max_fixes=64):
+def analyze_json_text(text, repair=False, max_fixes=64, keep=None):
     """Locate syntax errors in the user's own text and optionally repair the safe ones.
 
     Comments and trailing commas are accepted like the game's Json.NET reader.
@@ -157,18 +168,26 @@ def analyze_json_text(text, repair=False, max_fixes=64):
     every character position, and the repair inserts commas without moving lines.
     Only a missing separator before a field name, or before an object/array that
     starts on its own line, is repaired; nothing is guessed for other errors.
+    keep: a list that receives the parsed value, for callers that would parse the same text again.
     """
     text = str(text or "")
     if text.startswith("\ufeff"):
         text = text[1:]
-    work = compatible_json(text)
+    decoder = lambda value: json.loads(value, strict=False, parse_constant=lambda v: (_ for _ in ()).throw(ValueError(v)))
+    try:
+        value = decoder(text)
+        if keep is not None:
+            keep.append(value)
+        return {"valid": True, "errors": [], "fixes": [], **({"text": text} if repair else {})}
+    except (ValueError, RecursionError):
+        pass
+    work = strip_json(text)
     field = re.compile(r'"(?:\\.|[^"\\])*"[ \t\r\n]*:')
     errors, fixes, inserts = [], [], []
     # Same shape as load_compatible_json: small documents keep the full repair
     # budget, while a damaged huge file cannot hold the lock for dozens of
     # full re-parses.
     budget = min(max_fixes, 4 * MAX_JSON // max(1, len(text))) if repair else 0
-    decoder = lambda value: json.loads(value, strict=False, parse_constant=lambda v: (_ for _ in ()).throw(ValueError(v)))
     for attempt in range(budget + 1):
         try:
             decoder(work)
@@ -213,10 +232,50 @@ def analyze_json_text(text, repair=False, max_fixes=64):
     return result
 
 
-def read_json(path, fallback=None):
+damaged_notes = {}  # the editor's own files beside a mod that could not be read: {path: the state that was kept}
+
+
+def _note_damaged(path, fallback):
+    """The editor's notes beside a mod (order of the lines, storylines, sounds …) never keep it closed or stop a save.
+    A damaged file counts as empty; a copy is kept where neither publishing nor the next save touches it."""
+    try:
+        stamp = (path.stat().st_mtime_ns, path.stat().st_size)
+        if damaged_notes.get(str(path)) != stamp:
+            data = path.read_bytes()
+            kept = path.parent / 'Backups/damaged' / (hashlib.sha256(data).hexdigest()[:10] + '-' + path.name)
+            if not kept.exists():
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                kept.write_bytes(data)
+            damaged_notes[str(path)] = stamp
+    except OSError:
+        damaged_notes.setdefault(str(path), None)
+    return clone(fallback)
+
+
+def read_json(path, fallback=None, sound=None):
+    """sound: what else must hold for a file of the editor's own to count as whole.
+    The record of changes to the original game stays strict: without it they could not be taken back."""
+    own = path.parent.name == 'StudentAgeStudio' and isinstance(fallback, dict) and path.name != 'original-edits.json'
+    try:
+        value = _read_json(path, fallback)
+    except ApiError as error:
+        if own and error.code == 'invalid_request': return _note_damaged(path, fallback)
+        raise
+    if own:
+        if not isinstance(value, dict) or sound and not sound(value): return _note_damaged(path, fallback)
+        if damaged_notes: damaged_notes.pop(str(path), None)
+    return value
+
+
+def sound_index(value):
+    """Whether the record of imported sounds has the shape everything that reads it expects."""
+    return isinstance(value.get('previews'), dict) and all(isinstance(row, dict) for row in value['previews'].values())
+
+
+def _read_json(path, fallback=None):
     try:
         try: path.stat()
-        except FileNotFoundError: return copy.deepcopy(fallback)
+        except FileNotFoundError: return clone(fallback)
         # Json.NET-written mods may contain literal control characters inside dialogue strings.
         text = ''
         text = path.read_text(encoding="utf-8-sig")
@@ -292,7 +351,7 @@ def valid_id(value):
     if isinstance(value, bool):
         return False
     if isinstance(value, str):
-        return bool(re.fullmatch(r"[1-9][0-9]{0,9}", value)) and int(value) <= 2147483647
+        return 0 < len(value) <= 10 and value.isascii() and value.isdigit() and value[0] != '0' and int(value) <= 2147483647
     return isinstance(value, int) and 0 < value <= 2147483647
 
 
@@ -328,7 +387,7 @@ def strip_premise_commands(value, pairs):
 def reconcile_premises(state, previous, maps, original):
     """Remove deleted named definitions and their commands in one transaction."""
     old = previous.get('premises', {})
-    incoming = state.setdefault('premises', copy.deepcopy(old))
+    incoming = state.setdefault('premises', clone(old))
     if not isinstance(old, dict) or not isinstance(incoming, dict): raise ApiError('前提列表格式无效。')
     # No named definitions or pending removals means there is nothing to reconcile.
     if not old and not incoming and not previous.get('deletedPremisePairs'):
@@ -532,7 +591,6 @@ class StudioStore:
         self.extra_mods = [Path(path).expanduser().resolve() for path in extra_mods if not is_workshop_path(path, self.workshop)]
         self.lock = threading.RLock()
         self.backups = ModBackups(self, sys.modules[__name__], backup_root)
-        self.conditions = ConditionLibrary(self, sys.modules[__name__])
         self._catalog_stamp = None
         self._core_catalog_source = None
         self._catalog_cache = {}
@@ -540,10 +598,14 @@ class StudioStore:
         # the catalog at once; one load at a time keeps the memory peak single.
         self._catalog_lock = threading.RLock()
         self._read_context = threading.local()
+        self.watching = threading.local()  # .step: the assistant's tool call this thread is carrying out, see assistant_changes
         self._revision_cache = {}
+        self._revision_seen = {}
         self._revision_file_digests = {}
         self._portrait_person_cache = {}
+        self._reference_plans = {}
         self._workshop_tables = {}
+        self._features = None
         self.asset_catalog = AssetCatalog(self, sys.modules[__name__], asset_settings_path or os.environ.get('STUDIO_ASSET_FOLDER_SETTINGS'))
         self._orphan_cleanup_done = set()
         self._project_paths = {}
@@ -683,7 +745,7 @@ class StudioStore:
                 if writable and project.readonly:
                     raise ApiError('订阅模组只能浏览；请复制为本地副本后编辑。', 403, 'read_only')
                 return original_mode.view_project(project)
-        raise ApiError('找不到这个模组，请刷新列表或检查游戏目录。', 404, 'not_found')
+        raise ApiError('未找到该模组，请刷新列表或检查模组文件夹。', 404, 'not_found')
 
     def cfg_files(self, project):
         folder = safe_path(project.path, "Cfgs/zh-cn")
@@ -741,6 +803,12 @@ class StudioStore:
     def catalog_paths(self):
         root = game_cache(self.game)
         return root, [root / "game-catalog.json", root / "asset-map.json", root / "audio-map.json"]
+
+    def table_stamp(self):
+        """Changes when the original tables change. Extracted pictures and sounds do not count."""
+        root, paths = self.catalog_paths()
+        return tuple((str(path), path.stat().st_mtime_ns, path.stat().st_size) for path in paths[:1]
+                     if path.is_file() and inside(path, root))
 
     def catalog_stamp(self):
         root, paths = self.catalog_paths()
@@ -814,6 +882,8 @@ class StudioStore:
                     merged[key] = list(dict.fromkeys((merged.get(key) or []) + value))
                 else:
                     merged[key] = value
+        if merged.get("schemas"):  # read from the game some time ago: this version may know a field better
+            merged["schemas"] = {**merged["schemas"], **gameplay_features.PACKED}
         if "PaperCfg" not in merged.get("tables", {}):
             from paper_ui import base_papers
             merged.setdefault("tables", {})["PaperCfg"] = base_papers(self.game)
@@ -836,36 +906,11 @@ class StudioStore:
             rows = tables.get(table, tables.get(table + ".json"))
             if isinstance(rows, dict):
                 return rows
-        if table in (*gameplay_features.NAMES, *gameplay_features.LOOKUPS):
+        if table in (*gameplay_features.NAMES, *gameplay_features.LOOKUPS, *gameplay_features.EXTRA):
             return gameplay_features.original_rows(self.game, table)
         alias = next((key for key, filename in TABLES.items() if filename == table + ".json"), None)
         rows = catalog.get(alias, {}) if alias else {}
         return rows if isinstance(rows, dict) else {}
-
-    def portrait_person(self, project, role):
-        """Read one avatar's person row; stat on every request, parse only on change."""
-        with self.lock:
-            path = safe_path(project.path, 'Cfgs/zh-cn/PersonCfg.json')
-            try:
-                identity = file_fingerprint(path)
-            except FileNotFoundError:
-                self._portrait_person_cache.pop(str(path), None)
-                return copy.deepcopy(self.catalog_rows('PersonCfg').get(role, {}))
-            cached = self._portrait_person_cache.get(str(path))
-            if cached is None or cached[0] != identity:
-                rows = read_json(path, {})
-                if not isinstance(rows, dict): raise ApiError('人物表格式无效。', 422)
-                if file_fingerprint(path) != identity:
-                    raise ApiError('读取时人物配置发生变化，请重试。', 409, 'conflict')
-                size = path.stat().st_size
-                cached = (identity, rows, size)
-                self._portrait_person_cache.pop(str(path), None)
-                if size <= 16*1024*1024:
-                    self._portrait_person_cache[str(path)] = cached
-                    while len(self._portrait_person_cache) > 8 or sum(v[2] for v in self._portrait_person_cache.values()) > 16*1024*1024:
-                        del self._portrait_person_cache[next(iter(self._portrait_person_cache))]
-            rows = cached[1]
-            return copy.deepcopy(rows[role] if role in rows else self.catalog_rows('PersonCfg').get(role, {}))
 
     def api_romance(self, project):
         data = read_json(safe_path(project.path,'StudentAgeStudio/character-romance.json'), {})
@@ -876,7 +921,7 @@ class StudioStore:
         paths = [path for relative,path in self.json_document_files(project).items() if relative != 'manifest.json']
         paths += [project.path / "manifest.json", project.path / "StudentAgeStudio/deleted-talks.json",
                   project.path / "StudentAgeStudio/editor-state.json", project.path / "StudentAgeStudio/audio-cues.json",
-                  project.path / "StudentAgeStudio/original-edits.json", project.path / "StudentAgeStudio/social-state.json", project.path / "StudentAgeStudio/character-outfits.json", project.path / "StudentAgeStudio/character-romance.json", project.path / "StudentAgeStudio/space-layouts.json", project.path / "StudentAgeStudio/plugins.json", project.path / "EC2BUnofficialPatch/CustomMinigamecfg.json"]
+                  project.path / "StudentAgeStudio/original-edits.json", project.path / "StudentAgeStudio/social-state.json", project.path / "StudentAgeStudio/switch-names.json", project.path / "StudentAgeStudio/event-folders.json", project.path / "StudentAgeStudio/event-notes.json", project.path / "StudentAgeStudio/outlines.json", project.path / "StudentAgeStudio/character-outfits.json", project.path / "StudentAgeStudio/character-romance.json", project.path / "StudentAgeStudio/space-layouts.json", project.path / "StudentAgeStudio/plugins.json", project.path / "EC2BUnofficialPatch/CustomMinigamecfg.json"]
         audio_config = project.path / 'BetterAudio/BetterAudio.json'
         if audio_config.exists(): paths.append(audio_config)
         audio_imports = project.path / 'StudentAgeStudio/audio-imports.json'
@@ -886,7 +931,72 @@ class StudioStore:
             if config.exists(): paths.append(config)
         return paths
 
-    def revision(self, project):
+    # Folders whose JSON files count for the revision, besides everything below Cfgs.
+    REVISION_FOLDERS = ('', 'StudentAgeStudio', 'BetterAudio', 'EC2BUnofficialPatch', 'ScreenVideo', 'EC2BUnofficialPatch/ScreenVideo')
+
+    def _revision_listing(self, project):
+        """Names, sizes and times of those files, from a handful of folder listings instead of a dozen questions per file."""
+        base, out = str(project.path), []
+
+        def take(entry):
+            state = entry.stat(follow_symlinks=False)
+            out.append((entry.path, state.st_size, state.st_mtime_ns, state.st_ctime_ns, state.st_ino))
+
+        def walk(folder):
+            with os.scandir(folder) as found:
+                for entry in found:
+                    if entry.is_symlink(): out.append((entry.path, -1, 0, 0, 0))
+                    elif entry.is_dir(follow_symlinks=False): walk(entry.path)
+                    elif entry.name.lower().endswith('.json'): take(entry)
+        try: walk(os.path.join(base, 'Cfgs'))
+        except FileNotFoundError: pass
+        for name in self.REVISION_FOLDERS:
+            try:
+                with os.scandir(os.path.join(base, name) if name else base) as found:
+                    for entry in found:
+                        if entry.name.lower().endswith('.json') and entry.is_file(): take(entry)
+            except (FileNotFoundError, NotADirectoryError): pass
+        try:
+            state = os.stat(game_cache(self.game) / 'game-catalog.json')
+            out.append(('', state.st_size, state.st_mtime_ns, state.st_ctime_ns, state.st_ino))
+        except FileNotFoundError: pass
+        out.sort()
+        return tuple(out)
+
+    def revision(self, project, exact=False):
+        """What the mod's configuration looks like now, as one token.
+
+        Pages ask for it dozens of times. When the folder listings are the same as at the last full check, that
+        check's answer still holds. Writing always checks in full. Windows listings do not show a change of the same
+        size whose time was put back, so there the full check is also repeated every few seconds."""
+        key = str(project.path)
+        try: listing = self._revision_listing(project)
+        except OSError: listing = None
+        seen = self._revision_seen.get(key)
+        if not exact and listing is not None and seen and seen[0] == listing and (os.name != 'nt' or time.monotonic() - seen[2] < 3):
+            return seen[1]
+        value = self._revision_checked(project)
+        if listing is not None:
+            if len(self._revision_seen) >= 64: self._revision_seen.pop(next(iter(self._revision_seen)), None)
+            self._revision_seen[key] = (listing, value, time.monotonic())
+        return value
+
+    def _revision_checked(self, project):
+        """Another program writing at this very moment is over in a few milliseconds: look again."""
+        for wait in (.03, .1, .3, None):
+            try:
+                return self._revision_now(project)
+            except ApiError as error:
+                if wait is None or error.code != 'conflict': raise
+                time.sleep(wait)
+
+    def trail(self, reset=False):
+        """[(project, revision before, revision after)] of what this request has written so far."""
+        context = self.talk_segments.request_context
+        if reset or not hasattr(context, 'trail'): context.trail = []
+        return context.trail
+
+    def _revision_now(self, project):
         # Revision tokens are opaque. Hash per-file digests so changing one JSON
         # never rereads unrelated files; fingerprints are still fresh on every call.
         with self.lock:
@@ -938,7 +1048,8 @@ class StudioStore:
                 raise ApiError('检查时模组发生变化，请重试。', 409, 'conflict')
             return revision
 
-    def load(self, project_id, original_events=()):
+    def load(self, project_id, original_events=(), parsed=None):
+        """parsed: tables the caller has just read from the very files of this revision."""
         with self.lock:
             project = self.project(project_id)
             revision = self.revision(project)
@@ -947,7 +1058,7 @@ class StudioStore:
                       "catalogAvailable": bool(catalog), "warnings": [], "unreadableTables": {}}
             for name, filename in TABLES.items():
                 try:
-                    local = read_json(safe_path(project.path, "Cfgs/zh-cn/" + filename), {})
+                    local = parsed[name] if parsed and name in parsed else read_json(safe_path(project.path, "Cfgs/zh-cn/" + filename), {})
                     local, mismatches = normalize_loaded_map(local, filename)
                 except ApiError as error:
                     if error.status not in (400, 422) or error.code != 'invalid_request': raise
@@ -960,7 +1071,7 @@ class StudioStore:
                 inherited = self.catalog_rows(filename[:-5], catalog) if project.original_mode else catalog.get(name, {})
                 if not isinstance(inherited, dict):
                     inherited = {}
-                merged = copy.deepcopy(inherited)
+                merged = clone(inherited)
                 merged.update(local)
                 if project.original_mode: merged = original_mode.visible_rows(self, project, filename[:-5], local, result["warnings"])
                 result[name] = merged
@@ -993,13 +1104,15 @@ class StudioStore:
             pending_folders = getattr(self, '_branch_folder_reconciliation', {})
             if dropped_folders:
                 if len(pending_folders) >= 64 and project.id not in pending_folders: pending_folders.pop(next(iter(pending_folders)))
-                pending_folders[project.id] = (revision, copy.deepcopy(folders), branch_warning(dropped_folders))
+                pending_folders[project.id] = (revision, clone(folders), branch_warning(dropped_folders))
             else: pending_folders.pop(project.id, None)
             self._branch_folder_reconciliation = pending_folders
+            import save_all
+            result['saves'] = save_all.saves(editor_state) if isinstance(editor_state, dict) else []
             result["protagonistGender"] = 2 if isinstance(editor_state,dict) and editor_state.get("protagonistGender")==2 else 1
             grades=editor_state.get("eventGrades", {}) if isinstance(editor_state,dict) else {}
             result["eventGrades"]={str(k):v for k,v in grades.items() if type(v) is int and v in (0,1)} if isinstance(grades,dict) else {}
-            result["branchFolders"] = copy.deepcopy(folders)
+            result["branchFolders"] = clone(folders)
             from event_ownership import ownership
             previous_owners = editor_state.get('talkOwners', {})
             self.validate_talk_owners(previous_owners)
@@ -1007,12 +1120,14 @@ class StudioStore:
             premises = editor_state.get("premises", {}) if isinstance(editor_state, dict) else {}
             if not isinstance(premises, dict):
                 raise ApiError("剧情前提记录格式无效，请先恢复编辑记录备份。")
-            result["premises"] = copy.deepcopy(premises)
+            result["premises"] = clone(premises)
             result["pinnedIds"] = self.clean_pinned(editor_state.get("pinnedIds") if isinstance(editor_state, dict) else None)
             result["goalImageIds"] = list(read_json(project.path/"StudentAgeStudio/goal-images.json", {}))
             result["audioCues"] = self.audio_cues(project, result["talks"])
             if revision != self.revision(project):
                 raise ApiError("读取时模组发生了变化，请重新打开。", 409, "conflict")
+            for path in [p for p in damaged_notes if project.path in Path(p).parents]:
+                result["warnings"].append("编辑记录 " + Path(path).name + " 已损坏，已按空内容打开；剧情与配置不受影响。原文件保存在 StudentAgeStudio/Backups/damaged。")
             return result
 
     def restore_original_event(self, payload):
@@ -1032,9 +1147,9 @@ class StudioStore:
             local_talks = read_json(project.path / 'Cfgs/zh-cn/TalkCfg.json', {})
             local_options = read_json(project.path / 'Cfgs/zh-cn/OptionCfg.json', {})
             events = read_json(project.path / 'Cfgs/zh-cn/EvtCfg.json', {})
-            events.setdefault(ident, {**copy.deepcopy(event), 'studioOverride': True})
+            events.setdefault(ident, {**clone(event), 'studioOverride': True})
             if not events[ident].get('talkId'):
-                events[ident]['talkId'] = copy.deepcopy(event.get('talkId', []))
+                events[ident]['talkId'] = clone(event.get('talkId', []))
             # Existing edits win. Only deletion-generated rows are replaced by originals.
             restored = {key: row for key, row in talks.items() if key in markers or key not in local_talks or local_talks[key] == inert_talk(key, [])}
             return self.save({'projectId': project.id, 'revision': payload['revision'], 'events': events,
@@ -1134,7 +1249,7 @@ class StudioStore:
             old = previous.get(key, {})
             if not isinstance(old, dict):
                 raise ApiError("已有剧情前提记录格式无效，请先恢复编辑记录备份。")
-            row = {**copy.deepcopy(old), **copy.deepcopy(item)}
+            row = {**clone(old), **clone(item)}
             talk = row.get("talkId")
             if talk is not None and (isinstance(talk, bool) or not isinstance(talk, int) or not valid_id(talk)):
                 raise ApiError("剧情前提绑定的对话编号无效，请重新添加前提。")
@@ -1203,69 +1318,6 @@ class StudioStore:
         if failures: result['unreadable'] = [f'{name}（{error.message}）' for name, error in failures.items()]
         return result
 
-    def create_catalog_premise(self, payload):
-        with self.lock:
-            proposed = self.propose_premise(payload)
-            project = self.project(payload.get('projectId'), writable=True)
-            relative = 'StudentAgeStudio/editor-state.json'
-            state = read_json(safe_path(project.path,relative), {})
-            premise = proposed['premise']
-            state.setdefault('premises', {})[str(premise['id'])] = premise
-            self.commit(project, {relative:json_bytes(state)}, proposed['revision'])
-            return {'premise':premise, 'previousRevision':proposed['revision'], 'revision':self.revision(project), 'projectId':project.id}
-
-    def propose_premise(self, payload):
-        with self.lock:
-            project = self.project(payload.get("projectId"), writable=True)
-            revision = self.revision(project)
-            if payload.get("revision") != revision:
-                raise ApiError("模组已发生变化，请重新载入后添加前提。", 409, "conflict")
-            maps, failures = self.readable_maps(project)
-            for name in ('TalkCfg.json', 'EvtCfg.json', 'OptionCfg.json'):
-                if name in failures: raise failures[name]
-            original = copy.deepcopy(maps)
-            if "events" in payload:
-                maps["EvtCfg.json"] = validate_map(payload["events"], "EvtCfg.json")
-            state = read_json(safe_path(project.path, "StudentAgeStudio/editor-state.json"), {})
-            if not isinstance(state, dict):
-                raise ApiError("编辑记录格式无效，请先恢复备份。")
-            catalog = self.catalog()
-            premises = self.normalize_premises(payload.get("premises", state.get("premises", {})), state.get("premises", {}), maps, original, catalog, project)
-            events = maps.get("EvtCfg.json", {})
-            event = payload.get("eventId")
-            if not isinstance(event, int) or not valid_id(event) or event > 16777215 or str(event) not in events:
-                event = next((int(key) for key in events if valid_id(key) and int(key) <= 16777215), None)
-            if event is None:
-                raise ApiError("请先在当前模组新建一个剧情，再添加前提。")
-            ident = max((int(key) for key in premises), default=0) + 1
-            names = {row["name"] for row in premises.values()}
-            name = payload.get("name", "")
-            if not isinstance(name, str):
-                raise ApiError("前提名称必须是文字。")
-            if not name.strip():
-                while "前提" + str(ident) in names:
-                    ident += 1
-            occupied = premise_pairs(original) | premise_pairs(maps) | premise_pairs(premises) | premise_pairs(catalog) | self.other_premise_pairs(project)
-            slot = 1000000
-            while (event, slot) in occupied and slot <= 16777215:
-                slot += 1
-            if 'slot' in payload:
-                slot = payload['slot']
-                if type(slot) is not int or not 0 <= slot <= 16777215:
-                    raise ApiError('前提编号须为 0 到 16777215 的整数。')
-                if (event, slot) in occupied: raise ApiError('该前提编号在本事件中已被占用。', 409)
-            proposed = {"id": ident, "name": name.strip() or "前提" + str(ident), "eventId": event, "slot": slot}
-            # A premise created on a dialogue line is the game's own "talk reached" check (3,3,<talk>).
-            if 'talkId' in payload:
-                talk = payload['talkId']
-                if type(talk) is not int or not valid_id(talk):
-                    raise ApiError('前提绑定的对话编号无效。')
-                proposed['talkId'] = talk
-            normalized = self.normalize_premises({**premises, str(ident): proposed}, state.get("premises", {}), maps, original, catalog, project)
-            if revision != self.revision(project):
-                raise ApiError("读取过程中模组已发生变化，请重新载入。", 409, "conflict")
-            return {"premise": normalized[str(ident)], "revision": revision}
-
     @property
     def export_root(self):
         return safe_path(self.game, "StudentAgeStudio/Exports")
@@ -1300,7 +1352,7 @@ class StudioStore:
             raise ApiError("导出文件名无效。")
         path = safe_path(self.export_root, name)
         if not path.is_file():
-            raise ApiError("找不到导出的文件。", 404)
+            raise ApiError("未找到导出的文件。", 404)
         return path
 
     def open_export(self, name):
@@ -1355,10 +1407,14 @@ class StudioStore:
                     candidate = self.talk_segments.generations.get(context.token)
                     if candidate and candidate.identity['path'] == str(project.path.resolve()):
                         generation = self.talk_segments.get(project.id, context.token)
+                before = self.revision(project)
+                # The window that asked for this write still holds the story as it is on disk: it stays in step.
+                known = bool(generation) and generation.story_fingerprints == self.talk_segments.story_fingerprints(project)
                 result = self._commit_unlocked(project, changes, expected_revision, allowed_record_ids=allowed_record_ids, raw=raw, _verified_text_only=_verified_text_only)
+                revision = self.revision(project)
+                self.trail().append((project.id, before, revision, [Path(name).stem for name in changes if name.startswith('Cfgs/')]))
                 if generation:
-                    revision = self.revision(project)
-                    if self.talk_segments.saved(project, generation.generation, revision):
+                    if self.talk_segments.saved(project, generation.generation, revision, story_saved=known):
                         context.advanced = (generation.generation, revision, generation.write_epoch)
                 return result
             finally:
@@ -1374,7 +1430,7 @@ class StudioStore:
         self.commit_warnings = []
         if project.readonly:
             raise ApiError("创意工坊模组为只读。", 403)
-        if expected_revision is not None and expected_revision != self.revision(project):
+        if expected_revision is not None and expected_revision != self.revision(project, exact=True):
             raise ApiError("模组已被游戏或另一个窗口修改，请重新载入后再保存。", 409, "conflict")
         if project.original_mode and not raw:
             changes = dict(changes)
@@ -1404,6 +1460,11 @@ class StudioStore:
             normalized[relative] = (path, data)
         if not normalized:
             return None
+        step = getattr(self.watching, 'step', None)
+        with step.write(project, {name: (path.read_bytes() if path.exists() else None, data) for name, (path, data) in normalized.items()}) if step else nullcontext():
+            return self._write_files(project, normalized, expected_revision)
+
+    def _write_files(self, project, normalized, expected_revision):
         stamp = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(5)
         backup = safe_path(project.path, "StudentAgeStudio/Backups/" + stamp)
         backup.mkdir(parents=True, exist_ok=False)
@@ -1426,7 +1487,7 @@ class StudioStore:
                 stages[relative] = stage
             journal = {"state": "prepared", "files": {key: value is not None for key, value in originals.items()}, "time": stamp}
             atomic_write(backup / "transaction.json", json_bytes(journal))
-            if expected_revision is not None and expected_revision != self.revision(project):
+            if expected_revision is not None and expected_revision != self.revision(project, exact=True):
                 raise ApiError("保存前模组发生了变化，请重新载入。", 409, "conflict")
             for relative, (path, _) in normalized.items():
                 # Also catch changes made by external editors after the original snapshot.
@@ -1462,6 +1523,7 @@ class StudioStore:
             try:
                 atomic_write(backup / 'transaction.json', json_bytes({'state':'rollback_failed' if rollback_errors else 'rolled_back', 'files':list(originals),'errors':rollback_errors}))
             except OSError: pass
+            if not rollback_errors: shutil.rmtree(backup, ignore_errors=True)  # nothing was changed, nothing to keep
             if rollback_errors:
                 raise ApiError('保存失败，部分文件未能恢复：' + '、'.join(name for name,_ in rollback_errors) + '。请保留并恢复磁盘快照：' + str(backup), 500, 'rollback_failed') from failure
             raise
@@ -1481,9 +1543,9 @@ class StudioStore:
             return {}
 
         def preserve_unknown(old, new):
-            result = copy.deepcopy(old) if isinstance(old, dict) else {}
+            result = clone(old) if isinstance(old, dict) else {}
             for key, value in new.items():
-                result[key] = preserve_unknown(result.get(key), value) if isinstance(value, dict) else copy.deepcopy(value)
+                result[key] = preserve_unknown(result.get(key), value) if isinstance(value, dict) else clone(value)
             return result
 
         def merged(table, maps):
@@ -1611,7 +1673,7 @@ class StudioStore:
             current, chain = member, set()
             while current in owners and current not in finished:
                 if current in chain:
-                    raise ApiError("对话夹不能包含自己的父对话，或形成循环归属。")
+                    raise ApiError("对话夹不能包含其所属的对话，也不能循环归属。")
                 chain.add(current)
                 current = owners[current]
             finished.update(chain)
@@ -1621,10 +1683,16 @@ class StudioStore:
         if not isinstance(value, dict) or any(not valid_id(t) or not isinstance(owners, list) or any(not valid_id(e) for e in owners) for t,owners in value.items()):
             raise ApiError('对话所属事件记录格式无效，请恢复编辑记录备份。')
 
-    def clean_orphan_dialogues(self, project_id):
-        # Event-less dialogue belongs to other native systems or the external
-        # dialogue workspace. Opening a project must never delete it.
-        return 0
+    def native_story_rows(self, payload):
+        """Which of these lines and options exist in the original game, so that restoring an event restores them too."""
+        project = self.project(payload.get('projectId'))
+        out = {}
+        for key, table in (('talks', 'TalkCfg'), ('options', 'OptionCfg')):
+            asked = [str(i) for i in payload.get(key) or [] if valid_id(i)][:20000]
+            local = read_json(safe_path(project.path, 'Cfgs/zh-cn/' + table + '.json'), {})
+            known = {**{i: 1 for i in asked if i in self.catalog_rows(table)}, **self.original_dialogue.rows(table, asked)}
+            out[key] = [int(i) for i in asked if i in known and i in local]
+        return out
 
     def renumber_rows(self, payload):
         """Rewrite the given rows for a client-computed TalkCfg/OptionCfg renumbering.
@@ -1661,12 +1729,13 @@ class StudioStore:
                 table = self.table_name(name)
                 if not isinstance(rows, dict) or any(not valid_id(k) or not isinstance(v, dict) for k, v in rows.items()):
                     raise ApiError(table + " 的行格式无效。")
-                revised = self.record_ids.rewrite(table, rows, mappings) if mappings else copy.deepcopy(rows)
+                revised = self.record_ids.rewrite(table, rows, mappings) if mappings else clone(rows)
                 if table in mappings:
                     mapping = mappings[table]
                     revised = {str(mapping.get(key, int(key))): {**row, "id": mapping.get(key, int(key))} for key, row in revised.items()}
                 tables[table] = revised
-            return {"tables": tables, "mappings": mappings, "conflicts": conflicts}
+            loose = [[name, self.record_ids.rewrite(self.table_name(name), {'0': row}, mappings)['0'] if mappings and isinstance(row, dict) else row] for name, row in payload.get('loose') or []]
+            return {"tables": tables, "mappings": mappings, "conflicts": conflicts, "loose": loose}
 
     def story_save_maps(self, project, payload):
         """Ordinary edits need story dependencies, not every unrelated mod table.
@@ -1892,13 +1961,13 @@ class StudioStore:
             expected = payload['revision']
             pending_folders = getattr(self, '_branch_folder_reconciliation', {}).get(project.id)
             if pending_folders and pending_folders[0] == expected and 'branchFolders' not in payload:
-                payload = {**payload, 'branchFolders': copy.deepcopy(pending_folders[1])}
+                payload = {**payload, 'branchFolders': clone(pending_folders[1])}
                 save_warnings.append(pending_folders[2])
             if 'talkGeneration' in payload:
                 self.talk_segments.get(project.id, payload['talkGeneration'])
                 if 'talks' in payload:
                     raise ApiError('分段会话只能显式增量提交对话，不能提交部分完整表。')
-            title_result = self._save_event_titles(project, payload)
+            title_result = self._save_event_titles(project, payload) if 'saveId' not in payload else None
             if title_result is not None:
                 title_result.setdefault('warnings', []).extend(save_warnings)
                 return title_result
@@ -1911,7 +1980,7 @@ class StudioStore:
                 from native_condition_migration import verified_text_saved as condition_text_saved
                 condition_text_saved(project, path, before, after, api)
             fast_result = None if needs_text_compile(project, payload, api) else save_text_records(
-                self, project, payload, api,
+                self, project, {k: v for k, v in payload.items() if k != 'complete'}, api,
                 on_verified=verified_text_markers)
             if fast_result is not None:
                 fast_result.setdefault('warnings', []).extend(save_warnings)
@@ -1921,6 +1990,8 @@ class StudioStore:
             payload = dict(payload)
             # A partial table must never enter the legacy missing-row deletion path.
             # Expand explicit deltas against this exact revision while holding the save lock.
+            restored = {str(k) for k, v in (payload.get('replacements') or {}).items() if v == 'native'} if isinstance(payload.get('replacements'), dict) else set()
+            if restored: payload['replacements'] = {k: v for k, v in payload['replacements'].items() if str(k) not in restored}
             if 'talkPatch' in payload:
                 patch = payload.pop('talkPatch')
                 if 'talks' in payload or not isinstance(patch, dict) or set(patch) != {'version', 'upsert', 'deleted'} or type(patch.get('version')) is not int or patch['version'] != 1:
@@ -1939,21 +2010,23 @@ class StudioStore:
                 for key in deleted: current.pop(str(key), None)
                 current.update(rows)
                 payload['talks'] = current
-                payload['deletedIds'] = list(dict.fromkeys([*payload.get('deletedIds', []), *deleted]))
+                payload['deletedIds'] = [v for v in dict.fromkeys([*payload.get('deletedIds', []), *deleted]) if str(v) not in restored]
             if project.original_mode:
                 for name, filename in TABLES.items():
                     if name in payload:
                         payload[name] = repair_map(payload[name], filename, allow_zero=True, warnings=save_warnings)
                         payload[name] = self.preserve_editing_rows(project, filename[:-5], payload[name])
+            unwritten = []
             for name, filename in TABLES.items():
                 if name in payload and filename in unreadable:
                     # A partially loaded project sends the unchanged reference
                     # map too. Never serialize that placeholder over a bad file.
-                    if payload[name] != catalog.get(name, {}): save_warnings.append(unreadable[filename].message + "。为避免覆盖损坏的文件，这张表的修改未写入。")
+                    if payload[name] != catalog.get(name, {}):
+                        save_warnings.append(unreadable[filename].message + "。为避免覆盖损坏的文件，这张表的修改未写入。"); unwritten.append(name)
                     del payload[name]
             premise_state = read_json(safe_path(project.path, 'StudentAgeStudio/editor-state.json'), {})
             simple_snapshot = self._simple_story_snapshot(project, payload, all_maps, premise_state)
-            original_maps = {name: dict(rows) for name, rows in all_maps.items()} if simple_snapshot else copy.deepcopy(all_maps)
+            original_maps = {name: dict(rows) for name, rows in all_maps.items()} if simple_snapshot else clone(all_maps)
             original_talks = original_maps.get("TalkCfg.json", {})
             catalog_talks = self.catalog_rows("TalkCfg", catalog)
             previous_options = set(all_maps.get("OptionCfg.json", {}))
@@ -1978,7 +2051,7 @@ class StudioStore:
                     if key in old and row == old[key] and not (filename == "TalkCfg.json" and row.get("roleName") == ""):
                         revised[key] = old[key]
                     else:
-                        revised[key] = {**old.get(key, {}), **copy.deepcopy(row)}
+                        revised[key] = clone(row) if payload.get('complete') else {**old.get(key, {}), **clone(row)}
                     if filename == "TalkCfg.json" and revised[key].get("roleName") == "":
                         revised[key]["roleName"] = None
                 all_maps[filename] = revised
@@ -2049,8 +2122,8 @@ class StudioStore:
                         remaining['studioGiftBindings']=[{**v,'index':int(v.get('index',0))-sum(i<int(v.get('index',0)) for i in slots)} if str(v.get('id'))==key else v for v in remaining['studioGiftBindings'] if str(v.get('id'))!=key or int(v.get('index',0)) not in slots]
                 for key,row in list(all_maps.get('InteractCfg.json', {}).items()):
                     if str(row.get('talkId')) in cascade_deleted: del all_maps['InteractCfg.json'][key]
-            reconciled_state = {} if simple_snapshot else copy.deepcopy(premise_state)
-            if 'premises' in payload: reconciled_state['premises'] = copy.deepcopy(payload['premises'])
+            reconciled_state = {} if simple_snapshot else clone(premise_state)
+            if 'premises' in payload: reconciled_state['premises'] = clone(payload['premises'])
             reconcile_premises(reconciled_state, premise_state, all_maps, original_maps)
             payload = {**payload, 'premises': reconciled_state.get('premises', {})}
             for filename, rows in all_maps.items():
@@ -2072,14 +2145,14 @@ class StudioStore:
             removed = set(str(ident) for ident in deleted) | cascade_deleted
             if "talks" in payload:
                 prior_markers = flat_deletions(read_json(project.path / "StudentAgeStudio/deleted-talks.json", {}))
-                undeclared = set(original_talks) - set(payload["talks"]) - removed - set(prior_markers)
+                undeclared = set(original_talks) - set(payload["talks"]) - removed - set(prior_markers) - restored
                 if undeclared:
                     sample = ", ".join(sorted(undeclared)[:5])
                     save_review.warn(ApiError, "对话表未提交 " + str(len(undeclared)) + " 行（例如 " + sample +
                                      "）。已保留磁盘上的这些对话，只写入已提交的修改。")
                     payload['talks'] = {**{key: original_talks[key] for key in undeclared}, **payload['talks']}
                     all_maps.setdefault('TalkCfg.json', {}).update({key: original_talks[key] for key in undeclared})
-                removed.update(set(original_talks) - set(payload["talks"]) - set(prior_markers))
+                removed.update(set(original_talks) - set(payload["talks"]) - set(prior_markers) - restored)
                 if payload.get("_fullCatalogTable") == "TalkCfg" or isinstance(catalog.get("talks"), dict):
                     removed.update(set(catalog_talks) - set(payload["talks"]))
             if unreadable and (removed or ('options' in payload and previous_options - set(payload['options']))):
@@ -2090,7 +2163,7 @@ class StudioStore:
                 save_warnings.append("对话替换关系格式无效，已忽略。"); replacements = {}
             prior_deleted = read_json(safe_path(project.path, "StudentAgeStudio/deleted-talks.json"), {})
             prior_redirects = flat_deletions(prior_deleted)
-            redirects = copy.deepcopy(prior_redirects)
+            redirects = {k: v for k, v in clone(prior_redirects).items() if k not in restored}
             # Existing native redirect overrides must survive even before a base-game catalog is exported.
             native_tombstones = set(prior_redirects).intersection(original_talks)
             for key in removed:
@@ -2171,6 +2244,8 @@ class StudioStore:
             removed_options = set()
             if "options" in payload or cascade_deleted:
                 removed_options = previous_options - set(all_maps.get("OptionCfg.json", {}))
+                # An original option that is no longer overridden is simply the original again.
+                if removed_options: removed_options -= set(self.original_dialogue.rows('OptionCfg', sorted(removed_options))) | set(self.catalog_rows('OptionCfg', catalog))
                 for row in all_maps.get("TalkCfg.json", {}).values():
                     if isinstance(row, dict) and isinstance(row.get("option"), list):
                         old = row["option"]
@@ -2182,7 +2257,7 @@ class StudioStore:
             if "audioCues" in payload or redirects or id_mappings or any(prior_cues.get(k) for k in ('bgm', 'sfx', 'nativeAudio', 'upAudio')) and any(k in payload for k in ('talks', 'events', 'options')):
                 import up_audio
                 previous_audio = up_audio.remap(prior_cues, id_mappings.get('TalkCfg', {}))
-                incoming_cues = copy.deepcopy(payload.get("audioCues", previous_audio))
+                incoming_cues = clone(payload.get("audioCues", previous_audio))
                 deleted_talks = set(redirects)
                 if isinstance(incoming_cues, dict) and isinstance(incoming_cues.get("sfx", {}), dict) and isinstance(incoming_cues.get("bgm", []), list):
                     incoming_cues["sfx"] = {key: value for key, value in incoming_cues.get("sfx", {}).items() if key not in deleted_talks}
@@ -2208,7 +2283,7 @@ class StudioStore:
             state = dict(premise_state) if simple_snapshot else read_json(safe_path(project.path, "StudentAgeStudio/editor-state.json"), {})
             if not isinstance(state, dict):
                 save_warnings.append("编辑记录格式无效，已重建。"); state = {}
-            old_state = dict(state) if simple_snapshot else copy.deepcopy(state)
+            old_state = dict(state) if simple_snapshot else clone(state)
             if 'externalDialogueFolders' in payload:
                 from external_dialogues import folders as external_folders
                 external_owners=ownership({**self.catalog_rows('EvtCfg',catalog), **all_maps.get('EvtCfg.json',{})}, {**self.catalog_rows('TalkCfg',catalog), **all_maps.get('TalkCfg.json',{})}, all_maps.get('OptionCfg.json',{}), state.get('branchFolders',{}), state.get('talkOwners',{}), band=set(all_maps.get('EvtCfg.json', {})))
@@ -2221,7 +2296,7 @@ class StudioStore:
                     external_ids=payload['externalDialogueIds']
                     if not isinstance(external_ids,list) or any(type(i)!=int or str(i) not in external_rows for i in external_ids):
                         external_notes.append('事件外对话归属尚未完成，已保留草稿。')
-                    state['externalDialogueIds']=copy.deepcopy(external_ids)
+                    state['externalDialogueIds']=clone(external_ids)
                 from external_usages import apply_draft as apply_external_uses
                 state['externalDialogueFolders'], usage_notes = apply_external_uses(self,project,groups,previous_external,all_maps,touched,sys.modules[__name__],normalized_external_entries)
                 external_notes.extend(usage_notes); save_warnings.extend(external_notes)
@@ -2230,7 +2305,7 @@ class StudioStore:
             if simple_snapshot and 'externalDialogueFolders' in state:
                 # Gift binding sync edits nested folder metadata in place. Keep
                 # old_state independent so a metadata-only unbind is committed.
-                state['externalDialogueFolders'] = copy.deepcopy(state['externalDialogueFolders'])
+                state['externalDialogueFolders'] = clone(state['externalDialogueFolders'])
             stored_external = state.get('externalDialogueFolders', {})
             safe_external = isinstance(stored_external, dict) and all(isinstance(f, dict) and isinstance(f.get('talkIds', []), list) and isinstance(f.get('uses', []), list) and all(isinstance(u, dict) for u in f.get('uses', [])) for f in stored_external.values())
             if safe_external and not ('externalDialogueFolders' in payload and external_notes):
@@ -2250,7 +2325,7 @@ class StudioStore:
                 if not isinstance(value, dict) or any(not str(role).isdigit() or not isinstance(enabled, bool) for role, enabled in value.items()):
                     save_warnings.append('对话 ' + str(ident) + ' 的人物高光设置无效，已清除。')
                     if simple_snapshot:
-                        row = copy.deepcopy(row); all_maps['TalkCfg.json'][ident] = row
+                        row = clone(row); all_maps['TalkCfg.json'][ident] = row
                     row["studioLighting"] = {}; touched.add("TalkCfg.json"); value = {}
                 # The current speaker cannot be dimmed, including by old editor metadata.
                 # Game/third-party mods use null for narration as well as [].
@@ -2259,11 +2334,11 @@ class StudioStore:
                 canonical = {role: enabled for role, enabled in value.items() if enabled or str(role) not in speakers}
                 if canonical != value:
                     if simple_snapshot:
-                        row = copy.deepcopy(row); all_maps['TalkCfg.json'][ident] = row
+                        row = clone(row); all_maps['TalkCfg.json'][ident] = row
                     row["studioLighting"] = canonical
                     touched.add("TalkCfg.json")
                 if canonical:
-                    lighting[ident] = copy.deepcopy(canonical)
+                    lighting[ident] = clone(canonical)
             if lighting or "lighting" in state:
                 state["lighting"] = lighting
             # The old "deleted premise slots" ledger is no longer kept: it never expired and turned into spurious errors.
@@ -2335,6 +2410,9 @@ class StudioStore:
                     all_maps["TalkCfg.json"] = ordered_map
                     touched.add("TalkCfg.json")
                 state["order"] = order
+            if payload.get('saveId') or id_mappings:
+                import save_all
+                save_all.log_save(state, payload.get('saveId'), id_mappings)
             if state != old_state:
                 changes["StudentAgeStudio/editor-state.json"] = json_bytes(state)
             # Story actions have no native references into these space settings.
@@ -2347,6 +2425,11 @@ class StudioStore:
                 raise ApiError('剧情保存意外涉及空间设置，已取消本次写入并保留草稿：' +
                                '、'.join(sorted(unexpected)), 409, 'save_scope')
             changes.update({"Cfgs/zh-cn/" + filename: json_bytes(all_maps[filename]) for filename in touched})
+            if id_mappings:  # chapters of an outline and romance rules name events and options as well
+                try:
+                    changes.update(self.record_ids.editor_changes(project, id_mappings, ('outlines.json', 'character-romance.json')))
+                except (ApiError, TypeError, ValueError, AttributeError):
+                    save_warnings.append('剧情大纲或恋爱条件的文件格式无效，其中的引用未同步整理后的编号。')
             backup = self.commit(project, changes, expected)
             revision = self.revision(project)
             # Advance the memo only if the actual sources match exactly what the
@@ -2362,7 +2445,7 @@ class StudioStore:
             generation_advanced = self.talk_segments.saved(project, payload.get('talkGeneration'), revision, story_saved=True) if 'talkGeneration' in payload else None
             return {"ok": True, "revision": revision, "backup": backup, "repairedIds": list(redirects),
                     **({'talkGenerationAdvanced': generation_advanced} if generation_advanced is not None else {}),
-                    "branchFolders": folders, "premises": premises, "talkOwners": state["talkOwners"],
+                    "branchFolders": folders, "premises": premises, "talkOwners": state["talkOwners"], "unwritten": unwritten,
                     "warnings": [error.message + '。此次保存保留了此文件的原始内容。' for error in unreadable.values()] + save_warnings + list(getattr(self, 'commit_warnings', []))}
 
     def create(self, name):
@@ -2459,13 +2542,13 @@ class StudioStore:
     def table_schema(self, name, rows=None):
         catalog = self.catalog()
         schemas = catalog.get("schemas", catalog.get("tableSchemas", {}))
-        schema = schemas.get(name, {}) if isinstance(schemas, dict) else {}
-        schema = copy.deepcopy(schema) if isinstance(schema, dict) else {}
+        schema = schemas.get(name) if isinstance(schemas, dict) else None
+        schema = clone(schema) if isinstance(schema, dict) and schema else clone(gameplay_features.PACKED.get(name) or {})  # known without the game as well
         # Ending tables carry the game's playing rules (stage/type choices), newer than an older extracted catalog.
         if name in ('MinigameCfg', 'MinigameActionCfg', 'LovePhotoboothCfg', 'NegotiationChatCfg', 'EndingPartCfg', 'EndingOptionCfg') or name == 'GiftEvtCfg' and not schema:
-            schema = copy.deepcopy(json.loads((Path(__file__).parent / 'catalog-schema.json').read_text(encoding='utf-8'))['schemas'][name])
+            schema = clone(gameplay_features.PACKED[name])
         if name in gameplay_features.schemas():
-            schema = copy.deepcopy(gameplay_features.schemas()[name])
+            schema = clone(gameplay_features.schemas()[name])
         schema.setdefault("name", name)
         schema.setdefault("label", {"EvtCfg": "剧情事件", "TalkCfg": "对话", "OptionCfg": "对话选项", "PersonCfg": "人物",
                                      "ModFaceCfg": "人物表情", "BgCfg": "场景背景", "CGCfg": "CG 插画", "AudioCfg": "音频", "EndingPartCfg": "结局片段"}.get(name, name))
@@ -2505,97 +2588,74 @@ class StudioStore:
                 if key == 'next':field.pop('range', None)
         return schema
 
-    def workshop_features(self, tables):
-        definitions = read_json(Path(__file__).with_name("workshop-features.json"), [])
-        by_name = {row["name"]: row for row in tables}
-        result = []
-        for definition in definitions:
-            feature = copy.deepcopy(definition)
-            name = feature.get("primaryTable")
-            if name and feature.get("id") != "external-dialogues" and not by_name.get(name, {}).get("schema", {}).get("nativePage"):
-                continue
-            feature["localCount"] = sum(by_name.get(t, {}).get("localCount", 0) for t in ([name] if feature.get("id")=="idle-chats" else feature.get("tables", [])))
-            feature["tables"] = [table for table in feature.get("tables", []) if table in by_name]
-            result.append(feature)
-        known = {name for feature in result for name in feature.get("tables", [])}
-        for table in tables:
-            if not table["schema"].get("nativePage") or table["name"] in known:
-                continue
-            result.append({"id": table["name"], "label": table["label"], "description": "编辑当前模组的内容", "tables": [table["name"]],
-                           "primaryTable": table["name"], "entry": {"kind": "table", "table": table["name"]}, "previewKind": "summary",
-                           "group": "其他功能", "createLabel": "添加", "native": True, "localCount": table["localCount"]})
+    def _table_title(self, name):
+        """(label, category, order, has a page of its own) without building the whole field list."""
+        own = gameplay_features.schemas().get(name) or self.catalog().get("schemas", {}).get(name) or {}
+        plain = self.table_schema(name) if not own.get("label") or not own.get("category") else own
+        order = own.get("order", 9999)
+        return plain["label"], plain["category"], order if isinstance(order, (int, float)) else 9999, bool(own.get("nativePage"))
+
+    def feature_list(self):
+        """The pages this version of the game has something for, and the tables each of them edits."""
+        stamp = (self._catalog_stamp or ())[:1]
+        if self._features and self._features[0] == stamp: return self._features[1]
+        catalog, result = self.catalog(), []
+        names = {n.removesuffix(".json") for k in ("tables", "schemas", "tableSchemas") for n in (catalog.get(k) or {}) if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*Cfg(?:\.json)?", n)}
+        names |= {n[:-5] for n in TABLES.values()} | set(gameplay_features.NAMES)
+        own = {name for name in names if self._table_title(name)[3]}
+        blind = not catalog.get("schemas")  # without the game's data nothing is known about its version: offer every page
+        for entry in read_json(Path(__file__).with_name("workshop-features.json"), []):
+            name = entry.get("primaryTable")
+            if blind or not name or entry["id"] == "external-dialogues" or name in own:
+                result.append({"id": entry["id"], "label": entry.get("label"), "description": entry.get("description", ""), "primaryTable": name, "native": entry.get("native", True), "tables": [t for t in entry.get("tables", []) if blind or t in names]})
+        known = {t for entry in result for t in entry["tables"]}
+        result += [{"id": n, "label": self._table_title(n)[0], "description": "", "primaryTable": n, "native": True, "tables": [n]} for n in sorted(own - known)]
+        self._features = (stamp, result)
         return result
 
     def workshop_info(self, project_id):
+        """What every page needs to know when a mod is opened. The list of all tables is asked for on its own."""
         with self.lock, self.catalog_scope():
             project = self.project(project_id)
             self.active_project_id = project.id
-            catalog = self.catalog()
-            files = self.cfg_files(project)
-            names = {filename[:-5] for filename in files if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*Cfg\.json", filename)}
-            names.update(filename[:-5] for filename in TABLES.values())
-            names.update(gameplay_features.NAMES)
-            for source in (catalog.get("tables", {}), catalog.get("schemas", {}), catalog.get("tableSchemas", {})):
-                if isinstance(source, dict):
-                    names.update(name.removesuffix(".json") for name in source if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*Cfg(?:\.json)?", name))
-            result, warnings_list = [], []
-            for name in names:
-                inherited = self.catalog_rows(name, catalog)
-                source = files.get(name + '.json')
-                identity = (file_fingerprint(source) if source else None, self._catalog_stamp, project.readonly)
-                cache_key = (str(project.path), name)
-                cached = self._workshop_tables.get(cache_key) if not project.original_mode else None
-                if cached and cached[0] == identity:
-                    entry = copy.deepcopy(cached[1]); result.append(entry)
-                    if entry.get('error'): warnings_list.append(entry['error'])
-                    continue
-                error_message = None
-                try:
-                    local = read_json(files[name + ".json"], {}) if name + ".json" in files else {}
-                    if not isinstance(local, dict): raise ApiError(name + " 配置不是编号表。", 422)
-                except ApiError as error:
-                    local, error_message = {}, error.message
-                    warnings_list.append(error.message)
-                schema = self.table_schema(name, local or inherited)
-                result.append({"name": name, "file": name + ".json", "label": schema["label"], "category": schema["category"],
-                               "order": schema.get("order", 9999), "count": len(set(local) | set(inherited)), "localCount": len(set(inherited) | (set(local) & set(original_mode._tolerant(self, project, warnings_list).get(name, [])))) if project.original_mode else len(local),
-                               "hasLocal": name + ".json" in files, "hasCatalog": bool(inherited), "readOnly": project.readonly,
-                               "schema": schema, "fields": schema["fields"], **({'error': error_message} if error_message else {})})
-                if not project.original_mode and (file_fingerprint(source) if source else None) == identity[0]:
-                    self._workshop_tables[cache_key] = (identity, copy.deepcopy(result[-1]))
-                    while len(self._workshop_tables) > 512: del self._workshop_tables[next(iter(self._workshop_tables))]
-            result.sort(key=lambda entry: (entry["order"] if isinstance(entry["order"], (int, float)) else 9999, entry["category"], entry["name"]))
-            resolution = catalog.get("referenceResolution")
-            if not isinstance(resolution, list) or len(resolution) != 2 or any(not isinstance(value, (int, float)) or value <= 0 for value in resolution):
-                resolution = [2560, 1440]
-            commands = self.command_catalog(project_id)["commands"]
             import plugin_mode
-            _, _, plugin_ids = plugin_mode.references(project,sys.modules[__name__])
-            return {"pluginEditing": plugin_mode.editing(project), "allPluginGameIds":plugin_mode.game_ids(project,sys.modules[__name__]), "pluginGameIds": plugin_ids, "project": project.public(), "revision": self.revision(project), "tables": result,
-                    "features": self.workshop_features(result), "warnings": warnings_list,
-                    "supported": [entry["name"] for entry in result], "catalogAvailable": bool(catalog.get("schemas")),
-                    "operations": catalog.get("operations", []), "commands": commands,
-                    "referenceResolution": resolution}
+            self.catalog()
+            return {"project": project.public(), "revision": self.revision(project), "pluginEditing": plugin_mode.editing(project), "features": self.feature_list()}
 
-    def premise_state(self, project_id):
-        """Effect/condition menus only need named premises, not a full story load."""
-        with self.lock:
-            project = self.project(project_id)
-            revision = self.revision(project)
-            state = read_json(safe_path(project.path, 'StudentAgeStudio/editor-state.json'), {})
-            if not isinstance(state, dict) or not isinstance(state.get('premises', {}), dict):
-                raise ApiError('剧情前提记录格式无效，请先恢复编辑记录备份。', 422)
-            result = {'projectId': project.id, 'revision': revision, 'premises': state.get('premises', {})}
-            if self.revision(project) != revision:
-                raise ApiError('读取时模组发生变化，请重试。', 409, 'conflict')
-            return result
+    def workshop_tables(self, project_id):
+        """Every table of the game and of the mod with its name and number of rows."""
+        with self.lock, self.catalog_scope():
+            project, catalog = self.project(project_id), self.catalog()
+            files = self.cfg_files(project)
+            names = {n[:-5] for n in files if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*Cfg\.json", n)} | {n[:-5] for n in TABLES.values()} | set(gameplay_features.NAMES)
+            names |= {n.removesuffix(".json") for k in ("tables", "schemas", "tableSchemas") for n in (catalog.get(k) or {}) if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*Cfg(?:\.json)?", n)}
+            result = []
+            for name in names:
+                source = files.get(name + ".json")
+                identity = (file_fingerprint(source) if source else None, (self._catalog_stamp or ())[:1])
+                cached = self._workshop_tables.get((str(project.path), name)) if not project.original_mode else None
+                if not cached or cached[0] != identity:
+                    inherited, broken = self.catalog_rows(name, catalog), False
+                    try:
+                        local = read_json(source, {}) if source else {}
+                        if not isinstance(local, dict): raise ApiError(name + " 配置不是编号表。", 422)
+                    except ApiError: local, broken = {}, True
+                    mine = set(inherited) | set(local) & set(original_mode._tolerant(self, project, []).get(name, [])) if project.original_mode else set(local)
+                    label, category, order, _ = self._table_title(name)
+                    cached = (identity, {"name": name, "label": label, "category": category, "order": order, "count": len(set(local) | set(inherited)), "localCount": len(mine), "hasLocal": bool(source), **({"broken": True} if broken else {})})
+                    if not project.original_mode:
+                        self._workshop_tables[(str(project.path), name)] = cached
+                        while len(self._workshop_tables) > 1024: del self._workshop_tables[next(iter(self._workshop_tables))]
+                result.append(dict(cached[1]))
+            result.sort(key=lambda entry: (entry.pop("order"), entry["category"], entry["name"]))
+            return {"tables": result}
 
     def command_catalog(self, project_id):
         """Read command definitions without enumerating every game configuration table."""
         with self.lock, self.catalog_scope():
             project = self.project(project_id)
             catalog = self.catalog()
-            commands = copy.deepcopy(catalog.get("commands", {}))
+            commands = clone(catalog.get("commands", {}))
             def signature(row):
                 return json.dumps([len(row.get("template", [])), {key: float(value) if isinstance(value, (int, float)) else value for key, value in row.get("match", {}).items()}], sort_keys=True)
             for kind in ("condition", "effect"):
@@ -2626,40 +2686,6 @@ class StudioStore:
                                                'match': dict(enumerate(row)), 'parameters': []})
             return {"commands": commands}
 
-    def command_references(self, project_id, requested, loaded=()):
-        """One consistent read for picker references, without editable-table copies."""
-        if len(requested)>128:raise ApiError("引用表过多。")
-        names=tuple(sorted({self.table_name(name) for name in requested}))
-        with self.lock, self.catalog_scope():
-            project=self.project(project_id)
-            revision=self.revision(project)
-            cache=getattr(self, '_command_reference_cache', None)
-            if cache is None:cache=self._command_reference_cache={}
-            loaded=frozenset(loaded)&{'PersonCfg','EvtCfg','OptionCfg','TalkCfg'}
-            if project.original_mode:loaded=frozenset()
-            key=(str(project.path),project.original_mode,names,tuple(sorted(loaded)))
-            cached=cache.get(key)
-            if cached and cached['revision']==revision:return cached
-            result={'revision':revision,'tables':{},'errors':{}}
-            for name in names:
-                try:
-                    if name in loaded:
-                        # The browser overlays its current draft. Still retain all original references.
-                        rows=copy.deepcopy(self.catalog_rows(name))
-                        if name=='TalkCfg':
-                            for ident in flat_deletions(read_json(project.path/'StudentAgeStudio/deleted-talks.json',{})):rows.pop(ident,None)
-                        result['tables'][name]={'rows':rows,'localIds':[]}
-                    else:result['tables'][name]=self.table(project_id,name,_reference_revision=revision)
-                except ApiError as error:result['errors'][name]=str(error)
-            if self.revision(project)!=revision:
-                raise ApiError("读取时模组发生变化，请重试。",409,"conflict")
-            # Failed reads can recover on retry; never retain them. Bound retained data.
-            cache.pop(key,None)
-            if not result['errors'] and len(json.dumps(result,ensure_ascii=False))<=4*1024*1024:
-                cache[key]=result
-                while len(cache)>4:cache.pop(next(iter(cache)))
-            return result
-
     def table(self, project_id, requested, *, _reference_revision=None):
         with self.lock:
             project = self.project(project_id)
@@ -2681,7 +2707,7 @@ class StudioStore:
                         row["id"] = int(key)
                         warnings_list.append(name + " #" + key + " 已在编辑副本中按表键修复编号。")
             validate_map(local, name, allow_zero=True)
-            rows = copy.deepcopy(inherited)
+            rows = dict(inherited) if _reference_revision is not None else clone(inherited)  # references are only read
             rows.update(local)
             if project.original_mode: rows = original_mode.visible_rows(self, project, name, local, warnings_list)
             if name == "TalkCfg":
@@ -2695,10 +2721,10 @@ class StudioStore:
                 if name == "PersonCfg":
                     for ident in read_json(project.path/"StudentAgeStudio/goal-images.json", {}):rows.pop(ident,None)
                 return {"rows":plugin_mode.visible(project,sys.modules[__name__],name,rows),"localIds":local_ids}
-            local_rows = copy.deepcopy(rows) if project.original_mode else {key: copy.deepcopy(rows[key]) for key in local if key in rows}
+            local_rows = clone(rows) if project.original_mode else {key: clone(rows[key]) for key in local if key in rows}
             if name == "PersonCfg":
                 for ident in read_json(project.path/"StudentAgeStudio/goal-images.json", {}): rows.pop(ident, None)
-            return {"project": project.public(), "name": name, "rows": plugin_mode.visible(project,sys.modules[__name__],name,rows), "referenceRows": plugin_mode.visible(project,sys.modules[__name__],name,copy.deepcopy(inherited)), "localRows": local_rows, "localIds": list(local_rows), "schema": self.table_schema(name, rows), "revision": revision, "warnings": warnings_list}
+            return {"project": project.public(), "name": name, "rows": plugin_mode.visible(project,sys.modules[__name__],name,rows), "referenceRows": plugin_mode.visible(project,sys.modules[__name__],name,clone(inherited)), "localRows": local_rows, "localIds": list(local_rows), "schema": self.table_schema(name, rows), "revision": revision, "warnings": warnings_list}
 
     def validate_fields(self, name, rows, previous):
         # Work in progress is saveable; these editors do not gate on completeness.
@@ -2750,7 +2776,7 @@ class StudioStore:
                         raise ApiError(name + " 编号 " + key + " 的 " + str(field.get("label", prop)) + " 数据类型不正确。" + ("班级请填写数字编号，例如三班填 3。" if name == "PersonGrowCfg" and prop == "className" else ""))
 
 
-    def deletion_references(self, project, target, removed, proposed, proposed_maps=None):
+    def deletion_references(self, project, target, removed, proposed, proposed_maps=None, limit=12):
         """Return source locations using native range metadata plus non-scalar cinematic references."""
         if not removed:
             return []
@@ -2759,19 +2785,26 @@ class StudioStore:
         sources = set(filename[:-5] for filename in local_files)
         if isinstance(catalog.get("schemas"), dict):
             sources.update(catalog["schemas"])
-        explicit = {"PersonCfg": {"TalkCfg": {"roleIds"}, "EvtCfg": {"npc"}, "IntentCfg": {"npc"}, "KZoneContentCfg": {"role"}, "KZoneCommentCfg": {"roles"}, "KZoneProfileCfg": {"id"}},
-                    "BgCfg": {"TalkCfg": {"bg"}, "BgCfg": {"gaozhongUrl"}},
-                    "AudioCfg": {"TalkCfg": {"audio", "vocals"}, "BgCfg": {"audio"}, "PersonCfg": {"clickAudio"}},
-                    "EvtCfg": {"OptionCfg": {"nextEvtId"}, "ActionEvtCfg": {"evts"}},
-                    "IntentCfg": {"IntentCfg": {"before"}},
-                    "TalkCfg": {"IntentCfg": {"finishTalk", "failTalk"}}}
-        event_templates = []
-        if target in ("EvtCfg", "IntentCfg", "PhoneMsgCfg"):
-            for kind in ("condition", "effect"):
-                event_templates.extend(catalog.get("commands", {}).get(kind, []))
-                event_templates.extend(read_json(Path(__file__).with_name(kind + "-templates.json"), []))
-            event_templates = [template for template in event_templates if any(p.get("range", {}).get("table") == target for p in template.get("parameters", []))]
+        sources.update(name.removesuffix(".json") for name in proposed_maps or ())
+        extra = self.record_ids.orders()
         results = []
+        gone = {int(k) for k in map(str, removed) if re.fullmatch(r"-?\d+", k) and str(int(k)) == k}
+        ordered = target in references.commanded(extra)
+
+        def contains(value):
+            if type(value) in (int, float):
+                return value in gone
+            return type(value) is list and any(contains(item) for item in value)
+
+        def commanded(kind, rows):
+            for row in rows if type(rows) is list else ():
+                # Most of them do not hold the number at all, so ask what a number stands for only when it is there.
+                if type(row) is not list or not any(type(v) in (int, float) and abs(v) < 1e15 and int(v) in gone for v in row):
+                    continue
+                for place, table in references.named(kind, row, extra[kind].get(row[0], ()) if isinstance(row[0], (int, float)) else ()):
+                    if table == target and type(row[place]) in (int, float) and int(row[place]) in gone:
+                        return True
+            return False
         if target == "AudioCfg" and removed:
             cues = self.audio_cues(project)
             for ident, entries in (cues.get("sfx", {}).items() if isinstance(cues.get("sfx", {}), dict) else []):
@@ -2781,78 +2814,63 @@ class StudioStore:
             for group in cues.get("bgm", []) if isinstance(cues.get("bgm", []), list) else []:
                 if isinstance(group, dict) and str(group.get("audioId")) in removed:
                     results.append("背景音乐范围 " + str(group.get("id", "")))
-        def contains(value):
-            if isinstance(value, int) and not isinstance(value, bool):
-                return str(value) in removed
-            if isinstance(value, list):
-                return any(contains(item) for item in value)
-            return False
-        for source in sources:
+        stamp = self.table_stamp()
+        for source in sorted(sources):  # the first dozen is reported: always the same dozen
             if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*Cfg", source):
                 continue
-            rows = copy.deepcopy(self.catalog_rows(source, catalog))
-            local = (proposed_maps.get(source + ".json", {}) if proposed_maps is not None
+            direct, pairs, orders, screened = self._reference_plan(stamp, source, target)
+            if not ordered: orders = ()
+            if not (direct or pairs or orders or screened):
+                continue
+            base = self.catalog_rows(source, catalog)  # only searched, never edited
+            local = proposed if source == target else (proposed_maps.get(source + ".json", {}) if proposed_maps is not None
                      else read_json(local_files[source + ".json"], {}) if source + ".json" in local_files else {})
-            if isinstance(local, dict):
-                rows.update(local)
-            if source == target:
-                rows = {**self.catalog_rows(source, catalog), **proposed}
-            fields = set(explicit.get(target, {}).get(source, set()))
-            tuple_fields = []
-            for field in self.table_schema(source).get("fields", []):
-                bounds = field.get("range", {}) if isinstance(field, dict) else {}
-                reference = bounds.get("table") if isinstance(bounds, dict) else None
-                if reference and str(reference).split(".")[-1] == target:
-                    fields.add(field["name"])
-                for item in field.get("itemFields", []):
-                    if item.get("range", {}).get("table") == target:
-                        tuple_fields.append((field["name"], item["index"]))
-            for ident, row in rows.items():
+            if not isinstance(local, dict): local = {}
+            for ident, row in itertools.chain(((k, local.get(k, r)) for k, r in base.items()), ((k, r) for k, r in local.items() if k not in base) if base else local.items()):
                 if not isinstance(row, dict):
                     continue
-                for field in fields:
-                    if contains(row.get(field)):
+                for field, fixed in direct:
+                    value = row.get(field)
+                    if value and contains(value) and (fixed or target in (references.points(source, field, row) or ([target] if fixed is None else []))):
                         results.append(source + " #" + str(ident) + " · " + field)
-                for field, index in tuple_fields:
-                    if any(isinstance(pair, list) and len(pair) > index and isinstance(pair[index], (int, float)) and str(int(pair[index])) in removed for pair in row.get(field, []) or []):
+                for field, places in pairs:
+                    value = row.get(field)
+                    if value and any(isinstance(pair, list) and any(len(pair) > n and contains(pair[n]) for n in places) for pair in (value if isinstance(value, list) else [])):
                         results.append(source + " #" + str(ident) + " · " + field)
-                if event_templates:
-                    for field, commands in row.items():
-                        if not isinstance(commands, list):
-                            continue
-                        for command in commands:
-                            if not isinstance(command, list):
-                                continue
-                            for template in event_templates:
-                                if len(command) != len(template.get("template", [])):
-                                    continue
-                                try:
-                                    matches = all(float(command[int(index)]) == float(value) for index, value in template.get("match", {}).items())
-                                    referenced = matches and any(p.get("range", {}).get("table") == target and str(int(command[p["index"]])) in removed for p in template.get("parameters", []))
-                                except (ValueError, TypeError, IndexError, KeyError):
-                                    referenced = False
-                                if referenced:
-                                    results.append(source + " #" + str(ident) + " · " + field)
-                                    break
-                if source == "TalkCfg" and target == "PersonCfg":
-                    if any(isinstance(command, list) and command and contains(command[0]) for command in row.get("roles") or []):
-                        results.append(source + " #" + str(ident) + " · roles")
-                if source == "KZoneContentCfg" and target == "PersonCfg":
-                    if any(isinstance(like, list) and like and contains(like[0]) for like in row.get("thumbs") or []):
-                        results.append(source + " #" + str(ident) + " · thumbs")
-                if source == "TalkCfg" and target == "CGCfg":
-                    effect = row.get("screenEffect") or []
-                    if isinstance(effect, list) and len(effect) >= 2 and effect[0] == 4015 and contains(effect[1]):
-                        results.append(source + " #" + str(ident) + " · screenEffect")
-                if len(results) >= 12:
+                for field, kind in orders:
+                    value = row.get(field)
+                    if value and commanded(kind, value):
+                        results.append(source + " #" + str(ident) + " · " + field)
+                if screened and row.get("screenEffect") and any(table == target and contains(row["screenEffect"][n]) for n, table in references.screen(row["screenEffect"])):
+                    results.append(source + " #" + str(ident) + " · screenEffect")
+                if len(results) >= limit:
                     return results
         return results
+
+    def _reference_plan(self, stamp, source, target):
+        """Where a row of `source` can name a record of `target`: (fields, lists of small lists, conditions and effects, whether
+        its screen effect counts). A field is fixed unless what it points at depends on the row; None: the row may leave it open."""
+        found = self._reference_plans.get((stamp, source, target))
+        if found is None:
+            if len(self._reference_plans) > 20000: self._reference_plans.clear()
+            fields = [f for f in self.table_schema(source).get("fields", []) if isinstance(f, dict) and f.get("name")]
+            orders = references.commands(fields)
+            pairs = {f["name"]: places for f in fields for places in [[place for place, table in references.PAIRS.get(source, {}).get(f["name"], ()) if table == target] + [item["index"] for item in f.get("itemFields") or [] if target in references.tables((item.get("range") or {}).get("table"))]] if places}
+            declared = [f["name"] for f in fields if f["name"] not in orders and f["name"] not in pairs and target in references.tables((f.get("range") or {}).get("table"))]
+            direct = []
+            for field in dict.fromkeys([*references.POINTS.get(source, {}), *declared]):
+                if source == "EvtCfg" and field == "npc":  # a person, an item or a state, depending on the kind of the event
+                    direct.append((field, None if field in declared else False))
+                elif target in (references.points(source, field) or ([target] if field in declared else [])):
+                    direct.append((field, True))
+            found = self._reference_plans[(stamp, source, target)] = (direct, list(pairs.items()), list(orders.items()), source == "TalkCfg")
+        return found
 
     def workshop_person_faces(self, project, incoming, previous, removed):
         """Let an edited static portrait replace only its existing default-expression override."""
         relative = "Cfgs/zh-cn/ModFaceCfg.json"
         local = read_json(safe_path(project.path, relative), {})
-        revised = copy.deepcopy(local)
+        revised = clone(local)
         all_faces = {**self.catalog_rows("ModFaceCfg"), **local}
         for ident, row in incoming.items():
             before = previous.get(ident, {})
@@ -2866,7 +2884,7 @@ class StudioStore:
                 face_id = str(int(ident) * 1000)
                 if current == old_url or face_id not in all_faces:
                     continue
-                face = copy.deepcopy(revised.get(face_id, all_faces[face_id]))
+                face = clone(revised.get(face_id, all_faces[face_id]))
                 if face.get(icon_field):
                     face[icon_field] = ""
                     revised[face_id] = face
@@ -2881,7 +2899,7 @@ class StudioStore:
             return read_json(safe_path(project.path, "Cfgs/zh-cn/" + table + ".json"), {})
         people = {**self.catalog_rows("PersonCfg"), **local("PersonCfg")}
         post_local, comment_local = local("KZoneContentCfg"), local("KZoneCommentCfg")
-        post_revised = copy.deepcopy(post_local)
+        post_revised = clone(post_local)
         promoted = {}
         if name == "KZoneCommentCfg" and removed:
             for ident in removed:
@@ -2944,12 +2962,12 @@ class StudioStore:
                 parent = str(row.get("parent", 0))
                 if parent != "0":
                     if parent not in incoming:
-                        incoming[parent] = copy.deepcopy(comments[parent])
+                        incoming[parent] = clone(comments[parent])
                     owner = incoming[parent]
                 else:
                     post_id = str(int(ident) // 100)
                     if post_id not in post_revised:
-                        post_revised[post_id] = copy.deepcopy(posts[post_id])
+                        post_revised[post_id] = clone(posts[post_id])
                     owner = post_revised[post_id]
                 links = owner.get("comments") or []
                 if not isinstance(links, list) or not isinstance(owner.get('options') or [], list):
@@ -3011,7 +3029,7 @@ class StudioStore:
                 # Omitted vanilla records were never part of the editing list. Removing a local
                 # override restores its vanilla row; only missing custom IDs are actual deletions.
                 removed = set(old) - set(incoming) - set(inherited)
-                social_incoming = copy.deepcopy(incoming) if name in {'KZoneContentCfg', 'KZoneCommentCfg'} else incoming
+                social_incoming = clone(incoming) if name in {'KZoneContentCfg', 'KZoneCommentCfg'} else incoming
                 try:
                     linked_changes = self.workshop_social_changes(project, name, social_incoming, previous, removed)
                 except DraftConfigurationError as error:
@@ -3023,7 +3041,7 @@ class StudioStore:
                 references = [] if name == "KZoneCommentCfg" else self.deletion_references(project, name, removed, proposed)
                 if references:
                     save_review.warn(ApiError, "以下位置仍引用被删除的内容，保存后这些关联可能失效：" + "；".join(references), 409, "referenced")
-                revised = {key: {**old.get(key, {}), **copy.deepcopy(row)} for key, row in incoming.items()}
+                revised = {key: {**old.get(key, {}), **clone(row)} for key, row in incoming.items()}
                 changes = {"Cfgs/zh-cn/" + name + ".json": json_bytes(revised)}
                 changes.update(linked_changes)
                 if name == "PersonCfg":
@@ -3062,83 +3080,9 @@ class StudioStore:
             for key, row in incoming.items():
                 if key not in old and inherited.get(key) == row:
                     continue
-                revised[key] = {**old.get(key, {}), **copy.deepcopy(row)}
+                revised[key] = {**old.get(key, {}), **clone(row)}
             backup = self.commit(project, {"Cfgs/zh-cn/" + name + ".json": json_bytes(revised)}, revision)
             return {"ok": True, "revision": self.revision(project), "backup": backup, "warnings": condition_notes + list(getattr(self, 'commit_warnings', []))}
-
-    def warehouse_save(self, payload):
-        """Commit the warehouse's related native tables in one backed-up transaction."""
-        with self.lock, self.catalog_scope():
-            project = self.project(payload.get("projectId"), writable=True)
-            revision = self.revision(project)
-            save_review.revision(payload, revision, ApiError, '模组已变化，请重新载入仓库。')
-            incoming = payload.get("tables")
-            if not isinstance(incoming, dict) or set(incoming) != {"ItemCfg", "BookCfg", "ShopCfg"}:
-                raise ApiError("仓库配置不完整。")
-            incoming = dict(incoming); condition_notes = []
-            for name, rows in incoming.items():
-                incoming[name], notes = native_submission_rows(rows, name)
-                condition_notes.extend(notes)
-            selected = {name + '.json' for name in incoming}
-            maps, unreadable = self.readable_maps(project, selected)
-            if payload.get('migrations') or any(not isinstance(rows, dict) or set(maps.get(name + '.json', {})) - set(rows) for name, rows in incoming.items()):
-                maps, unreadable = self.readable_maps(project)
-            original = copy.deepcopy(maps)
-            changes = {}
-            for name, values in incoming.items():
-                filename = name + ".json"
-                if filename in unreadable:
-                    raise unreadable[filename]
-                old = maps.get(filename, {})
-                inherited = self.catalog_rows(name)
-                rows = validate_map(values, name, allow_zero="0" in old or "0" in inherited)
-                rows = self.preserve_editing_rows(project, name, rows)
-                self.validate_fields(name, rows, {**inherited, **old})
-                maps[filename] = rows
-            mappings = {}
-            migrations = payload.get("migrations", [])
-            if not isinstance(migrations, list):
-                raise ApiError("物品类型迁移信息无效。")
-            if migrations and unreadable:
-                raise ApiError("有配置无法读取，暂时不能同步物品类型和引用。")
-            for move in migrations:
-                if not isinstance(move, dict) or move.get("fromTable") not in {"ItemCfg", "BookCfg"} or move.get("toTable") not in {"ItemCfg", "BookCfg"}:
-                    raise ApiError("物品类型迁移信息无效。")
-                before, after = str(move.get("oldId")), str(move.get("newId"))
-                if before not in original.get(move['fromTable'] + '.json', {}) or before in maps[move['fromTable'] + '.json'] or after not in maps[move['toTable'] + '.json']:
-                    raise ApiError("物品迁移的编号不匹配，请重新打开仓库。")
-                for table in ("ItemCfg", "BookCfg"):
-                    mappings.setdefault(table, {})[before] = int(after)
-                if before in maps['ShopCfg.json']:
-                    if after in maps['ShopCfg.json']:
-                        raise ApiError("新物品编号已有商品，无法替换。")
-                    product = maps[move['toTable'] + '.json'][after]
-                    row = maps['ShopCfg.json'].pop(before)
-                    maps['ShopCfg.json'][after] = {**row, 'id': int(after), 'type': 3 if move['toTable'] == 'BookCfg' else product.get('type', 1)}
-            if mappings:
-                for filename, rows in list(maps.items()):
-                    maps[filename] = self.record_ids.rewrite(filename[:-5], rows, mappings)
-                changes.update(self.record_ids.editor_changes(project, mappings))
-            for name in incoming:
-                filename = name + ".json"
-                inherited = self.catalog_rows(name)
-                removed = set(original.get(filename, {})) - set(maps[filename]) - set(inherited)
-                refs = self.deletion_references(project, name, removed, {**inherited, **maps[filename]}, maps)
-                if refs:
-                    save_review.warn(ApiError, "以下内容仍引用被删除的物品，保存后相关功能可能失效：" + "；".join(refs), 409, "referenced")
-                if maps[filename] != original.get(filename, {}):
-                    changes["Cfgs/zh-cn/" + filename] = json_bytes(maps[filename])
-            for filename, rows in maps.items():
-                if rows != original.get(filename, {}):
-                    changes['Cfgs/zh-cn/' + filename] = json_bytes(rows)
-            products = {**self.catalog_rows("ItemCfg"), **maps["ItemCfg.json"], **self.catalog_rows("BookCfg"), **maps["BookCfg.json"]}
-            for key, row in maps["ShopCfg.json"].items():
-                if key not in products and row != original.get("ShopCfg.json", {}).get(key):
-                    save_review.warn(ApiError, "商品需要选择已有物品或书籍。")
-            backup = self.commit(project, changes, revision) if changes else None
-            return {"ok": True, "revision": self.revision(project), "backup": backup,
-                    "tables": {n: self.editing_rows(project,n) for n in incoming},
-                    "warnings": condition_notes + list(getattr(self, 'commit_warnings', []))}
 
     def manifest(self, project_id):
         with self.lock:
@@ -3155,11 +3099,11 @@ class StudioStore:
             if not isinstance(incoming, dict):
                 raise ApiError("模组说明必须为对象。")
             def merge(old, new):
-                result = copy.deepcopy(old)
+                result = clone(old)
                 for key, value in new.items():
                     if key.lower().replace("_", "") in {"apikey", "authorization", "password", "secret", "accesstoken"}:
                         raise ApiError("模组说明不接受密钥或认证字段。")
-                    result[key] = merge(old.get(key, {}), value) if isinstance(value, dict) and isinstance(old.get(key, {}), dict) else copy.deepcopy(value)
+                    result[key] = merge(old.get(key, {}), value) if isinstance(value, dict) and isinstance(old.get(key, {}), dict) else clone(value)
                 return result
             revised = merge(original, incoming)
             old_meta = original.get("metadata") or {}
@@ -3204,19 +3148,10 @@ class StudioStore:
         if not isinstance(data, dict):
             # The raw valid-JSON draft remains on disk; consumers get a usable
             # empty view plus its original value, rather than losing the draft.
-            return {'version': 1, 'sfx': {}, 'bgm': [], 'unfinishedDraft': copy.deepcopy(data)}
+            return {'version': 1, 'sfx': {}, 'bgm': [], 'unfinishedDraft': clone(data)}
         from native_audio import reconcile
         return reconcile({"version": 1, "sfx": {}, "bgm": [], **data},
                          talks if talks is not None else read_json(safe_path(project.path, "Cfgs/zh-cn/TalkCfg.json"), {}))
-
-    def validate_audio_cues(self, data, all_maps, previous=None):
-        from audio_drafts import issues
-        result = {**copy.deepcopy(previous or {}), **copy.deepcopy(data)} if isinstance(data, dict) else copy.deepcopy(data)
-        audios = {**self.catalog_rows('AudioCfg'), **all_maps.get('AudioCfg.json', {})}
-        talks = set(all_maps.get('TalkCfg.json', {})) | set(self.catalog_rows('TalkCfg'))
-        talks.update(str(i) for i in self.catalog().get('baseTalkIds', []) if valid_id(i))
-        for issue in issues(result, audios, talks, valid_id): save_review.note(issue)
-        return result
 
     JSON_SOURCE_LIMIT = 16 * 1024 * 1024
 
@@ -3251,7 +3186,7 @@ class StudioStore:
         relative = str(payload.get("path") or "").replace("\\", "/")
         path = safe_path(project.path, relative)
         if not path.is_file() or path.suffix.lower() != ".json" or path.is_symlink():
-            raise ApiError("没有找到这个 JSON 文件。", 404)
+            raise ApiError("未找到该 JSON 文件。", 404)
         if path.stat().st_size > self.JSON_SOURCE_LIMIT:
             raise ApiError("文件超过 16 MB，请用外部编辑器打开。", 413)
         data = path.read_bytes()
@@ -3271,7 +3206,7 @@ class StudioStore:
             path = safe_path(project.path, relative)
             create = bool(payload.get("create")) and not path.exists() and bool(re.fullmatch(r"Cfgs/zh-cn/[A-Za-z][A-Za-z0-9_]*Cfg\.json", relative))
             if (not path.is_file() and not create) or path.suffix.lower() != ".json" or path.is_symlink():
-                raise ApiError("没有找到这个 JSON 文件。", 404)
+                raise ApiError("未找到该 JSON 文件。", 404)
             text = payload.get("text")
             if not isinstance(text, str) or len(text.encode("utf-8")) > self.JSON_SOURCE_LIMIT:
                 raise ApiError("文本无效或超过 16 MB。", 413)
@@ -3313,13 +3248,16 @@ class StudioStore:
         # One project and one catalog for the whole list: looking both up again for each of the hundreds of rows
         # cost ~90k disk lookups, which stalled the editor while the game cache was being written.
         with self.catalog_scope():
+            known = self.known_sounds(project)
             for ident, row in rows.items():
                 if not isinstance(row, dict): continue
                 resource = str(row.get("url") or "")
-                try:
-                    self.project_asset(project, resource); available = True
-                except ApiError:
-                    available = False
+                available = known(resource)
+                if available is None:
+                    try:
+                        self.project_asset(project, resource); available = True
+                    except ApiError:
+                        available = False
                 info = metadata.get(resource.replace("\\", "/").lower(), {})
                 preview_path = resource
                 preview = previews.get(ident) if ident in local else None
@@ -3335,14 +3273,30 @@ class StudioStore:
                             pass  # The game-compatible file remains usable if a preview was moved.
                 audios.append({"id": int(ident), "name": row.get("name") or resource or ("声音 " + ident), "type": row.get("type", 1),
                                "url": resource, "assetPath": preview_path, "available": available, "source": "local" if ident in local else "game",
-                               "volume": row.get("volumn") or 1, **info})
-        # AudioMgrEx.PlayBgm uses AudioCfg 4 outside an active game save.
-        # Resolve it from the original catalogue, even if a mod overrides ID 4.
-        default_bgm = self.catalog_rows("AudioCfg").get("4")
-        default_bgm = ({"id": 4, "name": default_bgm.get("name", "开学季"), "url": default_bgm.get("url"),
-                        "volume": default_bgm.get("volumn") or 1} if default_bgm and default_bgm.get("url") else None)
-        return {"files": sorted(files, key=lambda item: item["path"]), "audios": audios, "defaultBgm": default_bgm,
+                               "volume": row.get("volumn") or 1, "group": row.get("group") or [], "disable": row.get("disable") or 0, **info})
+        return {"files": sorted(files, key=lambda item: item["path"]), "audios": audios,
                 "audioCues": self.audio_cues(project), "revision": self.revision(project)}
+
+    def known_sounds(self, project):
+        """available(resource) from two folder listings: True or False, None when only a closer look can tell."""
+        names = self.catalog().get("audioMap", {})
+        names = names if isinstance(names, dict) else {}
+        def listed(folder):
+            try:
+                with os.scandir(folder) as entries: return {entry.name for entry in entries}
+            except OSError: return set()
+        have, tops = listed(game_cache(self.game) / 'audio-cache'), {name.casefold() for name in listed(project.path)}
+        def available(resource):
+            text = resource.replace("\\", "/")
+            if not text or text.lower().startswith('mods/'): return None
+            exported = names.get(text) or names.get(text.lower())
+            if exported:
+                folder, _, name = str(exported).replace("\\", "/").rpartition('/')
+                return name in have if folder.rsplit('/', 1)[-1] == 'audio-cache' else None
+            # Not extracted: only a file of the same name inside the mod could stand in for it.
+            first, slash, _ = text.partition('/')
+            return False if slash and first.casefold() not in tops and text not in self.catalog().get("assetMap", {}) and text.lower() not in self.catalog().get("assetMap", {}) else None
+        return available
 
     _audio_digests = {}
 
@@ -3459,9 +3413,8 @@ class StudioStore:
             except (ValueError, TypeError, UnicodeError) as error:
                 raise ApiError('音频预览记录无法读取，原文件已保留。', 422) from error
         else:
-            metadata = read_json(safe_path(project.path, metadata_path), {'version': 1, 'previews': {}})
-        if (not isinstance(metadata, dict) or not isinstance(metadata.get('previews'), dict)
-                or any(not isinstance(row, dict) for row in metadata['previews'].values())):
+            metadata = read_json(safe_path(project.path, metadata_path), {'version': 1, 'previews': {}}, sound_index)
+        if not isinstance(metadata, dict) or not sound_index(metadata):
             raise ApiError('音频预览记录无法读取，原文件已保留。', 422)
         relative = safe_path(project.path, relative).relative_to(project.path).as_posix()
         def identity(value):
@@ -3510,8 +3463,8 @@ class StudioStore:
         project = self.project(project_id)
         path = self.project_asset(project, requested)
         if thumbnail:
-            from headshots import preview_image
-            return preview_image(path, auxiliary_cache(self.asset_catalog.settings_path.parent, 'PreviewCache'))
+            from headshots import crop_face, preview_image
+            return (crop_face if thumbnail == 'face' else preview_image)(path, auxiliary_cache(self.asset_catalog.settings_path.parent, 'PreviewCache'))
         return path
 
     def mod_image_path(self, project, requested):
@@ -3572,94 +3525,6 @@ class StudioStore:
         if not path.is_file() or suffix not in {".png", ".jpg", ".jpeg", ".webp", ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac", ".mp4"} or path.stat().st_size > (512 if video else 256 if audio else 72) * 1024 * 1024:
             raise ApiError("图片不存在或格式不支持；游戏内置 Live2D 需要在游戏版预览。", 404)
         return path
-
-    def reuse_assets(self, project_id, kind):
-        project = self.project(project_id)
-        kind = 'portrait' if kind == 'person' else kind
-        if kind not in {'background', 'cg', 'portrait', 'audio'}: raise ApiError('素材类型无效。')
-        assets, warnings_list = [], []
-
-        def rows(name):
-            try:
-                value = read_json(safe_path(project.path, 'Cfgs/zh-cn/' + name + '.json'), {})
-                if not isinstance(value, dict): raise ApiError(name + ' 配置不是编号表。', 422)
-                return {str(key): row for key, row in value.items() if (valid_id(key) or key == '0') and isinstance(row, dict)}
-            except ApiError as error:
-                warnings_list.append(error.message); return {}
-
-        def label(value, fallback):
-            return display_name(next((v for v in value if isinstance(v, str) and v), None) if isinstance(value, list) else value, fallback)
-
-        def add(ident, name, resource, suffix='', **extra):
-            if not isinstance(resource, str) or not resource.strip(): return
-            item = {'assetId': kind + ':' + str(ident) + ':' + suffix, 'kind': kind, 'sourceId': int(ident),
-                    'name': name, 'assetPath': resource, 'available': True, **extra}
-            try:
-                path = self.project_asset(project, resource)
-                if kind == 'audio' and path.suffix.lower() not in {'.wav', '.mp3', '.ogg', '.flac', '.m4a', '.aac'}: raise ApiError('不是声音文件。')
-                if kind != 'audio' and path.suffix.lower() not in {'.png', '.jpg', '.jpeg', '.webp'}: raise ApiError('此资源不是可导入的静态图片。')
-            except ApiError as error:
-                item.update(available=False, message=error.message)
-            assets.append(item)
-
-        if kind in {'background', 'cg', 'audio'}:
-            table = {'background': 'BgCfg', 'cg': 'CGCfg', 'audio': 'AudioCfg'}[kind]
-            local = rows(table)
-            names = {**self.catalog_rows(table), **local}
-            for ident, row in local.items():
-                name = asset_name(row, kind, names)
-                resources = row.get('urls') if kind == 'cg' else [row.get('url')]
-                if isinstance(resources, str): resources = [resources]
-                for index, resource in enumerate(resources or []):
-                    add(ident, name + (' · ' + str(index + 1) if kind == 'cg' and len(resources) > 1 else ''), resource, str(index),
-                        sourceIndex=index, **({'type': row.get('type', 1)} if kind == 'audio' else {}))
-        else:
-            persons, faces = rows('PersonCfg'), rows('ModFaceCfg')
-            person_ids = set(persons) | {str(int(key) // 1000) for key in faces}
-            original = self.catalog_rows('PersonCfg')
-            for ident in sorted(person_ids, key=int):
-                row = persons.get(ident, original.get(ident, {}))
-                name = asset_name(row, 'portrait', original)
-                for grade, field, icon in ((1, 'url', 'icon_xx'), (2, 'url2', 'icon')):
-                    urls = row.get(field) or []
-                    if isinstance(urls, str): urls = [urls]
-                    variants = {(index, 0): value for index, value in enumerate(urls) if ident in persons}
-                    for face_id, face in faces.items():
-                        if int(face_id) // 1000 != int(ident): continue
-                        cloth, expression = (int(face_id) % 1000) // 100, int(face_id) % 100
-                        if face.get(icon): variants[(cloth, expression)] = face[icon]
-                    for (cloth, expression), resource in sorted(variants.items()):
-                        face = faces.get(str(int(ident) * 1000 + cloth * 100 + expression), {})
-                        face_name = label(face.get('name'), '默认表情' if expression == 0 else '表情 ' + str(expression))
-                        add(ident, name + ' · ' + ('小学' if grade == 1 else '中学') + ' · ' + face_name, resource,
-                            str(grade) + ':' + str(cloth) + ':' + str(expression), sourceGrade=grade, sourceCloth=cloth, sourceFace=expression,
-                            personName=name, faceName=face_name)
-        return {'project': project.public(), 'assets': assets, 'warnings': warnings_list}
-
-    def reuse_asset(self, payload):
-        with self.lock:
-            target = self.project(payload.get('projectId', payload.get('targetProjectId')), writable=True)
-            if payload.get('revision') != self.revision(target): raise ApiError('目标模组已变化，请保存并重新载入后再沿用素材。', 409, 'conflict')
-            source = self.project(payload.get('sourceProjectId'))
-            kind = 'portrait' if payload.get('kind') == 'person' else payload.get('kind')
-            choices = self.reuse_assets(source.id, kind)['assets']
-            chosen = next((row for row in choices if row['assetId'] == payload.get('assetId')), None)
-            if chosen is None: raise ApiError('源模组中已找不到这项素材，请刷新素材列表。', 404)
-            if not chosen['available']: raise ApiError(chosen.get('message') or '此素材无法读取。', 422)
-            path = self.project_asset(source, chosen['assetPath'])
-            name = display_name(payload.get('name'), chosen.get('personName', chosen['name']) if kind == 'portrait' else chosen['name'])
-            data = {'projectId': target.id, 'revision': payload['revision'], 'kind': kind, 'name': name,
-                    'fileName': path.name, 'data': base64.b64encode(path.read_bytes()).decode('ascii')}
-            if kind == 'audio':
-                data['type'] = chosen.get('type', 1)
-                result = self.audio_import(data)
-            else:
-                if kind == 'portrait':
-                    data.update(personId=payload.get('personId'), grade=payload.get('grade', chosen.get('sourceGrade', 1)),
-                                cloth=payload.get('cloth', chosen.get('sourceCloth', 0)), faceId=payload.get('faceId', chosen.get('sourceFace', 0)))
-                result = self.import_image(data)
-            result.update(kind=kind, name=name, sourceProjectId=source.id, sourceAssetId=chosen['assetId'])
-            return result
 
     def import_field_image(self, payload):
         """Import a real image without registering an unrelated character, background or CG."""
@@ -3767,7 +3632,7 @@ class StudioStore:
                 if not valid_id(face_id) and not (person_id == 0 and face_id == 0):
                     raise ApiError("人物编号过大，无法创建兼容的表情编号。")
                 inherited = catalog.get("persons", {}).get(str(person_id), {})
-                person = copy.deepcopy(persons.get(str(person_id), inherited))
+                person = clone(persons.get(str(person_id), inherited))
                 if not person:
                     gender = payload.get("gender", 2)
                     if isinstance(gender, bool) or gender not in (0, 1, 2): raise ApiError("人物性别无效。")
@@ -3788,7 +3653,7 @@ class StudioStore:
                 if not person.get(parm_field):
                     person[parm_field] = [0, 0, 1]
                 persons[str(person_id)] = person
-                face_row = copy.deepcopy(faces.get(str(face_id), catalog.get("faces", {}).get(str(face_id), {"id": face_id, "name": name, "icon": "", "icon_xx": "", "photobooth": None})))
+                face_row = clone(faces.get(str(face_id), catalog.get("faces", {}).get(str(face_id), {"id": face_id, "name": name, "icon": "", "icon_xx": "", "photobooth": None})))
                 face_row["icon_xx" if grade == 1 else "icon"] = resource_url
                 face_row["name"] = name
                 faces[str(face_id)] = face_row
@@ -4000,6 +3865,11 @@ class RequestWatchdog:
                 self.error_logs.stuck(entry['method'], entry['route'], entry['phase'], now - entry['since'], stack)
 
 
+def current_theme(saved):
+    """Follow the system unless the author picked night or day. The six earlier themes no longer exist."""
+    return saved if saved in ('night', 'day') else 'auto'
+
+
 class ResourceJobs:
     """Run the installed local bundle reader in a separate process, keeping the editing UI responsive."""
     def __init__(self, store, script):
@@ -4007,32 +3877,68 @@ class ResourceJobs:
         self.audio = self.script.name == "extract_audio_assets.py"
         self.lock = threading.Lock()
         self.state = {"status": "idle", "message": "可读取已安装游戏的原版素材。", "progress": None}
+        self.counts, self.on_done = None, None
+
+    def current(self):
+        """Whether everything was extracted from exactly these game files already. Only sizes and times are compared,
+        so a start without news does not have to run the worker at all."""
+        root, game = game_cache(self.store.game), self.store.game.resolve()
+        try:
+            saved = json.loads((root / ('audio-map.json' if self.audio else 'asset-map.json')).read_text(encoding='utf-8'))
+            tried = saved.get('audioTried' if self.audio else 'tried') or {}
+            if saved.get('audioFailures' if self.audio else 'failures') and not tried: return False
+            if self.audio:
+                if saved.get('scope') != 'portable-audio-v2': return False
+            else:
+                script = self.script.read_text(encoding='utf-8')
+                scope = re.search(r"^EXTRACTION_SCOPE = '([^']+)'", script, re.M)
+                kept = set(re.findall(r"'([^']+)'", (re.search(r'^KEPT_SCOPES = \{([^}]*)\}', script, re.M) or ['', ''])[1])) | ({scope[1]} if scope else set())
+                if saved.get('extractionScope') not in kept: return False
+            done, outputs, found = saved.get('audioBundles' if self.audio else 'bundles') or {}, saved.get('bundleOutputs') or {}, 0
+            have = {'assets/' + entry.name for entry in os.scandir(root / 'assets')} if not self.audio else set()
+            for folder in (game / 'StudentAge_Data/StreamingAssets/aa/StandaloneWindows64', game / 'DLC/StandaloneWindows64'):
+                for path in folder.rglob('*.bundle'):
+                    relative = str(path.relative_to(folder)).lower()
+                    if 'audios_assets_' not in path.name if self.audio else 'textures_assets_' not in relative and 'atlas_assets_' not in relative: continue
+                    key = str(path.relative_to(game))
+                    if same_bundle(tried.get(key), path): found += 1; continue  # read as far as it can be
+                    if not same_bundle(done.get(key), path): return False
+                    if not self.audio and (key not in outputs or not have.issuperset(outputs[key])): return False
+                    found += 1
+            return found > 0
+        except (OSError, ValueError, AttributeError, TypeError):
+            return False
 
     def get(self):
+        with self.lock:
+            if self.state["status"] == "running" and self.counts:  # the maps are being rewritten: do not read them again each time
+                return {**clone(self.state), **self.counts}
         catalog = self.store.catalog()
         mapping = catalog.get("audioMap" if self.audio else "assetMap", {})
         if not isinstance(mapping, dict):
             mapping = {}
         with self.lock:
-            result = copy.deepcopy(self.state)
-        result.update({"available": bool(mapping), "resourceKeys": len(mapping), "images": len(set(mapping.values())),
-                       "bundles": len(catalog.get("audioBundles" if self.audio else "bundles", {})), "failures": len(catalog.get("audioFailures" if self.audio else "failures", [])),
-                       "canRefresh": self.script.is_file(), "schemaAvailable": bool(catalog.get("schemas"))})
+            result = clone(self.state)
+        counts = {"available": bool(mapping), "resourceKeys": len(mapping), "images": len(set(mapping.values())),
+                  "bundles": len(catalog.get("audioBundles" if self.audio else "bundles", {})), "failures": len(catalog.get("audioFailures" if self.audio else "failures", [])),
+                  "canRefresh": self.script.is_file(), "schemaAvailable": bool(catalog.get("schemas"))}
+        with self.lock: self.counts = counts
+        result.update(counts)
         return result
 
-    def start(self):
+    def start(self, retry=False):
         if not self.script.is_file():
             raise ApiError("本地资源读取组件缺失，请重新安装独立版应用。", 503)
         if not self.store.game.is_dir():
-            raise ApiError("找不到已安装的游戏目录。", 404)
+            raise ApiError("未找到已安装的游戏。", 404)
         with self.lock:
             if self.state["status"] == "running":
                 raise ApiError("素材正在刷新，请稍候。", 409, "busy")
             self.state = {"status": "running", "message": "正在读取本机游戏资源…", "progress": None}
-        threading.Thread(target=self.run, daemon=True).start()
+        threading.Thread(target=self.run, args=(retry,), daemon=True).start()
         return self.get()
 
-    def run(self):
+    def run(self, retry=False):
         process, timer, lock_file = None, None, None
         timed_out = threading.Event()
         try:
@@ -4043,8 +3949,8 @@ class ResourceJobs:
                 lock_file_acquire(lock_file, blocking=False)
             except BlockingIOError:
                 raise ApiError("另一个窗口正在刷新素材，请稍候再试。", 409)
-            process = subprocess.Popen(worker_command(self.script, self.store.game),
-                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", **process_options())
+            process = subprocess.Popen(quiet_command([*worker_command(self.script, self.store.game), *(['--retry'] if retry else [])]),
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", **process_options(quiet=True))
             def stop_after_timeout():
                 timed_out.set()
                 if process.poll() is None:
@@ -4099,14 +4005,16 @@ class ResourceJobs:
                     process.stdout.close()
             if lock_file is not None:
                 lock_file.close()
+            if self.on_done: self.on_done()
 
 
 class StudioServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
-    allow_reuse_address = False
+    allow_reuse_address = os.name != 'nt'  # started again after a crash, on the address the open window still uses
 
     def __init__(self, address, store, web_root=None, locations=None):
+        self._assistant = None
         super().__init__(address, StudioHandler)
         self.locations = locations
         self.error_logs = ErrorLogs()
@@ -4117,11 +4025,17 @@ class StudioServer(ThreadingHTTPServer):
         self.display_lock = threading.RLock()
         self.display_path = Path(os.environ.get('STUDIO_DISPLAY_SETTINGS') or settings_path().with_name('display-settings.json'))
         self.condition_presets = UserConditionPresets(self.display_path.with_name('condition-presets.json'), sys.modules[__name__])
+        self.effect_presets = UserConditionPresets(self.display_path.with_name('effect-presets.json'), sys.modules[__name__], convert=False)
         self.store = store
-        self.token = secrets.token_urlsafe(32)
+        self.token = os.environ.pop('STUDIO_SESSION_TOKEN', '') or secrets.token_urlsafe(32)
         self.web_root = Path(web_root or Path(__file__).parent).resolve()
+        from web_assets import WebAssets
+        from bench_api import DeskState
+        self.web_assets = WebAssets(self.web_root)
+        self.desk_state = DeskState(self.display_path.with_name('desk-state.json'), sys.modules[__name__])
         self.resources = ResourceJobs(store, self.web_root / "extract_game_assets.py")
         self.audio_resources = ResourceJobs(store, self.web_root / "extract_audio_assets.py")
+        self.resources.on_done = self.audio_resources.on_done = lambda: self.media_warmup.request_scan()
         self.store.asset_catalog.request_resources = self.request_asset_resources
         self.origin = "http://127.0.0.1:" + str(self.server_port)
         self.startup = StartupPreparation(self)
@@ -4132,6 +4046,14 @@ class StudioServer(ThreadingHTTPServer):
         self.updates = AppUpdates(self.web_root, APP_VERSION)
         self.update_restart_requested = False
         self.request_update_restart = self.restart_for_update
+
+    @property
+    def assistant(self):
+        with self.location_lock:
+            if self._assistant is None:
+                import assistant
+                self._assistant = assistant.Assistant(self, sys.modules[__name__])
+            return self._assistant
 
     def restart_for_update(self):
         self.update_restart_requested = True
@@ -4153,7 +4075,7 @@ class StudioServer(ThreadingHTTPServer):
             if not isinstance(favorites, list): favorites = defaults
             favorites = list(dict.fromkeys(v for v in favorites if isinstance(v, str) and v in eligible))
             if payload is not None:
-                if not isinstance(payload, dict) or not any(key in payload for key in ('showRecordIds', 'autoSave', 'saveOnExit', 'onboardingComplete', 'favoriteFeature', 'theme', 'glassMaterial', 'idCheckExcludedProjects', 'dialogueShortcuts')):
+                if not isinstance(payload, dict) or not any(key in payload for key in ('showRecordIds', 'autoSave', 'saveOnExit', 'onboardingComplete', 'favoriteFeature', 'theme', 'idCheckExcludedProjects', 'dialogueShortcuts')):
                     raise ApiError('请选择要修改的显示、保存或收藏设置。')
                 for key in ('showRecordIds', 'autoSave', 'saveOnExit', 'onboardingComplete'):
                     if key in payload and type(payload[key]) is not bool:
@@ -4180,11 +4102,8 @@ class StudioServer(ThreadingHTTPServer):
                     if not isinstance(value, list) or len(value) > 1000 or any(not isinstance(v, str) or len(v) > 512 for v in value):
                         raise ApiError('请选择要排除的模组。')
                     saved['idCheckExcludedProjects'] = list(dict.fromkeys(value))
-                if 'glassMaterial' in payload:
-                    if payload['glassMaterial'] not in ('liquid', 'frosted'): raise ApiError('请选择液态玻璃或毛玻璃。')
-                    saved['glassMaterial'] = payload['glassMaterial']
                 if 'theme' in payload:
-                    if payload['theme'] not in ('classic', 'glass', 'glass-dusk', 'glass-moon', 'glass-atelier', 'glass-noir'): raise ApiError('请选择经典主题或液态玻璃。')
+                    if payload['theme'] not in ('night', 'day', 'auto'): raise ApiError('请选择夜、昼或跟随系统。')
                     saved['theme'] = payload['theme']
                 if 'favoriteFeature' in payload:
                     change = payload['favoriteFeature']
@@ -4199,9 +4118,12 @@ class StudioServer(ThreadingHTTPServer):
                 atomic_write(self.display_path, json_bytes(saved))
             shortcuts = saved.get('dialogueShortcuts', {})
             shortcuts = {key: shortcuts.get(key, default) if isinstance(shortcuts, dict) and isinstance(shortcuts.get(key, default), str) else default for key, default in [('previous', 'Alt+ArrowUp'), ('next', 'Alt+ArrowDown')]}
-            return {'dialogueShortcuts': shortcuts, 'glassMaterial': 'frosted' if saved.get('glassMaterial') == 'frosted' else 'liquid', 'idCheckExcludedProjects': saved.get('idCheckExcludedProjects', []), 'theme': saved.get('theme') if saved.get('theme') in ('classic', 'glass', 'glass-dusk', 'glass-moon', 'glass-atelier', 'glass-noir') else 'glass', 'showRecordIds': saved.get('showRecordIds') is not False, 'autoSave': saved.get('autoSave') is True, 'workshopFavorites': favorites, 'saveOnExit': saved.get('saveOnExit', saved.get('autoSave',False)) is True, 'onboardingComplete': saved.get('onboardingComplete') is True}
+            return {'dialogueShortcuts': shortcuts, 'idCheckExcludedProjects': saved.get('idCheckExcludedProjects', []), 'theme': current_theme(saved.get('theme')), 'showRecordIds': saved.get('showRecordIds') is not False, 'autoSave': saved.get('autoSave') is True, 'workshopFavorites': favorites, 'saveOnExit': saved.get('saveOnExit', saved.get('autoSave',False)) is True, 'onboardingComplete': saved.get('onboardingComplete') is True}
 
     def server_close(self):
+        if getattr(self, '_assistant', None) is not None:
+            try: self._assistant.shutdown()  # the AI tools, the voice worker and a ComfyUI it has started
+            except Exception: pass
         if hasattr(self, 'media_warmup'): self.media_warmup.close()
         if hasattr(self, 'publisher'):
             try: self.publisher.close()
@@ -4225,6 +4147,9 @@ class StudioServer(ThreadingHTTPServer):
                 target = Path(value.strip()).expanduser()
                 if not target.is_absolute(): raise ApiError('请填写缓存文件夹的完整路径。')
                 target = target.resolve()
+                from storage_paths import misplaced
+                if misplaced(target):
+                    raise ApiError('缓存不能放在模组文件夹内，否则游戏会将其当作模组读取。请选择其他位置。')
                 if target == self.display_path.resolve().parent or target in self.display_path.resolve().parents:
                     raise ApiError('请选择单独的缓存文件夹，不要直接使用用户配置目录或磁盘根目录。')
                 try:
@@ -4249,6 +4174,7 @@ class StudioServer(ThreadingHTTPServer):
                         self.store = old_store
                         self.resources = ResourceJobs(old_store, self.web_root/'extract_game_assets.py')
                         self.audio_resources = ResourceJobs(old_store, self.web_root/'extract_audio_assets.py')
+                        self.resources.on_done = self.audio_resources.on_done = lambda: self.media_warmup.request_scan()
                         if old_override is None: os.environ.pop('STUDIO_CACHE_ROOT', None)
                         else: os.environ['STUDIO_CACHE_ROOT'] = old_override
                         raise
@@ -4265,7 +4191,10 @@ class StudioServer(ThreadingHTTPServer):
                     with tempfile.TemporaryFile(dir=path) as probe: probe.write(b'check'); probe.flush()
                 except OSError:
                     error = '已设置的缓存目录暂时不可用，请连接对应磁盘或重新选择。'
-            return {'path': path, 'activePath': str(cache_root()), 'suggestedPath': str(active),
+            import storage_paths
+            moved = storage_paths.moved_cache
+            return {'path': path, 'activePath': str(cache_root()), 'suggestedPath': str(active), **({'movedFrom': moved[0]} if moved else {}),
+                    'editorInMods': storage_paths.misplaced(storage_paths.installation_root()),
                     'required': not bool(path) or bool(error), 'error': error,
                     'restartRequired': bool(path) and Path(path) != cache_root()}
 
@@ -4281,7 +4210,7 @@ class StudioServer(ThreadingHTTPServer):
 
     def location_state(self):
         state = self.locations.state() if self.locations else {"managed": False, "active": {"game": str(self.store.game), "mods": str(self.store.mods)}}
-        state['backups'] = self.store.backups.status()
+        state['backups'] = self.store.backups.glance()
         state['errorLogs'] = self.error_logs.status()
         from storage_paths import storage_info
         state['storage'] = storage_info(self.store.game)
@@ -4293,17 +4222,17 @@ class StudioServer(ThreadingHTTPServer):
         except OSError: readable = False
         projects = self.store.projects()
         count = sum(not project.readonly for project in projects)
-        message = ('已找到 ' + str(count) + ' 个自己的本地开发模组。' +
-                   ('新建模组目录尚不存在，首次新建时会自动建立。' if not exists else
-                    '主开发目录无法读取，请检查访问权限。' if not readable else '') if count else
-                   '此目录无法读取，请检查文件夹访问权限或手动选择开发目录。' if not readable else
-                   '本地开发目录尚不存在；可在游戏内创建模组，或手动选择自己的模组文件夹。' if not exists else
-                   '此目录没有本地开发模组，可手动选择自己的 Mods 目录或单个模组。')
+        message = ('已找到 ' + str(count) + ' 个本地模组。' +
+                   ('文件夹尚不存在，首次新建模组时自动创建。' if not exists else
+                    '文件夹无法读取，请检查访问权限。' if not readable else '') if count else
+                   '文件夹无法读取，请检查访问权限或选择其他文件夹。' if not readable else
+                   '文件夹尚不存在，首次新建模组时自动创建。' if not exists else
+                   '未找到本地模组。可新建模组，或选择已有的模组文件夹。')
         state['modsStatus'] = {'path': str(root), 'exists': exists, 'readable': readable, 'projectCount': count,
                                'extraProjects': [str(p) for p in self.store.extra_mods], 'message': message}
         count = sum(project.readonly for project in projects)
         state['workshopStatus'] = {'path': str(self.store.workshop), 'exists': self.store.workshop.is_dir(), 'projectCount': count,
-                                  'message': '已找到 ' + str(count) + ' 个订阅模组，可浏览或复制为本地副本。' if count else '此游戏目录未发现已下载的订阅模组。'}
+                                  'message': '已找到 ' + str(count) + ' 个订阅模组，可查看或创建副本。' if count else '未找到已下载的订阅模组。'}
         return state
 
     def require_location_idle(self):
@@ -4324,6 +4253,7 @@ class StudioServer(ThreadingHTTPServer):
         self.store.backups.fixed_root = backup_override
         self.resources = ResourceJobs(self.store,self.web_root / 'extract_game_assets.py')
         self.audio_resources = ResourceJobs(self.store,self.web_root / 'extract_audio_assets.py')
+        self.resources.on_done = self.audio_resources.on_done = lambda: self.media_warmup.request_scan()
         self.store.asset_catalog.request_resources = self.request_asset_resources
         self.media_warmup = MediaWarmup(self)
         self.startup = StartupPreparation(self)
@@ -4382,14 +4312,14 @@ class StudioHandler(BaseHTTPRequestHandler):
             if not isinstance(token, str) or not hmac.compare_digest(token, self.server.token):
                 raise ApiError("本地会话已失效，请重新打开应用。", 403, "unauthorized")
 
-    def send_data(self, data, content_type, status=200, extra=None):
+    def send_data(self, data, content_type, status=200, extra=None, cache="no-store"):
         self.settle_body()
         if status >= 500:
             self.close_connection = True  # the handler failed midway; do not reuse this connection
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -4403,7 +4333,13 @@ class StudioHandler(BaseHTTPRequestHandler):
     def send_json(self, value, status=200):
         advanced = getattr(self.server.store.talk_segments.request_context, 'advanced', None)
         extra = {'X-Studio-Talk-Generation': advanced[0], 'X-Studio-Talk-Revision': advanced[1],
-                 'X-Studio-Talk-Epoch': str(advanced[2])} if advanced and status < 400 else None
+                 'X-Studio-Talk-Epoch': str(advanced[2])} if advanced and status < 400 else {}
+        # What this request wrote, so that the window can tell its own writes from somebody else's.
+        trail = getattr(self.server.store.talk_segments.request_context, 'trail', None)
+        if trail:
+            unbroken = all(a[0] == b[0] and a[2] == b[1] for a, b in zip(trail, trail[1:]))
+            extra['X-Studio-Write'] = (trail[0][1] if unbroken else '-') + ':' + trail[-1][2]
+            extra['X-Studio-Tables'] = ','.join(sorted({t for step in trail for t in step[3]})[:80])
         self.send_data(json_bytes(value), "application/json; charset=utf-8", status, extra=extra)
 
     def native_condition_warnings(self, project_id):
@@ -4489,6 +4425,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                         mark_healthy();return self.send_json({'ok':True})
                     if route == '/api/updates/check':return self.send_json(self.server.updates.check())
                     if route == '/api/updates/download':return self.send_json(self.server.updates.download())
+                    if route == '/api/updates/old':return self.send_json(self.server.updates.back_to_old())
                     if route in ('/api/updates/restart','/api/updates/rollback'):
                         result=self.server.updates.activate(rollback=route.endswith('/rollback'))
                         self.send_json(result)
@@ -4505,50 +4442,71 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if route == '/api/video-file':
                     return self.send_file(screen_videos.file_path(self.server.store, sys.modules[__name__], values))
                 return self.send_json(screen_videos.access(self.server.store, sys.modules[__name__], values))
+            if route.startswith('/pack/'):
+                name, _, kind = route[6:].rpartition('.')
+                built = self.server.web_assets.bundle(name, kind) if kind in ('js', 'css') else None
+                if not built: raise ApiError('页面不存在。', 404)
+                # The address carries a build stamp, so the web view may keep the bundle for good.
+                return self.send_data(built[0], 'text/javascript; charset=utf-8' if kind == 'js' else 'text/css; charset=utf-8', cache='private, max-age=31536000, immutable')
+            if route.startswith('/scene/'):
+                picture = self.server.web_assets.scene(route)
+                if not picture: raise ApiError('页面不存在。', 404)
+                return self.send_data(picture, 'image/webp', cache='private, max-age=31536000, immutable')
+            if route.startswith('/sound/'):
+                sound = self.server.web_assets.sound(route)
+                if not sound: raise ApiError('页面不存在。', 404)
+                return self.send_data(sound, 'audio/mpeg', cache='private, max-age=31536000, immutable')
+            if route == "/api/bench":
+                import bench_api
+                return self.send_json(bench_api.read(self.server.store, *(query.get(k, [''])[0] for k in ('projectId', 'tables', 'refs', 'known')), sys.modules[__name__]))
+            if route == "/api/bench-index":
+                import bench_api
+                return self.send_json(bench_api.index(self.server.store, query.get('projectId', [''])[0], sys.modules[__name__]))
+            if route == "/api/bench-check":
+                import mod_check
+                return self.send_json(mod_check.run(self.server.store, query.get('projectId', [''])[0], sys.modules[__name__]))
+            if route == "/api/bench-images":
+                import bench_api
+                return self.send_json(bench_api.images(self.server.store, *(query.get(k, [''])[0] for k in ('projectId', 'prefix')), sys.modules[__name__]))
+            if route == "/api/bench-talks":
+                import bench_api
+                return self.send_json(bench_api.talks(self.server.store, query.get('projectId', [''])[0], {k: v[0] for k, v in query.items()}, sys.modules[__name__]))
+            if route == "/api/bench-owner":
+                import bench_api
+                return self.send_json(bench_api.owner(self.server.store, *(query.get(k, [''])[0] for k in ('projectId', 'table', 'id')), sys.modules[__name__]))
+            if route == "/api/draft":
+                import save_all
+                return self.send_json(save_all.draft(self.server.store, query.get("projectId", [""])[0], sys.modules[__name__], query.get("window", [""])[0]))
+            if route in ("/api/bench-art-folders", "/api/bench-files"):
+                import bench_api
+                return self.send_json(bench_api.art_folders(self.server.store) if route.endswith("folders") else bench_api.files(self.server.store, query.get("projectId", [""])[0], sys.modules[__name__]))
+            if route in ("/api/bench-event-links", "/api/bench-event-search"):
+                import bench_api
+                project = query.get("projectId", [""])[0]
+                return self.send_json(bench_api.event_links(self.server.store, project, sys.modules[__name__]) if route.endswith("links") else bench_api.event_search(self.server.store, project, query.get("q", [""])[0], sys.modules[__name__]))
+            if route == "/api/bench-switches":
+                import bench_api
+                return self.send_json(bench_api.switches(self.server.store, query.get('projectId', [''])[0], sys.modules[__name__]))
+            if route in ("/api/bench-dialogues", "/api/bench-timeline"):
+                import bench_api
+                return self.send_json((bench_api.timeline if route.endswith("timeline") else bench_api.dialogues)(self.server.store, query.get('projectId', [''])[0], sys.modules[__name__]))
+            if route == "/api/bench-usages":
+                import bench_api
+                return self.send_json(bench_api.usages(self.server.store, *(query.get(k, [''])[0] for k in ('projectId', 'table', 'id')), sys.modules[__name__]))
+            if route == "/api/bench-art":
+                import bench_api
+                return self.send_json(bench_api.art(self.server.store, query.get('prefix', [''])[0], query.get('q', [''])[0]))
+            if route == "/api/desk-state":
+                return self.send_json(self.server.desk_state.load())
             if route == "/api/startup-preparation":
                 return self.send_json(self.server.startup.get())
-            if route == "/api/background-status":
-                tasks = []
-                for key, state in [('startup',self.server.startup.get()),('all-media',self.server.media_warmup.get())]:
-                    if state['status'] in ('running','error'):
-                        tasks.append({'id':key,**state})
-                # Read worker counters only; do not parse media indexes just to
-                # display a progress indicator.
-                for key, label, jobs in [('images','读取原版图片',self.server.resources),('audio','读取原版声音',self.server.audio_resources)]:
-                    with jobs.lock: state = copy.deepcopy(jobs.state)
-                    if state['status'] == 'running':
-                        progress = state.get('progress') or {}
-                        tasks.append({'id':key, 'phase':label, 'percent':min(99,int(100*(progress.get('bundle') or 0)/max(1,progress.get('total') or 0)))})
-                hashing = self.server.store.asset_catalog.hash_progress()
-                if hashing['running']: tasks.append({'id':'image-index','phase':'整理图片缓存','percent':hashing['percent']})
-                return self.send_json({'tasks':tasks})
             if route == "/api/ids":
-                return self.send_json(self.server.store.record_ids.public(query.get('projectId',[''])[0]))
-            if route == "/api/space":
-                return self.send_json(self.server.store.space.load(query.get('projectId',[''])[0]))
+                return self.send_json(self.server.store.record_ids.public(query.get('projectId',[''])[0], wire=True))
             if route == "/api/space-head":
                 return self.send_file(self.server.store.space.head(query.get('projectId',[''])[0],query.get('personId',[''])[0]))
-            if route == "/api/social":
-                result = self.server.store.social.load(query.get("projectId", [""])[0], self.server.token)
-                if any(row.get('avatarPath') and not row.get('avatarAvailable') and not row['avatarPath'].lower().startswith('mods/') for row in result['accounts']):
-                    try: result['resourceStatus'] = self.server.request_asset_resources('portrait')
-                    except ApiError as error: result['resourceStatus'] = {'status': 'error', 'message': error.message}
-                else: result['resourceStatus'] = self.server.resources.get()
-                return self.send_json(result)
-            if route == '/api/live-model-file' or route.startswith('/ui-assets/live2d/'):
-                raise ApiError('Live2D 动态预览暂时停用，请使用静态立绘。', 410)
-            if route == '/api/model-idle-image':
-                from model_idle import destination
-                role,grade,gender=[int(query.get(k,[d])[0]) for k,d in [('role','0'),('grade','1'),('gender','1')]]
-                if role<0 or grade not in (0,1) or gender not in (1,2): raise ApiError('模型参数无效')
-                return self.send_file(destination(self.server.store.game,role,grade,gender))
             if route == "/api/minigame-image":
                 from minigame_assets import image_file
                 return self.send_file(image_file(self.server.store.game,query.get("path",[""])[0]))
-            if route == "/api/space-ui":
-                from space_assets import resources, resource_file
-                name = query.get("resource", [""])[0]
-                return self.send_file(resource_file(self.server.store.game, name)) if name else self.send_json(resources(self.server.store.game))
             if route == "/api/preview-ui":
                 from preview_ui import resources, resource_file
                 name = query.get("resource", [""])[0]
@@ -4560,11 +4518,6 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_file(self.server.store.asset(query.get("projectId", [""])[0], query.get("path", [""])[0]))
             if route == "/api/asset-folders":
                 return self.send_json(self.server.store.asset_catalog.folders())
-            if route == "/api/map-library":
-                import asset_browser
-                self.server.store.project(query.get("projectId", [""])[0])
-                with self.server.store.catalog_scope():
-                    return self.send_json(asset_browser.map_library(self.server.store))
             if route == "/api/asset-catalog":
                 self.server.media_warmup.request_scan()
                 return self.send_json(self.server.store.asset_catalog.list({key: value[0] for key, value in query.items()}))
@@ -4574,8 +4527,6 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_json(self.server.cache_settings())
             if route == "/api/game-locations":
                 return self.send_json(self.server.location_state())
-            if route == "/api/backups":
-                return self.send_json(self.server.store.backups.status(query.get('projectId', [None])[0]))
             if route == "/api/publish-preview":
                 project = self.server.store.project(query.get('projectId', [''])[0], writable=True)
                 path = workshop_publish.resolve_preview(sys.modules[__name__], project, {}, {'previewPath': query.get('path', ['preview.jpg'])[0]})
@@ -4583,7 +4534,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             if route == "/api/publish-status":
                 result = self.server.publisher.status(query.get('jobId', [''])[0])
                 if result is None:
-                    raise ApiError('找不到该发布任务。', 404, 'not_found')
+                    raise ApiError('未找到该发布任务。', 404, 'not_found')
                 return self.send_json(result)
             if route == "/api/publish-prereq":
                 return self.send_json(self.server.publisher.prereq(
@@ -4595,13 +4546,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             if route == "/api/projects":
                 return self.send_json([project.public() for project in self.server.store.project_list()])
             if route == "/api/condition-presets":
-                return self.send_json(self.server.condition_presets.access())
-            if route == "/api/condition-library":
-                if query.get("source", [""])[0] == "mods":
-                    return self.send_json(self.server.store.conditions.get_mods(query.get("projectId", [""])[0], query.get("modId", ["all"])[0]))
-                return self.send_json(self.server.store.conditions.get(query.get('projectId', [''])[0]))
-            if route == '/api/premise-state':
-                return self.send_json(self.server.store.premise_state(query.get('projectId', [''])[0]))
+                return self.send_json((self.server.effect_presets if query.get('kind', [''])[0] == 'effect' else self.server.condition_presets).access())
             if route == '/api/project-revision':
                 return self.send_json(self.server.store.talk_segments.refresh_revision(query.get('id', [''])[0], query.get('generation', [''])[0], query.get('revision', [''])[0]))
             if route == "/api/project":
@@ -4613,15 +4558,15 @@ class StudioHandler(BaseHTTPRequestHandler):
                 except Exception as error:
                     diagnostic=self.error_response(error,'自动播放修复未完成，仍可继续编辑。','playback_repair_failed',method)
                     repair_warning='自动播放修复未完成，已跳过；仍可继续编辑。'+(' 错误日志：'+diagnostic['errorLog'] if diagnostic.get('errorLog') else '')
-                self.server.store.clean_orphan_dialogues(query.get("id", [""])[0])
                 expanded=[v for v in query.get('originalEvents', [''])[0].split(',') if v.strip().isdigit()]
                 if query.get('talkStorage', [''])[0] == 'segmented':
                     from talk_segments import SegmentError
                     try:
                         data=self.server.store.talk_segments.open(query.get('id', [''])[0], expanded)
                     except (SegmentError, OSError, UnicodeError, json.JSONDecodeError) as error:
+                        # Everything is read at once instead. Nothing is missing and the author has nothing to do about it: it only goes to the log.
                         data=self.server.store.load(query.get('id', [''])[0], expanded)
-                        data.setdefault('warnings', []).append('分段缓存暂不可用，已使用完整读取：' + str(error))
+                        self.error_response(error,'对话分段读取未成功，已改为完整读取。','segment_cache_failed',method)
                 else:
                     data=self.server.store.load(query.get("id", [""])[0], expanded)
                 if query.get('talkStorage', [''])[0] in ('indexed', 'segmented') and 'segmentedTalks' not in data and not data.get('unreadableTables', {}).get('talks'):
@@ -4631,27 +4576,12 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if repair_warning:data.setdefault('warnings',[]).append(repair_warning)
                 data.setdefault('warnings', []).extend(condition_warnings)
                 return self.send_json(data)
-            if route == "/api/talk-segments/project":
-                from talk_segments import SegmentError
-                try:
-                    expanded=[v for v in query.get('originalEvents', [''])[0].split(',') if v.strip().isdigit()]
-                    condition_warnings = self.native_condition_warnings(query.get('projectId', [''])[0])
-                    data = self.server.store.talk_segments.open(query.get('projectId', [''])[0], expanded)
-                    data.setdefault('warnings', []).extend(condition_warnings)
-                    return self.send_json(data)
-                except SegmentError as error:
-                    raise ApiError(str(error), 422, 'segment_unavailable') from error
-            if route == "/api/command-references":
-                return self.send_json(self.server.store.command_references(query.get("projectId", [""])[0],query.get("names", [""])[0].split(','),query.get("loaded", [""])[0].split(',')))
-            if route == "/api/commands":
-                return self.send_json(self.server.store.command_catalog(query.get("projectId", [""])[0]))
             if route == "/api/workshop":
                 project_id = query.get('projectId', [''])[0]
                 condition_warnings = self.native_condition_warnings(project_id)
-                self.server.store.clean_orphan_dialogues(project_id)
-                data = self.server.store.workshop_info(project_id)
-                data.setdefault('warnings', []).extend(condition_warnings)
-                return self.send_json(data)
+                return self.send_json({**self.server.store.workshop_info(project_id), 'warnings': condition_warnings})
+            if route == "/api/workshop-tables":
+                return self.send_json(self.server.store.workshop_tables(query.get('projectId', [''])[0]))
             if route == "/api/table":
                 return self.send_json(self.server.store.table(query.get("projectId", [""])[0], query.get("name", [""])[0]))
             if route == "/api/manifest":
@@ -4667,52 +4597,20 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_json(plugin_mode.load(self.server.store,query.get("projectId",[""])[0],sys.modules[__name__]))
             if route == "/api/audio":
                 return self.send_json(self.server.store.audio_files(query.get("projectId", [""])[0]))
-            if route == "/api/reuse-assets":
-                return self.send_json(self.server.store.reuse_assets(query.get('projectId', [''])[0], query.get('kind', ['background'])[0]))
             if route == "/api/resource-status":
                 return self.send_json(self.server.resources.get())
-            if route == "/api/audio-status":
-                return self.send_json(self.server.audio_resources.get())
-            if route == '/api/talk-head':
-                from headshots import head_paths, crop_head
-                with self.server.location_lock:
-                    store = self.server.store
-                    project = store.project(query.get('projectId', [''])[0])
-                    role = str(int(query.get('roleId', ['0'])[0])); grade = int(query.get('grade', ['1'])[0])
-                    person = store.portrait_person(project, role)
-                for resource in ([] if role == '0' and query.get('gender', ['1'])[0] == '2' else head_paths(person, grade)):
-                    try: return self.send_file(store.asset(project.id, resource))
-                    except ApiError: pass
-                urls = person.get('url2' if grade > 1 and person.get('url2') else 'url') or []
-                candidates = [u for u in urls if isinstance(u, str) and u.lower().startswith('mods/')]
-                identity = '0-female' if role == '0' and query.get('gender', ['1'])[0] == '2' else role
-                candidates.append('portrait-cache/' + identity + '-' + str(max(0, grade - 1)) + '-0-0.png')
-                for resource in candidates:
-                    try:
-                        path = store.asset(project.id, resource)
-                        return self.send_file(crop_head(path, auxiliary_cache(store.asset_catalog.settings_path.parent, 'AssetCache/talk-heads')))
-                    except (ApiError, FileNotFoundError): pass
-                raise ApiError('人物头像尚未读取。', 404)
             if route == "/api/assets":
-                path = self.server.store.asset(query.get("projectId", [""])[0], query.get("path", [""])[0], thumbnail=query.get("thumbnail", [""])[0] == "1")
+                path = self.server.store.asset(query.get("projectId", [""])[0], query.get("path", [""])[0], thumbnail={"1": True, "face": "face"}.get(query.get("thumbnail", [""])[0], False))
                 return self.send_file(path)
             if route == "/api/exports":
                 path = self.server.store.export_file(query.get("name", [""])[0])
                 return self.send_data(path.read_bytes(), "application/json" if path.suffix == ".json" else "text/plain; charset=utf-8",
                                       extra={"Content-Disposition": "attachment; filename*=UTF-8''" + urllib.parse.quote(path.name)})
             if route == "/api/ai-tools":
-                from studio_mcp import launch_commands
+                from ai_guide import launch_commands
                 return self.send_json(launch_commands(self.server.web_root))
-            if route == "/api/health":
-                return self.send_json({"ok": True, "pillow": Image is not None, "modsPath": str(self.server.store.mods)})
             if route == "/api/json-files":
                 return self.send_json(self.server.store.json_files(query.get("projectId", [""])[0]))
-            if route == "/api/idle-chats":
-                import idle_chats
-                return self.send_json(idle_chats.load(self.server.store, query.get("projectId", [""])[0], sys.modules[__name__]))
-            if route == "/api/messages":
-                import messages
-                return self.send_json(messages.load(self.server.store, query.get("projectId", [""])[0], self.server.token, sys.modules[__name__]))
             if route == "/api/talk-ui":
                 # Original talk bubble artwork (extracted by tools/extract_talk_bubble.py); 404 until extracted.
                 from ui_resources import resource_manifest, resource_path
@@ -4725,26 +4623,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 from ui_resources import resource_manifest, resource_path
                 name = query.get("resource", [""])[0]
                 return self.send_file(resource_path('cg', name, self.server.store.game)) if name else self.send_json(resource_manifest('cg', self.server.store.game))
-            if route == "/api/phone-ui":
-                from phone_ui import resources, resource_file
-                name = query.get("resource", [""])[0]
-                return self.send_file(resource_file(name, self.server.store.game)) if name else self.send_json(resources(self.server.store.game))
-            if route == "/api/goals":
-                import goal_workbench
-                return self.send_json(goal_workbench.load(self.server.store, query.get("projectId", [""])[0], sys.modules[__name__]))
-            if route == "/api/goal-ui":
-                from goal_ui import resources, resource_file
-                name = query.get("resource", [""])[0]
-                return self.send_file(resource_file(name, self.server.store.game)) if name else self.send_json(resources(self.server.store.game))
-            if route == '/api/external-dialogue-uses':
-                import external_usages
-                return self.send_json(external_usages.catalog(self.server.store,query.get('projectId',[''])[0],sys.modules[__name__]))
             if route == '/api/external-dialogues':
                 import external_dialogues
                 return self.send_json(external_dialogues.load(self.server.store,query.get('projectId',[''])[0],sys.modules[__name__],metadata=query.get('metadata',[''])[0]=='1'))
-            if route == "/api/characters":
-                import character_workbench
-                return self.send_json(character_workbench.load(self.server.store, query.get("projectId", [""])[0]))
             if route == "/api/display-settings":
                 return self.send_json(self.server.display_settings())
             if route in ("/", "/index.html"):
@@ -4764,19 +4645,19 @@ class StudioHandler(BaseHTTPRequestHandler):
                 except Exception:
                     auto_backup = False
                 bootstrap = bootstrap.replace('</script>', ';window.STUDIO_AUTO_BACKUP='+json.dumps(auto_backup)+';</script>')
-                bootstrap = bootstrap.replace('</script>', ';window.STUDIO_THEME='+json.dumps(preferences['theme'])+';document.documentElement.dataset.theme=window.STUDIO_THEME;window.STUDIO_GLASS_MATERIAL='+json.dumps(preferences['glassMaterial'])+';document.documentElement.dataset.glassMaterial=window.STUDIO_GLASS_MATERIAL;</script>')
-                if preferences['theme'] == 'classic':
-                    for sheet in ('glass-palette.css', 'glass-theme.css'):
-                        page = page.replace('href="/'+sheet+'"', 'href="/'+sheet+'" media="not all"')
+                assets = self.server.web_assets
+                inline = lambda value: json.dumps(value, ensure_ascii=False).replace('<', '\\u003c')
+                bootstrap = bootstrap.replace('</script>', ';window.STUDIO_THEME=' + json.dumps(preferences['theme']) + ';document.documentElement.dataset.theme=STUDIO_THEME==="auto"?(matchMedia("(prefers-color-scheme: light)").matches?"day":"night"):STUDIO_THEME;'
+                                              'window.STUDIO_PACKS=' + inline(assets.public()) + ';window.STUDIO_BUILD=' + json.dumps(assets.build()) + ';window.STUDIO_DESK_STATE=' + inline(self.server.desk_state.load()) + ';</script>')
+                page = page.replace('__BUILD__', assets.build())
                 page = page.replace("</head>", bootstrap + "</head>", 1) if "</head>" in page else bootstrap + page
                 policy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'nonce-" + nonce + "'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
                 return self.send_data(page.encode(), "text/html; charset=utf-8", extra={"Content-Security-Policy": policy})
-            if route in ("/plugin-mode.js", "/plugin-mode.css", "/editor-music.js", "/editor-music.css", "/character-images.js", "/external-dialogues.js", "/external-uses.js", "/app-updates.js", "/original-mode.js", "/event-ownership.js", "/indexed-talks.js", "/remote-talks.js", "/live-preview.js", "/config-doctor.js", "/save-review.js", "/libraries.js", "/json-editor.js", "/json-editor.css", "/editor-theme.css", "/glass-palette.css", "/glass-theme.css", "/liquid-glass.js", "/theme.js", "/glass-tones.css", "/frosted-glass.css", "/home-feedback.css", "/atelier.css", "/atelier-tones.css", "/noir.css", "/noir-tones.css", "/noir.js", "/onboarding.js", "/onboarding.css", "/brand.svg", "/branch-tree.js", "/idle-chats.js", "/idle-chats.css", "/message-graph.js", "/messages.js", "/messages.css", "/goals.js", "/goals.css", "/character-ui.js", "/characters.js", "/character-model.js", "/character-states.js", "/character-model.css", "/character-controls.js", "/space-style.js", "/space-style.css", "/minigame-sudoku.js", "/minigame-library.js", "/minigame-library.css", "/characters.css", "/event-types.js", "/record-labels.js", "/record-labels.css", "/search-pinyin.js", "/search.js", "/record-ids.js", "/record-ids.css", "/navigation.js", "/navigation.css", "/help.js", "/app.js", "/scene.js", "/screen-effects.js", "/screen-effects.css", "/video-library.js", "/video-library.css", "/branches.js", "/timeline.js", "/conditions.js", "/condition-library.js", "/effects.js", "/history.js", "/dialogue-text.js", "/dialogue-selection.js", "/dialogue-selection.css", "/action-editor.js", "/performance.css", "/preview-ui.js", "/preview-text.js", "/preview-ui.css", "/locations.js", "/dialogue-shortcuts.js", "/event-bindings.js", "/warehouse.js", "/warehouse.css", "/workshop.js", "/workshop.css", "/workshop-publish-ui.js", "/workshop-publish.css", "/social-media.js", "/social.js", "/social.css", "/space.js", "/reuse-assets.js", "/reuse-assets.css", "/events.js", "/events.css", "/asset-picker.js", "/asset-picker.css", "/ui-controls.js", "/ui-controls.css", "/scene-dialogue.css", "/asset-names.js", "/expressions.js", "/styles.css", "/icon.png"):
-                file = self.server.web_root / route.lstrip("/")
-                if file.is_file():
-                    data = file.read_bytes()
-                    if os.name == "nt" and file.suffix == ".js": data = data.decode("utf-8").replace("⇧", "Shift+").replace("⌘", "Ctrl+").replace("CrossOver 的本地模组", "本机的模组").encode("utf-8")
-                    return self.send_data(data, mimetypes.guess_type(file.name)[0] or "application/octet-stream")
+            file = self.server.web_assets.file(route)
+            if file:
+                data = file.read_bytes()
+                if os.name == "nt" and file.suffix == ".js": data = self.server.web_assets.localize(data.decode("utf-8")).encode("utf-8")
+                return self.send_data(data, mimetypes.guess_type(file.name)[0] or "application/octet-stream")
             raise ApiError("页面不存在。", 404)
         if method == "POST":
             if route == '/api/video-import':
@@ -4795,6 +4676,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if extension not in video_transcode.EXTENSIONS:
                     raise ApiError('请选择 MP4、WebM、MOV、MKV、AVI、M4V、MPEG 或 MPG 视频。')
                 payload = {key: query.get(key, [''])[0] for key in ('projectId', 'revision', 'fileName')}
+                payload['revision'] = self.server.store.revision(self.server.store.project(payload['projectId'], writable=True))
                 with tempfile.TemporaryDirectory(prefix='student-age-video-upload-') as temporary:
                     source = Path(temporary) / ('source' + extension)
                     with source.open('xb') as stream:
@@ -4826,6 +4708,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 raise ApiError("请求 JSON 无效。")
             if not isinstance(payload, dict):
                 raise ApiError("请求内容必须为对象。")
+            # These only add something. Whatever changed on disk meanwhile is no reason to refuse them.
+            if route in ADDITIVE and isinstance(payload.get('projectId'), str) and 'revision' in payload:
+                payload['revision'] = self.server.store.revision(self.server.store.project(payload['projectId'], writable=True))
             if route in {'/api/video-folder', '/api/video-settings', '/api/video-library-import'}:
                 import screen_videos
                 if route == '/api/video-folder':
@@ -4842,7 +4727,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 from project_preferences import update
                 return self.send_json(update(self.server, payload))
             if route == "/api/condition-presets":
-                return self.send_json(self.server.condition_presets.access(payload))
+                return self.send_json((self.server.effect_presets if payload.get('kind') == 'effect' else self.server.condition_presets).access(payload))
             if route == "/api/cache-settings":
                 return self.send_json(self.server.cache_settings(payload))
             if route == "/api/display-settings":
@@ -4866,11 +4751,6 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_json({'ok':True})
             if route == '/api/asset-catalog-reveal':
                 return self.send_json(self.server.store.asset_catalog.reveal({key: str(value) for key, value in payload.items()}))
-            if route == '/api/map-library-reveal':
-                import asset_browser
-                project = self.server.store.project(payload.get('projectId'))
-                with self.server.store.catalog_scope():
-                    return self.send_json(asset_browser.reveal_map(self.server.store, project))
             if route == '/api/asset-catalog-delete':
                 return self.send_json(self.server.store.asset_catalog.delete_asset(payload))
             if route == "/api/asset-library-import":
@@ -4906,7 +4786,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 state = self.server.store.backups.status()
                 reveal_file(Path(state['path']))
                 return self.send_json(state)
-            if self.server.locations and not self.server.locations.active:
+            if self.server.locations and not self.server.locations.active and self.server.unplaced:
                 raise ApiError("请先选择《学生时代》的安装目录。",409)
             if route == "/api/portrait-dimensions":
                 paths = payload.get("paths", [])
@@ -4930,16 +4810,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                         with Image.open(store.asset(payload.get('projectId'),path)) as source:result[path]=list(source.size)
                     except (ApiError,OSError,ValueError):pass
                 return self.send_json(result)
-            if route == '/api/live-model':
-                raise ApiError('Live2D 动态预览暂时停用，请使用静态立绘。', 410)
-            if route == '/api/model-idle':
-                self.server.store.project(payload.get('projectId'))
-                from model_idle import request
-                return self.send_json(request(self.server.store.game,payload.get('role'),payload.get('grade'),payload.get('gender',1)))
             if route == "/api/portraits":
                 self.server.store.project(payload.get("projectId"))
                 if str(payload.get("role")) not in self.server.store.catalog().get("persons", {}):
-                    raise ApiError("未找到原版人物模型；自建人物可使用自己导入的表情图片。", 404)
+                    raise ApiError("未找到原版人物模型。自建人物使用导入的表情图片。", 404)
                 try: result=expression_status(self.server.store.game, payload.get("role"),payload.get("grade"),payload.get("cloth"),payload.get("face",0),request=True,gender=payload.get("gender",1))
                 except ValueError as error: raise ApiError(str(error))
                 return self.send_json(result)
@@ -4955,8 +4829,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                     raise ApiError(str(error), 422, 'segment_unavailable') from error
             if route == "/api/restore-original-event":
                 return self.send_json(save_review.perform(self.server.store.restore_original_event, payload, ApiError))
-            if route == "/api/save":
-                return self.send_json(save_review.perform(self.server.store.save, payload, ApiError))
+            if route == "/api/story/native":
+                return self.send_json(self.server.store.native_story_rows(payload))
             if route == "/api/story/renumber":
                 return self.send_json(self.server.store.renumber_rows(payload))
             if route == "/api/backup":
@@ -4983,58 +4857,64 @@ class StudioHandler(BaseHTTPRequestHandler):
                 except workshop_publish.PublishError as error:
                     raise ApiError(error.message, error.status, error.code)
                 if result is None:
-                    raise ApiError('找不到该发布任务。', 404, 'not_found')
+                    raise ApiError('未找到该发布任务。', 404, 'not_found')
                 return self.send_json(result)
             if route == '/api/premises/references':
                 return self.send_json(self.server.store.premise_references(payload))
-            if route == "/api/premises/create":
-                return self.send_json(self.server.store.create_catalog_premise(payload),201)
-            if route == "/api/premises/new":
-                return self.send_json(self.server.store.propose_premise(payload))
             if route == "/api/export":
                 return self.send_json(self.server.store.export_text(payload), 201)
             if route == "/api/open-export":
                 return self.send_json(self.server.store.open_export(payload.get("name")))
-            if route == "/api/space-save":
-                return self.send_json(save_review.perform(self.server.store.space.save, payload, ApiError))
-            if route == "/api/social-save":
-                return self.send_json(save_review.perform(self.server.store.social.save, payload, ApiError))
             if route == "/api/ids/rename":
                 return self.send_json(self.server.store.record_ids.rename(payload))
-            if route == "/api/ids/check":
-                return self.send_json(self.server.store.record_ids.collision_report(payload))
             if route == "/api/ids/undo":
                 return self.send_json(self.server.store.record_ids.undo(payload))
-            if route == "/api/idle-chats-save":
-                import idle_chats
-                return self.send_json(save_review.perform(lambda value: idle_chats.save(self.server.store, value, sys.modules[__name__]), payload, ApiError))
-            if route == "/api/messages-save":
-                import messages
-                return self.send_json(save_review.perform(lambda value: messages.save(self.server.store, value, sys.modules[__name__]), payload, ApiError))
             if route == "/api/goals-save":
                 import goal_workbench
                 return self.send_json(save_review.perform(lambda value: goal_workbench.save(self.server.store, value, sys.modules[__name__]), payload, ApiError))
-            if route == '/api/external-dialogues-save':
-                import external_dialogues
-                return self.send_json(save_review.perform(lambda value: external_dialogues.save(self.server.store,value,sys.modules[__name__]),payload,ApiError))
-            if route == "/api/characters-save":
-                import character_workbench
-                return self.send_json(save_review.perform(lambda value: character_workbench.save(self.server.store, value, sys.modules[__name__]), payload, ApiError))
             if route == '/api/character-companion':
                 from character_images import import_companion
                 return self.send_json(import_companion(self.server.store,payload,sys.modules[__name__]))
             if route == "/api/character-image":
                 import character_workbench
                 return self.send_json(character_workbench.import_media(self.server.store, payload, sys.modules[__name__]))
-            if route == "/api/warehouse-save":
-                return self.send_json(save_review.perform(self.server.store.warehouse_save, payload, ApiError))
-            if route == "/api/table-save":
-                return self.send_json(save_review.perform(self.server.store.table_save, payload, ApiError))
+            if route in ("/api/bench-link", "/api/bench-dialogue"):
+                import bench_api
+                change = bench_api.link if route.endswith("link") else bench_api.edit_dialogue
+                return self.send_json(save_review.perform(lambda value: change(self.server.store, value, sys.modules[__name__]), payload, ApiError))
+            if route == "/api/save-all":
+                import save_all
+                return self.send_json(save_all.run(self.server.store, payload, sys.modules[__name__]))
+            if route == "/api/draft":
+                import save_all
+                return self.send_json(save_all.keep_draft(self.server.store, payload, sys.modules[__name__]))
+            if route in ("/api/outline-check", "/api/outline-events"):
+                import studio_outline
+                return self.send_json(studio_outline.api(self.server.store, route.rsplit("-", 1)[1], payload, self.server.location_lock, ApiError))
+            if route == "/api/bench-files-remove":
+                import bench_api
+                return self.send_json(bench_api.remove_files(self.server.store, payload, sys.modules[__name__]))
+            if route == "/api/story/taken":
+                import save_all
+                return self.send_json(save_all.taken(self.server.store, payload, sys.modules[__name__]))
+            if route == "/api/bench-new":
+                import bench_api
+                return self.send_json(bench_api.new_record(self.server.store, payload, sys.modules[__name__]), 201)
+            if route == "/api/bench-talk-new":
+                import bench_api
+                return self.send_json(bench_api.new_talk(self.server.store, payload, sys.modules[__name__]))
+            if route == "/api/desk-state":
+                return self.send_json(self.server.desk_state.update(payload))
+            if route == "/api/manifest-cover":
+                store = self.server.store
+                with store.lock:
+                    project = store.project(payload.get('projectId'), writable=True)
+                    revision = store.revision(project)
+                    picture = Path(self.server.publisher.cover(store, sys.modules[__name__], payload)['previewPath']).read_bytes()
+                    store.commit(project, {'preview.jpg': picture}, revision)
+                    return self.send_json({'ok': True, 'revision': store.revision(project)})
             if route == "/api/manifest":
                 return self.send_json(save_review.perform(self.server.store.manifest_save, payload, ApiError))
-            if route == "/api/ending-notes":
-                import ending_rules
-                return self.send_json(ending_rules.check(self.server.store, payload, sys.modules[__name__]))
             if route in ('/api/config-check','/api/config-repair'):
                 import config_doctor
                 operation = config_doctor.check if route == '/api/config-check' else config_doctor.repair
@@ -5056,9 +4936,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             if route == "/api/audio-import":
                 return self.send_json(self.server.store.audio_import(payload), 201)
             if route == "/api/audio-refresh":
-                return self.send_json(self.server.audio_resources.start(), 202)
+                return self.send_json(self.server.audio_resources.start(retry=True), 202)
             if route == "/api/resource-refresh":
-                return self.send_json(self.server.resources.start(), 202)
+                return self.send_json(self.server.resources.start(retry=True), 202)
             if route == "/api/editor-music":
                 import editor_music
                 return self.send_json(editor_music.access(self.server.store,sys.modules[__name__],payload))
@@ -5078,20 +4958,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             if route == "/api/mods/merge":
                 import mod_merge
                 return self.send_json(mod_merge.merge(self.server.store, payload.get("projectIds"), payload.get("choices"), payload.get("name") or ""), 201)
-            if route == "/api/image-normalize":
-                encoded = payload.get('data')
-                if not isinstance(encoded, str) or len(encoded) > (MAX_IMAGE+2)//3*4+128:
-                    raise ApiError('图片超过允许大小。', 413)
-                try: raw = base64.b64decode(encoded, validate=True)
-                except ValueError: raise ApiError('图片编码无效。', 422)
-                converted, extension, width, height = normalize_image(raw)
-                return self.send_json({'data':base64.b64encode(converted).decode('ascii'),'mime':'image/png' if extension=='.png' else 'image/jpeg','width':width,'height':height})
             if route == "/api/image-import":
                 return self.send_json(self.server.store.import_field_image(payload), 201)
-            if route == "/api/import":
-                return self.send_json(self.server.store.import_image(payload), 201)
-            if route == "/api/reuse-asset":
-                return self.send_json(self.server.store.reuse_asset(payload), 201)
             raise ApiError("接口不存在。", 404)
         raise ApiError("请求方法不支持。", 405)
 
@@ -5100,6 +4968,16 @@ class StudioHandler(BaseHTTPRequestHandler):
         route = urllib.parse.urlsplit(self.path).path
         return self.server.error_logs.response(error, message, code, method + " " + route, (self.server.token,))
 
+    def steady(self, method):
+        """A file written by the game or another program while it is being read passes by itself: read again instead of failing."""
+        for wait in (.06, .15, .4, None):
+            try:
+                return self.dispatch(method)
+            except ApiError as error:
+                if method != 'GET' or error.code != 'conflict' or wait is None:
+                    raise
+            time.sleep(wait)
+
     def handle_request(self, method):
         from project_preferences import ProjectSettingsBusy
         try:
@@ -5107,18 +4985,22 @@ class StudioHandler(BaseHTTPRequestHandler):
             # Resolved image/audio paths remain valid during a location switch.
             # Do not hold the global location lock while streaming their bytes.
             route = urllib.parse.urlsplit(self.path).path
+            if route == '/mcp' or route.startswith('/api/assistant'):
+                import assistant
+                return assistant.handle(self, method, route)
             # Update checks can spend tens of seconds waiting for GitHub. They use
             # only the updater's own state/lock, never the active game or mod store.
             # Keep them outside both store gates so editing and settings stay usable.
             update_independent = (method == 'GET' and route == '/api/updates'
-                                  or method == 'POST' and route in {'/api/updates/check', '/api/updates/download'})
+                                  or method == 'POST' and route in {'/api/updates/check', '/api/updates/download', '/api/updates/old'})
             independent = method == 'GET' and (
                 (not route.startswith('/api/') and route not in ('/', '/index.html'))
-                or route in {'/api/assets', '/api/social-image', '/api/video-file', '/api/talk-head', '/api/editor-music-file', '/api/asset-preview', '/api/background-status', '/api/preview-ui', '/api/minigame-image', '/api/phone-ui', '/api/goal-ui', '/api/talk-ui', '/api/cg-ui',
+                or route in {'/api/assets', '/api/social-image', '/api/space-head', '/api/video-file', '/api/editor-music-file', '/api/asset-preview', '/api/preview-ui', '/api/minigame-image', '/api/talk-ui', '/api/cg-ui',
                              # Read-only listings that scan the disk: slow while the game cache is being written,
                              # they must not hold every other request (opening dialogue, saving) behind them.
-                             '/api/ids', '/api/audio'})
-            independent = independent or method == 'POST' and route in {'/api/portrait-dimensions', '/api/video-import', '/api/video-library-import', '/api/audio-import', '/api/asset-catalog-import', '/api/asset-library-import'}
+                             '/api/ids', '/api/audio', '/api/desk-state', '/api/draft', '/api/social-emojis', '/api/workshop', '/api/workshop-tables'}
+                or route.startswith('/api/bench'))
+            independent = independent or method == 'POST' and route in {'/api/save-all', '/api/draft', '/api/portrait-dimensions', '/api/desk-state', '/api/video-import', '/api/video-library-import', '/api/audio-import', '/api/asset-catalog-import', '/api/asset-library-import'}
             independent = independent or update_independent
             started = time.monotonic()
             tracked = route.startswith('/api/')
@@ -5130,7 +5012,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                         if tracked: self.server.watchdog.running()
                         try:
                             with original_mode.scope(self.headers.get("X-Studio-Original-Project")):
-                                self.dispatch(method)
+                                self.steady(method)
                         finally:
                             finished = time.monotonic()
                             if finished - started > 2 and tracked:
@@ -5190,12 +5072,13 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def do_GET(self):
+        self.server.store.talk_segments.request_context.trail = None
         self.serve_one("GET")
 
     def do_POST(self):
         context = self.server.store.talk_segments.request_context
         context.token = self.headers.get('X-Studio-Talk-Generation')
-        context.advanced = None
+        context.advanced, context.trail = None, []
         try:
             self.serve_one("POST")
         finally:
@@ -5206,15 +5089,31 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.serve_one("OPTIONS")
 
 
+def keep_compiled(folder):
+    """An online update brings plain source files. Compile them once, well after the start, so that the next start is quick."""
+    import importlib.util
+    import py_compile
+    time.sleep(40)
+    for source in sorted(folder.glob('*.py')):
+        target = Path(importlib.util.cache_from_source(str(source)))
+        try:
+            if not target.exists(): py_compile.compile(str(source), str(target), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+        except (OSError, py_compile.PyCompileError): return
+        time.sleep(.05)
+
+
 def create_server(args):
     locations = None if any((args.game, args.mods, args.workshop)) else GameLocations(path=getattr(args, 'qa_location_settings', None))
     active = locations.active if locations else None
     fallback = settings_path().parent / "Unconfigured"
-    store = StudioStore(args.mods or (active["mods"] if active else fallback / "Mods" if locations else DEFAULT_MODS),
+    # Without the game its data is missing, but the author's own mods can still be opened and edited.
+    mods = active or (locations.orphaned() if locations else None)
+    store = StudioStore(args.mods or (mods["mods"] if mods else fallback / "Mods" if locations else DEFAULT_MODS),
                         args.workshop or (active["workshop"] if active else fallback / "Workshop" if locations else DEFAULT_WORKSHOP),
                         args.game or (active["game"] if active else fallback / "Game" if locations else DEFAULT_GAME),
-                        active.get('extraMods', []) if active else (), migrate_cache=False)
+                        mods.get('extraMods', []) if mods else (), migrate_cache=False)
     server = StudioServer(("127.0.0.1", args.port), store, args.web_root, locations)
+    server.unplaced = not (args.mods or mods)  # neither a game nor a folder with mods is known yet
     def warm_record_ids():
         # The first save that creates lines checks other mods for the same ids. Reading every mod's
         # story tables then made that save wait; read them once in the background after startup.
@@ -5224,14 +5123,43 @@ def create_server(args):
         except Exception:
             pass
     threading.Thread(target=warm_record_ids, daemon=True).start()
+    # The tables are many small, long-lived objects without cycles. Looking through all of them again and again for
+    # garbage cost a fifth of every large read; and a long computation should let short requests in more often.
+    gc.set_threshold(50_000, 20, 50)
+    sys.setswitchinterval(0.001)
+
+    def warm_catalog():
+        try:
+            store.catalog()  # needed by the very first page: read it while the window is still opening
+            gc.freeze()
+        except Exception:
+            pass  # reported by the request that needs it
+    threading.Thread(target=warm_catalog, daemon=True).start()
+    if os.environ.get('STUDIO_ACTIVE_UPDATE'):
+        threading.Thread(target=keep_compiled, args=(Path(__file__).parent,), daemon=True).start()
     if getattr(sys, "frozen", False) and os.name == "nt":
         # Windows package root (next to 拾光工坊.exe): an install prompt users can hand to their AI assistant.
-        import studio_mcp
-        threading.Thread(target=studio_mcp.write_install_prompt, args=(Path(sys.executable).resolve().parent.parent, server.web_root), daemon=True).start()
+        import ai_guide
+        threading.Thread(target=ai_guide.write_install_prompt, args=(Path(sys.executable).resolve().parent.parent, server.web_root), daemon=True).start()
     return server
 
 
+def leave_with_the_window(server, every=3):
+    """The desktop window starts this process. When it is gone without saying so, for example after a crash, nobody needs the service any more."""
+    parent = os.getppid()
+
+    def watch():
+        while os.getppid() == parent:
+            time.sleep(every)
+        server.shutdown()
+    if parent > 1:
+        threading.Thread(target=watch, daemon=True).start()
+
+
 def main():
+    if '--voice-worker' in sys.argv[1:]:
+        import assistant_voice
+        return assistant_voice.worker(*sys.argv[-2:])
     # Stable entry for AI tools: installed clients start this module through their own launcher
     # (Windows: StudioEngine.exe --server-only, Mac: update_bootstrap.py), which already selects the
     # current update. So "--mcp"/"--cli" keep working across updates without a new client build.
@@ -5251,7 +5179,8 @@ def main():
     parser.add_argument("--web-root")
     args = parser.parse_args()
     server = create_server(args)
-    ready = {"url": server.origin + "/#" + server.token, "port": server.server_port, "pid": os.getpid()}
+    from error_logs import APP_VERSION
+    ready = {"url": server.origin + "/#" + server.token, "port": server.server_port, "pid": os.getpid(), "version": APP_VERSION}
     if args.ready_file:
         destination = Path(args.ready_file).expanduser()
         atomic_write(destination, json_bytes(ready))
@@ -5261,11 +5190,19 @@ def main():
     try:
         # Windows timer wakeups cost more under WebView2+Python double runtime;
         # 0.5s only delays shutdown handshake, request latency is unchanged.
+        if args.ready_file and os.name != 'nt':
+            leave_with_the_window(server)
         server.serve_forever(poll_interval=0.5 if os.name == 'nt' else 0.25)
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        if args.ready_file and os.name != 'nt':  # readers of the game's files do not outlive the window
+            import portraits
+            portraits.shutdown()
+            if os.getpgrp() == os.getpid():
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                os.killpg(os.getpid(), signal.SIGTERM)
     if server.update_restart_requested:
         from update_bootstrap import RESTART_EXIT
         raise SystemExit(RESTART_EXIT)

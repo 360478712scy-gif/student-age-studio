@@ -1,3 +1,4 @@
+import isolate  # noqa: F401  never the settings of whoever runs this
 import os
 from pathlib import Path
 import tempfile

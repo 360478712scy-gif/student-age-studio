@@ -1,15 +1,13 @@
-.dialogue-selection-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0 10px;flex:none}
-.dialogue-selection-tools button{font-size:12px;padding:6px 9px;min-height:30px;flex:none!important;width:auto!important}
-.dialogue-selection-tools [role=status]{font-size:12px;white-space:nowrap;margin-right:auto}
-.dialogue-selectable{position:relative;padding-left:32px!important}
-.dialogue-selection-mark{position:absolute;left:9px;top:12px;font-size:18px;line-height:1;pointer-events:none}
-.dialogue-batch-selected{outline:2px solid var(--jade);outline-offset:-2px}
-.dialogue-delete-confirm{width:min(440px,calc(100vw - 32px))!important;max-height:80vh}
-.dialogue-delete-confirm h2{font-size:20px}
-.dialogue-delete-confirm footer{justify-content:flex-end}
-.dialogue-selection-tools button{color:var(--text)!important;background:var(--panel-2);border-color:var(--line)}
-.dialogue-selection-tools button.danger-text{color:var(--danger)!important}
-.dialogue-selection-mark{color:var(--text)}
-.dialogue-selection-tools button:disabled{opacity:.45}
-
-.list-meta:has(.dialogue-selection-tools){display:flex;flex-wrap:wrap;gap:4px}.list-meta>.dialogue-selection-tools{flex-basis:100%;order:1}
+/* 剧本里的多选 */
+.dialogue-selection-tools{display:flex;align-items:center;gap:6px}
+.dialogue-selection-tools [role=status]{white-space:nowrap}
+.dialogue-selectable{padding-left:44px!important}
+.dialogue-selection-mark{position:absolute;left:24px;top:12px;pointer-events:none}
+.story-tools:has([data-dialogue-select=close]){flex-wrap:wrap;padding:6px 14px 8px 22px}
+.story-tools:has([data-dialogue-select=close]) .search-box{flex-basis:100%}
+/* 剧本栏很窄时三个按钮仍排在一行，全部点得到 */
+.story-tools:has([data-dialogue-select=close]) .list-meta{flex:1 1 100%;min-width:0}
+.story-tools:has([data-dialogue-select=close]) #talk-count{display:none}
+.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools{flex:1;flex-wrap:wrap;gap:6px 4px}
+.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools [role=status]{flex:1 1 100%}
+.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools button{flex:1 1 auto;min-width:0;padding-inline:5px;white-space:nowrap}

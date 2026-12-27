@@ -1,7 +1,9 @@
 """Save consistency and cache boundaries for the resource optimizations."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import ctypes
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -193,7 +195,7 @@ class RepairBudgetTests(unittest.TestCase):
         with patch.object(server.json, 'loads', side_effect=counting):
             result = server.analyze_json_text(text, repair=True)
         self.assertFalse(result['valid'])
-        expected = min(64, 4 * server.MAX_JSON // max(1, len(text))) + 1
+        expected = min(64, 4 * server.MAX_JSON // max(1, len(text))) + 2  # one more: valid files are recognised before anything else
         self.assertLessEqual(calls['count'], expected)
         self.assertLess(calls['count'], 65)
 
@@ -318,34 +320,55 @@ class SupervisedStartupTests(unittest.TestCase):
         self.assertEqual(closed, [1234])
 
 
-class InstallCacheFallbackTests(unittest.TestCase):
-    """An unwritable install directory falls back to the user profile."""
+class CachePlaceTests(unittest.TestCase):
+    """The cache never lies inside the game's Mods folder, where it would show up as a broken mod."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
-        (self.root/'blocker').write_bytes(b'not a directory')
-        env = patch.dict(os.environ, {'STUDIO_CACHE_ROOT': '',
-                                       'LOCALAPPDATA': str(self.root/'local'),
-                                       'STUDIO_DISPLAY_SETTINGS': str(self.root/'display.json')})
+        self.user, self.settings = self.root/'User', self.root/'User/display-settings.json'
+        env = patch.dict(os.environ, {'STUDIO_CACHE_ROOT': '', 'STUDIO_USER_DATA_ROOT': str(self.user), 'STUDIO_DISPLAY_SETTINGS': str(self.settings)})
         env.start(); self.addCleanup(env.stop)
         import storage_paths
+        self.paths = storage_paths
         storage_paths._default_cache_usable = None
         self.addCleanup(setattr, storage_paths, '_default_cache_usable', None)
+        self.addCleanup(setattr, storage_paths, 'moved_cache', None)
         saved_cache_path.cache_clear(); self.addCleanup(saved_cache_path.cache_clear)
 
-    @unittest.skipUnless(os.name == 'nt', 'Windows install cache layout')
-    def test_unwritable_install_cache_uses_user_profile(self):
-        import storage_paths
-        with patch.object(storage_paths, 'installation_root', return_value=self.root/'blocker'):
-            self.assertEqual(storage_paths.cache_root(), self.root/'local'/'StudentAgeStudio'/'Cache')
+    def beside(self, editor):
+        return patch.object(self.paths, 'installation_root', return_value=editor)
 
-    @unittest.skipUnless(os.name == 'nt', 'Windows install cache layout')
-    def test_writable_install_cache_keeps_existing_path(self):
-        import storage_paths
-        with patch.object(storage_paths, 'installation_root', return_value=self.root/'app'):
-            self.assertEqual(storage_paths.cache_root(), self.root/'app'/'Cache')
+    def test_a_cache_in_use_beside_the_editor_stays_there(self):
+        (self.root/'app/Cache/Games').mkdir(parents=True)
+        with self.beside(self.root/'app'):
+            self.assertEqual(self.paths._install_cache_dir(), self.root/'app/Cache')
+
+    def test_a_new_editor_uses_the_user_folder(self):
+        with self.beside(self.root/'app'):
+            self.assertEqual(self.paths._install_cache_dir(), self.user/'Cache')
+
+    def test_an_unwritable_install_folder_is_not_used(self):
+        (self.root/'app/Cache/Games').mkdir(parents=True)
+        with self.beside(self.root/'app'), patch.object(self.paths.tempfile, 'TemporaryFile', side_effect=PermissionError('locked')):
+            self.assertEqual(self.paths._install_cache_dir(), self.user/'Cache')
+
+    def test_an_editor_unpacked_into_the_mods_folder_keeps_no_cache_there(self):
+        editor = self.root/'PakyiGame/StudentAge/Mods/Studio'
+        (editor/'Cache/Games').mkdir(parents=True)
+        with self.beside(editor):
+            self.assertEqual(self.paths._install_cache_dir(), self.user/'Cache')
+
+    def test_a_chosen_cache_inside_the_mods_folder_moves_out_with_its_content(self):
+        old = self.root/'PakyiGame/StudentAge/Mods/Cache'
+        (old/'Games/1').mkdir(parents=True); (old/'Games/1/a.png').write_bytes(b'picture'); (old/'别人的文件.txt').write_text('keep')
+        self.user.mkdir(); self.settings.write_text(json.dumps({'cachePath': str(old), 'theme': 'day'}), encoding='utf-8')
+        self.assertEqual(self.paths.cache_root(), self.user/'Cache')
+        self.assertEqual((self.user/'Cache/Games/1/a.png').read_bytes(), b'picture')
+        self.assertEqual(sorted(p.name for p in old.iterdir()), ['别人的文件.txt'])
+        self.assertEqual(json.loads(self.settings.read_text(encoding='utf-8')), {'cachePath': str(self.user/'Cache'), 'theme': 'day'})
+        self.assertEqual(self.paths.moved_cache, (str(old), str(self.user/'Cache')))
 
 
 class CommitBackupQuotaTests(unittest.TestCase):

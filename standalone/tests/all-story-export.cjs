@@ -8,7 +8,7 @@ const assert=require('node:assert/strict'),H=require('../history.js'),Timeline=r
  const branchDoc={events:{1:{id:1,title:'分支',talkId:[1]}},persons:{},options:{10:{id:10,content:'去公园',talkId:[2]}},talks:{1:{id:1,content:'选择',option:[10],nextTalk:[3]},2:{id:2,content:'选项内容',nextTalk:[3]},3:{id:3,content:'后文',nextTalk:[4]},4:{id:4,content:'内部',nextTalk:[5],nextTalk2:[6]},5:{id:5,content:'条件正文',nextTalk:[6]},6:{id:6,content:'内部退出',nextTalk:[1]}}};
  const f={'3:b1':{kind:'condition',parentTalkId:3,branchId:1,routerId:4,exitId:6,endId:99,talkIds:[5],baseNext:[]}};
  const branchText=await H.allStories(branchDoc,[1],{Timeline,Branches,text,branchFolders:f});assert(branchText.includes('选项 去公园'));assert(branchText.includes('分支1'));assert(branchText.includes('条件正文'));assert(!branchText.includes('内部'));assert.equal(branchText.match(/旁白 选择/g).length,1);
- await assert.rejects(()=>H.allStories(doc,[],{Timeline,Branches,text}),/没有/);
+ await assert.rejects(()=>H.allStories(doc,[],{Timeline,Branches,text}),/无可导出/);
  await assert.rejects(()=>H.allStories(doc,[1],{Timeline,Branches,text,load:()=>{throw Error('读取失败');}}),/读取失败/);
  console.log('all-story-export: pages, drafts, sort, shared/cyclic paths, options, branches, empty/notice and failure passed');
 })().catch(e=>{console.error(e);process.exitCode=1;});

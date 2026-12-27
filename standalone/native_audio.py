@@ -1,10 +1,14 @@
 """Keep native TalkCfg.audio authoritative across editor round trips."""
-import copy
+from plain import clone
 from collections import deque
+
+# TalkCfg.audio of -1 starts and stops nothing: when the story closes, the season's music is back at once instead of after
+# the piece has run out. It may stand on any line behind the one the last piece starts on (NewTalkView.PlayAudio).
+BACK = -1
 
 
 def reconcile(cues, talks):
-    cues = copy.deepcopy(cues)
+    cues = clone(cues)
     # Unfinished, valid-JSON drafts are retained until the author completes them.
     # Reconciliation must never discard empty ranges or fail while opening them.
     if (not isinstance(cues.get('sfx', {}), dict) or not isinstance(cues.get('nativeAudio', {}), dict)
@@ -17,6 +21,7 @@ def reconcile(cues, talks):
     expected.update({k:v for k,v in cues.get('nativeAudio', {}).items() if k not in expected})
     for key, row in talks.items():
         actual = row.get('audio', 0)
+        if actual == BACK: continue  # says what follows the story; what is heard until then stays as it was
         changed = actual != snapshot[key] if key in snapshot else actual not in (0, expected.get(key, actual))
         if not changed: continue
         # A built-in edit (including clearing music) supersedes stale Studio cues.
@@ -77,14 +82,19 @@ def export(cues, previous, talks, original, audios, events=None, options=None):
     # Compute the music arriving through continuation lines as well as directly
     # adjacent ranges. A 0 or a gap between two ranges of the same track must not
     # turn the next range into a restart. Ambiguous joins keep an entry command.
+    # A line without words is passed over in the game, music and all: the piece begins on the next one that has some.
+    # (A piece with a volume or an end of its own starts by an effect, and effects do run on such a line.)
+    silent = {str(i) for g in cues['bgm'] if g.get('loop', True) and g.get('volume', 1) == 1 for i in g['talkIds']
+              if 'content' in talks.get(str(i), {}) and not str(talks[str(i)]['content'] or '').strip()}
     planned = {}
     for key, row in talks.items():
-        if key in music: value = music[key]
+        if key in silent: value = 0
+        elif key in music: value = music[key]
         elif key in native: value = native[key]
         elif cues['sfx'].get(key):
             first = cues['sfx'][key][0]
-            value = first['audioId'] if key not in music_possible and first.get('volume', 1) == 1 and not first.get('loop') else 0
-        elif key in previous.get('nativeSnapshot', {}) and row.get('audio', 0) == previous['nativeSnapshot'][key]: value = 0
+            value = first['audioId'] if key not in music_possible and row.get('audio', 0) != BACK and first.get('volume', 1) == 1 and not first.get('loop') else 0
+        elif row.get('audio', 0) == BACK or key in previous.get('nativeSnapshot', {}) and row.get('audio', 0) == previous['nativeSnapshot'][key]: value = 0
         else: value = row.get('audio', 0)
         planned[key] = value
     signatures = {str(i): (g['audioId'], g.get('loop', True), g.get('volume', 1))
@@ -108,13 +118,14 @@ def export(cues, previous, talks, original, audios, events=None, options=None):
                 arriving = {outgoing[p] for p in predecessors[key]}
                 outgoing[key] = next(iter(arriving)) if len(arriving) == 1 else None
                 queue.append(key)
-    snapshot = {}
+    snapshot, row_back = {}, {key: row.get('audio', 0) == BACK for key, row in talks.items()}
     for key in managed | set(previous.get('nativeSnapshot', {})):
         if key not in talks: continue
         value = planned[key]
         if key in music and value:
             parents = predecessors[key]
             if key not in roots and parents and all(outgoing.get(parent) == signatures[key] for parent in parents): value = 0
+        if not value and row_back[key]: value = BACK
         talks[key]['audio'] = value
         snapshot[key] = value
     cues['nativeSnapshot'] = snapshot

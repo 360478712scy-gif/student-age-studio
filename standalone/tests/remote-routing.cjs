@@ -7,7 +7,7 @@ CountedProxy.revocable=Proxy.revocable;
 const remoteBox={module:{exports:{}},Proxy:CountedProxy,TextEncoder};
 vm.runInNewContext(fs.readFileSync(path.join(root,'remote-talks.js'),'utf8'),remoteBox);
 const R=remoteBox.module.exports,sceneBox={window:{},StudentAgeRemoteTalks:R,setTimeout,clearTimeout};
-vm.runInNewContext(fs.readFileSync(path.join(root,'scene.js'),'utf8'),sceneBox);
+vm.runInNewContext(['scene-motion.js','scene.js'].map(f=>fs.readFileSync(path.join(root,''+f),'utf8')).join('\n'),sceneBox);
 const Scene=sceneBox.window.StudentAgeScene,plain=value=>JSON.parse(JSON.stringify(value));
 function makeRemote(rows){return R.create({version:1,generation:'routing',ids:Object.keys(rows),summaries:Object.fromEntries(Object.entries(rows).map(([id,{content,...record}])=>[id,{record,fields:Object.keys(rows[id]),excerpt:content||'',hasText:!!content}]))},async(_,body)=>{requests++;return {generation:'routing',revision:'r',rows:body.ids.map(id=>[id,JSON.stringify(rows[id])]),remaining:[]};},'r');}
 const rows={

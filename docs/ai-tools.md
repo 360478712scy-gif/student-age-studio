@@ -1,104 +1,101 @@
-# AI 工具：命令行与 MCP
+# AI 工具：编辑器内的助手、MCP 与命令行
 
-拾光工坊提供命令行工具（`standalone/studio_cli.py`）和 MCP 服务（`standalone/studio_mcp.py`），让 Claude、Codex 等 AI 助手直接读取和修改模组剧情。
+三种用法共用同一套工具（`standalone/studio_mcp.py` 声明，`studio_agent.py`、`studio_author.py`、`studio_outline.py`、`scoring.py` 实现），全部经过编辑器自身的保存流程：
 
-两者在进程内调用编辑器自己的后端逻辑，不单独写配置文件，所以保存行为和在编辑器里手动编辑完全一致：
+- 读到的内容与编辑器一致，包括尚未保存的修改。
+- 写入前核对版本。同一模组被编辑器、游戏或其他窗口改动时自动合并，不会覆盖他人的修改。
+- 返回的 `problems` 是内容上的问题，不影响保存，应当接着改好。
+- 删除内容须经作者同意。编辑器内的助手由编辑器弹出确认，外部工具由提示词约束。
+- 订阅模组只读。修改前用 `create_mod` 的 `copy_from` 复制一份。
 
-- 读取的是和编辑器相同的数据（模组内容加原版内容）。
-- 每次写入都基于当前版本：如果模组在此期间被编辑器、游戏或其他窗口修改过，会拒绝保存，而不是覆盖。
-- 保存前自动备份，并沿用编辑器的编号规则、对话归属和前提整理。
-- 编辑器检查出警告时不会直接写入，而是先把警告交给调用方，确认后才保存。
-- 所有写入命令都可以先用预览（`--dry-run` / `dry_run`）查看会改哪些表。
-- 订阅模组只读，只有本地模组可以修改。
+## 编辑器内的助手
 
-## 接入 AI 助手
+右上角的星形按钮或 `⌘J`（Windows 为 `Ctrl+J`）打开。自动识别本机的 Codex、Claude Code、Antigravity、DeepSeek Harness，也可填写 OpenAI 格式的接口。相关代码：
 
-最简单的方法：打开编辑器的「工坊设置 → 外观与偏好 → AI 工具」，点「复制安装提示词」，把内容发给 AI 助手，它会按本机路径自行完成安装和验证。Windows 版的编辑器文件夹里（与「拾光工坊.exe」同一层）也会自动生成同样内容的「AI安装MCP提示词.txt」。不知道本机路径时，可以把仓库根目录的 [AI安装MCP提示词.md](../AI安装MCP提示词.md) 发给 AI。
-
-也可以手动复制设置页里为本机生成的命令或配置。更新编辑器后路径可能变化，届时重新复制即可。
-
-自检：在启动命令后加 `--check`，服务会像客户端一样启动并列出模组，输出 `"ok": true` 表示正常；加 `--print-prompt` 输出完整安装提示词。
-
-- **Claude Code**：在终端运行一次设置页里的 `claude mcp add student-age-studio -- …`。
-- **Claude 桌面版等支持 `mcpServers` 的客户端**：把设置页里的 JSON 合并到客户端的 MCP 配置中。
-- **Codex**：把设置页里的内容粘贴到 `~/.codex/config.toml`。
-
-设置页生成的命令会通过安装版自带的固定入口启动，编辑器更新后仍然有效：
-
-- Windows 安装版：`StudioEngine.exe --server-only --mcp`，需要设置环境变量 `STUDIO_UPDATE_MANAGED=1`（设置页复制的配置已包含），不需要另装 Python。
-- Mac 安装版：App 自带的 Python 运行 App 内的 `update_bootstrap.py --mcp`，同样需要设置 `STUDIO_UPDATE_MANAGED=1`。
-- 源码运行：`python3 -B /path/to/standalone/studio_mcp.py`。
-
-任何支持 MCP（stdio 方式，即填写一条启动命令）的 AI 客户端都可以使用，例如 Claude、Codex、Cursor、Cline、Gemini CLI、Cherry Studio 等。
-
-默认使用编辑器保存的游戏与模组目录；`--mods`、`--game`、`--workshop` 可以覆盖。
-
-## MCP 工具
-
-给 AI 看的完整使用说明见仓库根目录的 [AI使用说明.md](../AI使用说明.md)；连接后 AI 也可以调用 `read_guide` 读取同样的内容。
-
-| 工具 | 作用 |
+| 文件 | 内容 |
 |---|---|
-| `read_guide` | 读取 AI 使用说明 |
-| `list_mods` / `mod_summary` | 模组列表与概况 |
-| `list_events` / `get_event` | 列出事件；查看事件设置与按阅读顺序排列的对话、选项 |
-| `get_line` / `search_lines` | 查看一句对话；按文字搜索 |
-| `list_persons` | 人物与编号（旁白 = -1，主角 = 0） |
-| `list_assets` | 背景、音乐、音效、表情、CG、地点、事件类型、事件外对话用途 |
-| `list_commands` | 条件/效果模板，用于编写 condition 和 effect |
-| `create_event` / `add_lines` | 新建事件及全部对话；在事件中插入对话 |
-| `edit_line` | 修改台词、说话人、演出、CG、跳转、条件分支和本句效果 |
-| `set_options` | 增删改一句对话后的玩家选项 |
-| `delete_lines` / `set_music` | 删除对话并自动接上前后；设置一段对话的背景音乐 |
-| `update_event` / `delete_event` | 修改或删除事件 |
-| `describe_table` / `read_table` / `update_rows` | 其他配置表：字段说明、读取、新增修改删除 |
-| `list_external_dialogues` / `create_external_dialogue` | 事件外对话（送礼、闲聊、小游戏开场等） |
-| `import_asset` / `create_mod` / `backup_mod` | 导入图片音频、新建或复制模组、立即备份 |
-| `check_mod` / `json_file` | 检查断开的连接和不会出现的结局段落；最后手段直接读写 JSON |
+| `assistant.py` | 会话、消息、排队、撤回、接口路由 |
+| `assistant_links.py` | 连接各工具与模型接口 |
+| `assistant_rules.py` | 随消息送达的资料，按关键词选取专题 |
+| `assistant_story.py` | 剧情模式与编辑模式、方案与大纲的确认 |
+| `assistant_memory.py` | 长期记忆：规矩与习惯 |
+| `assistant_changes.py` | 记录每一步改动，支持逐条撤回 |
+| `assistant_art.py`、`art_kit.py`、`comfy.py` | 立绘、表情与服装差分、人物设定图与插画、抠图 |
+| `assistant_media.py`、`assistant_voice.py` | 图片与音频接口、语音输入 |
+| `assistant_web.py` | 联网搜索与读取网页 |
+| `assistant_tools.py` | 只在编辑器内提供的工具，包括教程与报错分析 |
+
+剧情模式：写一句以上的剧情之前先提交方案、思路或大纲，确认后才能写入，由 `assistant_story.gate` 在代码中检查。编辑模式：按要求直接修改。
+
+资料库源文件位于 `tools/knowledge/`，每个文件一个专题，首行为“关于”，次行为“关键词”。修改后运行：
+
+```sh
+python3 tools/build_knowledge.py
+python3 standalone/ai_guide.py --write
+```
+
+## 接入外部 AI
+
+在“工坊设置 › 外部 AI 工具”中复制安装提示词并发送给 AI，由其按本机路径完成安装。也可复制同一页的命令或配置：
+
+- Claude Code：运行 `claude mcp add student-age-studio -- …`。
+- 使用 `mcpServers` 的客户端：将 JSON 合并到客户端配置。
+- Codex：粘贴到 `~/.codex/config.toml`。
+
+启动命令固定，更新编辑器后仍然有效：
+
+- Windows 客户端：`StudioEngine.exe --server-only --mcp`，环境变量 `STUDIO_UPDATE_MANAGED=1`。
+- Mac 客户端：App 自带的 Python 运行 `update_bootstrap.py --mcp`，环境变量相同。
+- 源码：`python3 -B standalone/studio_mcp.py`。
+
+加 `--check` 自检，加 `--print-prompt` 输出安装提示词；`--mods`、`--game`、`--workshop` 指定目录。
+
+## 工具
+
+完整写法见 [AI使用说明.md](../AI使用说明.md)，由 `ai_guide.py` 生成。
+
+| 类别 | 工具 |
+|---|---|
+| 了解 | `read_guide`、`list_mods`、`mod_overview`、`find`、`get_event`、`usages`、`play_event`、`check_mod` |
+| 素材与人物编号 | `list_persons`、`list_assets` |
+| 条件与效果 | `list_commands`、`explain_commands`、`list_switches`、`create_switch` |
+| 大纲 | `get_outline`、`save_outline`（编辑器内的助手改用 `propose` 提交，由作者确认） |
+| 剧情 | `create_events`、`add_lines`、`edit_line`、`set_options`、`update_event`、`adopt_original`、`organize_events` |
+| 音乐 | `score_event`、`set_music` |
+| 其他内容 | `describe_table`、`read_table`、`save_records`、`save_person`、`save_messages`、`save_post`、`list_external_dialogues`、`create_external_dialogue`、`import_assets` |
+| 模组 | `create_mod`、`backup_mod`、`json_file` |
+| 删除 | `delete_lines`、`delete_event`、`delete_records` |
+
+编辑器内另有 `propose`、`remember`、`show_tutorial`、`read_errors`、图片与音频生成等工具，见 `assistant_tools.py`。
+
+全部工具说明随每次对话送达，测试限制了总长度。增加工具或参数时应同时精简现有说明。
 
 ### 对话写法
 
 ```json
 [
-  {"speaker": "旁白", "text": "放学后，教室里只剩下你们两个人。"},
-  {"speaker": "梁超杰", "text": "喂，你周末有空吗？", "enter": "中", "expression": "微笑", "background": 105, "music": "心动足迹"},
-  {"speaker": "主角", "text": "（要答应他吗？）", "options": [
-    {"text": "答应", "lines": [{"speaker": "梁超杰", "text": "太好了！"}]},
-    {"text": "拒绝", "lines": [{"speaker": "梁超杰", "text": "……好吧。"}]}
+  {"speaker": "旁白", "text": "放学后，教室里只剩下两个人。", "background": "教室", "cast": {"梁超杰": "中"}},
+  {"speaker": "梁超杰", "text": "周末有空吗？", "expression": "微笑"},
+  {"speaker": "主角", "text": "（周末似乎没有安排。）", "options": [
+    {"text": "答应", "key": "yes", "lines": [{"speaker": "梁超杰", "text": "太好了！"}], "effect": [[20, 1, 3, 5]]},
+    {"text": "拒绝", "lines": [{"speaker": "梁超杰", "text": "好吧。", "expression": "失落"}]}
   ]},
   {"speaker": "旁白", "text": "上课铃响了。", "sound": "电话铃声", "exit": ["梁超杰"]}
 ]
 ```
 
-- `speaker` 可以写人物名称、人物编号、`旁白` 或 `主角`。省略时默认为旁白。
-- `enter` 表示说话人在这句登场或换位置，写 `"左"`、`"中"`、`"右"`（原版编号为 1 左、2 右、3 中）。已经站在该位置的人物不会重复登场。
-- `expression` 是说话人的表情，写名称或编号；`expressions` 可以同时改其他在场人物的表情，如 `{"梁超杰": "高兴"}`。`exit` 写在这句退场的人物。
-- `background` 从这句起换背景。按游戏规则，换背景会让在场人物全部退场，之后的句子要重新写 `enter`。
-- `music` 从这句开始播放背景音乐，直到下一个写了 `music` 的句子；`sound` 在这句播放音效。
-- 素材编号用 `list_assets` 查：背景（有图片路径和拼音文件名）、背景音乐、音效和人物表情。
-- 在已有对话之后插入时，工具会沿着剧情推算当时在场的人物和位置，新对话接着原来的站位。写了动作的句子，游戏不会让说话人自动登场，工具会自动补上。
-- 带 `options` 的句子之后出现玩家选项。每个分支的对话结束后，默认接回下一句主线；设置 `"rejoin": false` 时，分支结束即事件结束。
-- 事件编号自动分配；对话编号为 `事件号×1000+序号`，按阅读顺序排列。
+- 开场时已在画面里的人物都在第一句登场，包括不说话的人物；中途到场、画外音与仅被提及的人物不提前登场。换背景后在场人物全部退场，须重新安排。
+- 选项的分支默认接回后续主线，`"rejoin": false` 时在分支末尾结束。`key` 供后续事件的 `after_option` 引用。
+- 音乐从写入的一句循环到下一个起点，只在所写的分支内生效。通常留空，写完后由 `score_event` 处理。
+- 编号自动分配，对话编号为“事件编号 × 1000 + 序号”。以返回的编号为准。
 
 ## 命令行
 
-输出均为 JSON。退出码：0 表示成功，1 表示出错，2 表示有保存警告需要确认（把返回的 `warnings` 用 `--confirm` 传回即可）。
-
-```
-python3 studio_cli.py mods
-python3 studio_cli.py events "我的模组" -q 放学
-python3 studio_cli.py event "我的模组" 1234567
-python3 studio_cli.py create-event "我的模组" --title 放学后 --lines @lines.json --map 2 --dry-run
-python3 studio_cli.py add-lines "我的模组" 1234567 --lines '[{"speaker":"旁白","text":"……"}]' --after 1234567002
-python3 studio_cli.py edit-line "我的模组" 1234567001 --text "新的台词" --enter 中 --expression 害羞
-python3 studio_cli.py set-music "我的模组" 1234567001 1234567002 1234567003 --music 心动足迹
-python3 studio_cli.py assets "我的模组" backgrounds -q tiantai
-python3 studio_cli.py delete-lines "我的模组" 1234567003
-python3 studio_cli.py commands "我的模组" condition -q 好感
+```sh
+python3 standalone/studio_cli.py --help
+python3 standalone/studio_cli.py find "我的模组" --text 天台
+python3 standalone/studio_cli.py get_event "我的模组" --event 1234567
+python3 standalone/studio_cli.py create_events "我的模组" --events @events.json
 ```
 
-`--lines`、`--set`、`--rows`、`--condition`、`--effect` 都接受三种写法：直接写 JSON、`@文件`、或 `-`（从标准输入读取）。
-
-## 与编辑器同时使用
-
-编辑器开着时也可以使用这些工具。如果编辑器里还有未保存的修改，之后在编辑器里保存时会提示「模组已被其他窗口修改」，不会悄悄覆盖。建议先在编辑器里保存，再让 AI 修改；AI 改完后，在编辑器里重新打开模组即可看到结果。
+命令与参数由工具声明生成，名称相同，参数中的下划线可写为短横线。数组与对象可直接写 JSON、写 `@文件`，或写 `-` 从标准输入读取。输出为 JSON，退出码 0 为成功，1 为出错。

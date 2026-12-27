@@ -1,5 +1,5 @@
 """Native entry bindings for event-less dialogue folders. Writes join Store.save's transaction."""
-import copy
+from plain import clone
 import json
 import save_review
 from pathlib import Path
@@ -52,22 +52,6 @@ def rows_for(store, project, name):
     return {**native, **store.table(project.id,name)['rows']}
 
 
-def catalog(store, project_id, api):
-    with store.lock, store.catalog_scope():
-        project = store.project(project_id)
-        commands = store.workshop_info(project.id)['commands']
-        names = {d['table'] for d in DEFINITIONS if not d.get('disabled')}
-        names.update(('PersonCfg','PersonGrowCfg','ItemCfg','BookCfg','MapCfg','BgCfg','MinigameCfg'))
-        for schema in SCHEMAS.values():
-            names.update(f['range']['table'] for f in schema['fields'] if f.get('range',{}).get('table') and ' / ' not in f['range']['table'])
-        for templates in commands.values():
-            if isinstance(templates,list):
-                names.update(p['range']['table'] for t in templates for p in t.get('parameters',[]) if p.get('range',{}).get('table') and ' / ' not in p['range']['table'])
-        import plugin_mode
-        refs = {n: plugin_mode.visible(project,api,n,rows_for(store,project,n)) for n in sorted(names)}
-        return dict(definitions=DEFINITIONS, schemas=SCHEMAS, refs=refs, commands=commands, revision=store.revision(project))
-
-
 def read_path(row, path):
     value=row
     for part in path:
@@ -77,7 +61,7 @@ def read_path(row, path):
         else:
             if not isinstance(value,dict):return None
             value=value.get(part)
-    return copy.deepcopy(value)
+    return clone(value)
 
 
 def write_path(row,path,value):
@@ -86,7 +70,7 @@ def write_path(row,path,value):
         if isinstance(part,int):
             while len(node)<=part:node.append([] if index+1<len(path) else 0)
         if index==len(path)-1:
-            node[part]=copy.deepcopy(value);return
+            node[part]=clone(value);return
         if isinstance(node,dict) and (part not in node or node[part] is None):node[part]=[] if isinstance(path[index+1],int) else {}
         node=node[part]
 
@@ -121,7 +105,7 @@ def apply_draft(store, project, groups, previous, all_maps, touched, api, normal
         for folder in draft.values():
             if not isinstance(folder, dict) or not isinstance(folder.get('talkIds'), list): continue
             for ident in folder['talkIds']:
-                if str(ident) in talks: talks[str(ident)] = copy.deepcopy(talks[str(ident)])
+                if str(ident) in talks: talks[str(ident)] = clone(talks[str(ident)])
     try:
         if notes: raise api.ApiError(notes[0])
         result = apply(store, project, draft, previous if isinstance(previous, dict) else {}, working, changed, api, normalized_entries)
@@ -144,7 +128,7 @@ def apply_draft(store, project, groups, previous, all_maps, touched, api, normal
             old_uses = {u.get('id'): u for u in old.get('uses', []) if isinstance(u, dict)} if isinstance(old, dict) and isinstance(old.get('uses', []), list) else {}
             for use in folder['uses']:
                 if isinstance(use, dict) and isinstance(use.get('id'), str) and '_target' in old_uses.get(use['id'], {}):
-                    use['_target'] = copy.deepcopy(old_uses[use['id']]['_target'])
+                    use['_target'] = clone(old_uses[use['id']]['_target'])
     notes = list(dict.fromkeys([*notes, '用途草稿已保存，未完成的绑定沿用原有游戏配置。']))
     for issue in notes: save_review.note(issue)
     return draft, notes
@@ -152,7 +136,7 @@ def apply_draft(store, project, groups, previous, all_maps, touched, api, normal
 
 def apply(store,project,groups,previous,all_maps,touched,api,normalized_entries=None):
     """Resolve real CFG targets, merge only edited fields, reject collisions, then write atomically."""
-    groups=copy.deepcopy(groups)
+    groups=clone(groups)
     previous={fid:folder for fid,folder in previous.items() if isinstance(folder,dict)}
     from external_sequence import compile_sequences
     compile_sequences(store,groups,previous,all_maps,touched,api)
@@ -162,7 +146,7 @@ def apply(store,project,groups,previous,all_maps,touched,api,normalized_entries=
             if isinstance(u,dict) and isinstance(u.get('id'),str) and u['id']:old[(fid,u['id'])]=u
     refs={}; changed={}; claims=[]; result=[]; seen=set(); gift_modes={}
     def table(name):
-        if name not in refs:refs[name]={**rows_for(store,project,name),**copy.deepcopy(all_maps.get(name+'.json',{}))}
+        if name not in refs:refs[name]={**rows_for(store,project,name),**clone(all_maps.get(name+'.json',{}))}
         return refs[name]
     def claim(name,rid,path,identity):
         for t,i,p,who in claims:
@@ -221,7 +205,7 @@ def apply(store,project,groups,previous,all_maps,touched,api,normalized_entries=
             if not rid:
                 if not d.get('create'):raise api.ApiError('请选择已有的'+d['label']+'配置。')
                 rid=store.record_ids.allocate(name,rows)
-                row={f['name']:copy.deepcopy(f.get('default')) for f in SCHEMAS[name]['fields']}
+                row={f['name']:clone(f.get('default')) for f in SCHEMAS[name]['fields']}
                 row['id']=rid;rows[str(rid)]=row
             rid=_int(rid,'用途配置编号',api);row=rows.get(str(rid))
             if row is None:raise api.ApiError('用途配置不存在，请重新选择。')
@@ -236,7 +220,7 @@ def apply(store,project,groups,previous,all_maps,touched,api,normalized_entries=
                 # Unchanged fields are not ownership claims on a shared native row.
                 if value==base.get(key) and (not prior or value==prior_params.get(key)):continue
                 claim(name,rid,[key],identity)
-                row[key]=copy.deepcopy(value)
+                row[key]=clone(value)
             path=[d['field']]
             if shape=='gift':
                 row.setdefault('npc',[]);slot=row['npc'].index(npc) if npc in row['npc'] else len(row['npc'])
@@ -255,7 +239,7 @@ def apply(store,project,groups,previous,all_maps,touched,api,normalized_entries=
                 if slot==len(inputs):inputs.append(answer)
                 path.append(slot)
             if shape=='phase':
-                if d['field']=='talks2' and not row.get('talks2'):row['talks2']=copy.deepcopy(row.get('talks') or [])
+                if d['field']=='talks2' and not row.get('talks2'):row['talks2']=clone(row.get('talks') or [])
                 path.append(d['slot'])
             if shape=='first':path.append(0)
             if shape in ('pair','gift','answer'):
@@ -280,9 +264,9 @@ def apply(store,project,groups,previous,all_maps,touched,api,normalized_entries=
         if uses:folder['uses']=uses
     for (name,rid),row in changed.items():
         local=all_maps.setdefault(name+'.json',{})
-        if local.get(rid)!=row:local[rid]=copy.deepcopy(row);touched.add(name+'.json')
+        if local.get(rid)!=row:local[rid]=clone(row);touched.add(name+'.json')
     # Base values come from the final merged record, not an earlier panel snapshot.
     for u,row,d in result:
-        u['params']={k:copy.deepcopy(row.get(k)) for k in d['fields'] if k in row}
-        u['baseParams']=copy.deepcopy(u['params'])
+        u['params']={k:clone(row.get(k)) for k in d['fields'] if k in row}
+        u['baseParams']=clone(u['params'])
     return groups

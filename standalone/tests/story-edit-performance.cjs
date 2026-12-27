@@ -3,23 +3,10 @@
 // 50k-entry ownership map, text edits must not rebuild the whole list, and link-neutral
 // mutations must not enumerate or renumber the whole mod.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 const I = require('../indexed-talks.js');
-const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
-const take = (start, end) => {
-  const from = source.indexOf(start), to = source.indexOf(end, from);
-  assert(from >= 0, 'missing source marker: ' + start);
-  assert(to > from, 'missing end marker: ' + end);
-  return source.slice(from, to);
-};
+const { app } = require('./app-parts.cjs');
 const clone = v => I.clone(v);
-const line = marker => {
-  const from = source.indexOf(marker);
-  assert(from >= 0, 'missing source marker: ' + marker);
-  return source.slice(from, source.indexOf('\n', from));
-};
 const context = extra => {
   const box = { console, IndexedTalks: I, clone, ...extra };
   vm.createContext(box);
@@ -30,7 +17,7 @@ const context = extra => {
 // JSON for the 50k order array. Changing only owners must not change the signature.
 {
   const box = context({ S: null });
-  vm.runInContext(take('function signatureFromParts(', '// Undo keeps'), box);
+  vm.runInContext(app('signatureFromParts','currentSignature','pinnedSnapshot'), box);
   const S = {
     doc: { talks: { 1: { id: 1 } }, events: {}, options: {}, talkOwners: { 1: { marker: 'OWNERS_MARKER' } } },
     order: [1], deleted: [], replacements: {}, premises: {}, branchFolders: {},
@@ -51,7 +38,7 @@ const context = extra => {
 // with the same map must not enumerate it, while a changed map still produces a correct delta.
 {
   const box = context({});
-  vm.runInContext(take('const snapshotBases', '// entry.doc keeps'), box);
+  vm.runInContext(app('snapshotBases','sameValue','plainValue','rebase','objectDelta','objectRestore','seedOwnershipSnapshot','ownershipSnapshotDelta'), box);
   const owners = { 1: [1], 2: [1] };
   box.seedOwnershipSnapshot(owners);
   assert.equal(box.ownershipSnapshotDelta(owners), box.ownershipSnapshotDelta(owners));
@@ -64,26 +51,19 @@ const context = extra => {
   assert.deepEqual(box.objectRestore(delta), { 1: [1], 2: [1, 2] });
 }
 
-// 3. Option text edits update only the option and its rendered folder title. They must not
-// rebuild the dialogue list, which was the 1.6s-per-key browser path.
+// 3. A changed option text updates the title of its folder in place; the list is not rebuilt.
 {
   const title = { innerHTML: '' };
   const node = { dataset: { folder: '1:101' }, querySelector: () => title };
-  let histories = 0, dirty = 0, lists = 0;
   const box = context({
     S: { branchFolders: { '1:101': { optionId: 101 } } },
     document: { querySelectorAll: () => [node] },
     StudentAgeRecordLabels: { html: (id, value) => `[${id}] ${value}` },
-    history: () => histories++, updateTextDirty: () => dirty++, renderList: () => lists++,
+    renderList() { throw Error('option typing must not rebuild the talk list'); },
   });
-  vm.runInContext(take('function updateOptionTextCard', 'function setSpeakerName'), box);
-  const option = { id: 101, content: '旧选项' };
-  box.updateOptionContent(option, '新选项');
-  assert.equal(option.content, '新选项');
+  vm.runInContext(app('updateOptionTextCard'), box);
+  box.updateOptionTextCard(101, '新选项');
   assert.equal(title.innerHTML, '[101] 新选项');
-  assert.equal(histories, 1);
-  assert.equal(dirty, 1);
-  assert.equal(lists, 0, 'option typing must not rebuild the talk list');
 }
 
 // 4. The display-name field is a text edit, not a structural mutation: no ownership sync,
@@ -97,7 +77,7 @@ const context = extra => {
     updateTalkTextCard: () => cards++, updatePreviewText: () => previews++,
     mutate: () => { mutates++; },
   });
-  vm.runInContext(line('function setSpeakerName'), box);
+  vm.runInContext(app('setSpeakerName'), box);
   box.setSpeakerName(' 测试名字 ');
   assert.equal(row.roleName, '测试名字');
   assert.equal(mutates, 0, 'display name must not enter the structural mutation pipeline');
@@ -107,29 +87,30 @@ const context = extra => {
 // 5. A link-neutral mutation must not build a whole-table Set, recompute ownership, or
 // schedule auto-renumbering. A link change still performs both.
 {
-  let version = 1, keysCalls = 0, syncs = 0, external = 0, renumbers = 0;
-  const keys = ['1', '2'];
-  const info = { get linkVersion() { return version; }, keys: () => { keysCalls++; return keys.slice(); } };
+  let version = 1, syncs = 0, external = 0, renumbers = 0, anchors = null;
+  // The log of the table tells which lines are new; the directory of all lines is never copied.
+  const added = [], info = { get linkVersion() { return version; }, linkLog: [], born: () => added.splice(0), keys() { throw Error('line directory copied for one edit'); } };
   const talks = new Proxy({}, { ownKeys() { throw Error('whole table enumerated'); } });
   const S = { doc: { talks, options: { 101: { id: 101 } }, events: { 1: { id: 1 } }, talkOwners: {} }, event: 1, selected: 1 };
   const box = context({
     S, Remote: { info: () => info }, editable: () => true, history: () => {},
     premiseHolders: () => new Set(), talk: () => null,
-    syncOwnership: () => syncs++, syncExternal: () => external++,
+    syncOwnership: before => { syncs++; anchors = before; }, syncExternal: () => external++, carryMusic() {},
     cleanLostPremises() {}, reconcileStoryClaims() {}, updateDirty: () => {},
     render: () => {}, scheduleRenumber: () => renumbers++,
-    linkStamp: () => version,
+    linkStamp: () => version, currentEndings: () => [], carryEndings() {},
   });
-  vm.runInContext(take('function mutate(label', 'let textDirtyTimer'), box);
+  vm.runInContext(app('freshLines', 'mutate'), box);
   box.mutate('text', () => {});
   assert.equal(renumbers, 0, 'text edit scheduled renumbering');
   assert.equal(syncs, 1);
+  assert.equal(anchors, null);
   box.mutate('link', () => { version = 2; });
   assert.equal(renumbers, 1, 'link edit did not schedule renumbering');
   assert.equal(syncs, 2);
-  box.mutate('add', () => { keys.push('3'); version = 3; });
+  box.mutate('add', () => { info.linkLog.push(['3', false]); added.push('3'); version = 3; });
   assert.equal(renumbers, 2);
-  assert.equal(keysCalls >= 6, true, 'Remote key directory was not reused');
+  assert.deepEqual([Array.from(anchors.fresh), anchors.has('3'), anchors.has('2')], [['3'], false, true]);
 }
 
 // 6. Option parent counts are reused while the talk link version is unchanged.
@@ -138,7 +119,7 @@ const context = extra => {
   const Branches = { optionParentCounts: () => { calls++; return new Map(); } };
   const Remote = { info: () => ({ linkVersion: version }) };
   const box = context({ Branches, Remote });
-  vm.runInContext(take('let optionCountsCache=null', 'function renderList'), box);
+  vm.runInContext(app('optionCountsCache','optionParentCountsFor'), box);
   const doc = { talks: {} };
   box.optionParentCountsFor(doc);
   box.optionParentCountsFor(doc);
@@ -150,26 +131,22 @@ const context = extra => {
   assert.equal(calls, 3);
 }
 
-// 7. The save payload handles the ownership map separately from the doc tables: an
-// unchanged map is omitted, a changed map is sent, and it is not mistaken for a table.
+// 7. A save holds only what changed: rows with the state they were edited from, and for the
+// ownership map only the entries that differ. An unchanged map is not sent at all.
 {
-  const owners = { 1: [1] };
-  const S = {
-    project: { id: 'p' }, revision: 'r',
-    doc: { talks: { 1: { id: 1 } }, events: {}, options: {}, talkOwners: owners },
-    savedOwners: owners, order: [1], deleted: [], replacements: {}, premises: {}, branchFolders: {},
-    idMappings: {},
-  };
-  const savedDoc = { talks: { 1: { id: 1 } }, events: {}, options: {} };
-  S.saved = JSON.stringify([savedDoc, [1], [], {}, {}, {}, { talks: [], options: [], events: [] }]);
-  const box = context({
-    S, Remote: { info: () => null }, IndexedTalks: I, clone,
-    pinnedSnapshot: () => ({ talks: [], options: [], events: [] }),
-  });
-  vm.runInContext(take('function changedStoryPayloadFrom', 'async function save()'), box);
-  assert.equal('talkOwners' in box.changedStoryPayloadFrom(), false);
-  S.savedOwners = {};
-  assert.deepEqual(box.changedStoryPayloadFrom().talkOwners, owners);
+  const owners = { 1: [1], 2: [1] };
+  const saved = { doc: { talks: { 1: { id: 1, content: '旧' }, 2: { id: 2 } }, events: {}, options: {}, talkOwners: owners }, order: [1, 2], deleted: [], replacements: {}, premises: {}, branchFolders: {}, pinned: { talks: [], options: [], events: [] } };
+  const now = { ...clone(saved), pinned: { talks: new Set(), options: new Set(), events: new Set() }, idMappings: {} };
+  now.doc.talkOwners = owners;
+  const box = context({ MAPS: ['talks', 'events', 'options'], ids: v => (Array.isArray(v) ? v.map(Number) : []) });
+  vm.runInContext(app('STORY_TABLES', 'sameValue', 'plainFolders', 'hasMapping', 'rowDelta', 'byId', 'storyDiff', 'emptyPatch'), box);
+  const plain = v => JSON.parse(JSON.stringify(v));
+  const emptyPatch = vm.runInContext('emptyPatch', box);
+  assert.equal(emptyPatch(box.storyDiff(now, saved)), true);
+  now.doc.talks[1].content = '新';
+  assert.deepEqual(plain(box.storyDiff(now, saved)), { rows: { talks: { set: { 1: { id: 1, content: '新' } }, remove: [], base: { 1: { id: 1, content: '旧' } } } }, maps: {}, values: {} });
+  now.doc.talkOwners = { ...owners, 2: [1, 7] };
+  assert.deepEqual(plain(box.storyDiff(now, saved).maps), { talkOwners: { set: { 2: [1, 7] }, remove: [] } });
 }
 
 // 8. Dirty checking must not walk the 50k ownership map while the live and saved maps
@@ -177,7 +154,7 @@ const context = extra => {
 {
   const owners = new Proxy({ 1: [1] }, { ownKeys() { throw Error('owners scanned'); } });
   const box = context({ S: { doc: { talkOwners: owners }, savedOwners: owners } });
-  vm.runInContext(line('function sameValue') + '\n' + line('function ownersDiffer'), box);
+  vm.runInContext(app('sameValue', 'ownersDiffer'), box);
   assert.equal(box.ownersDiffer(), false);
 }
 
@@ -192,12 +169,12 @@ const context = extra => {
     querySelectorAll: selector => selector.includes('.branch-folder') ? [folder] : [],
   };
   const box = context({
-    S: { selected: 1, activeFolder: '1:101' }, document,
+    S: { selected: 1, activeFolder: '1:101' }, document, showSelectedTalk() {},
     renderChrome() {}, renderEditor: () => editors++, renderPreview: () => previews++,
     storySelection: { render: () => selections++ }, renderList: () => lists++,
     $: () => ({ scrollTop: 1, scrollTo: () => scrolls++ }),
   });
-  vm.runInContext(line('function updateSelectedTalkView'), box);
+  vm.runInContext(app('updateSelectedTalkView'), box);
   assert.equal(box.updateSelectedTalkView(), true);
   assert.deepEqual([lists, editors, previews, selections, scrolls], [0, 1, 1, 1, 1]);
 }

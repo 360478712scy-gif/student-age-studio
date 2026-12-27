@@ -3,168 +3,79 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>拾光工坊 · 学生时代模组编辑器</title>
+  <meta name="color-scheme" content="dark">
+  <title>拾光工坊 2.0 · 学生时代模组编辑器</title>
   <link rel="icon" href="/icon.png">
-  <link rel="stylesheet" href="/onboarding.css">
-  <link rel="stylesheet" href="/styles.css">
-  <link rel="stylesheet" href="/workshop.css">
-  <link rel="stylesheet" href="/workshop-publish.css">
-  <link rel="stylesheet" href="/warehouse.css">
-  <link rel="stylesheet" href="/social.css">
-  <link rel="stylesheet" href="/asset-picker.css">
-  <link rel="stylesheet" href="/scene-dialogue.css">
-  <link rel="stylesheet" href="/events.css">
-  <link rel="stylesheet" href="/ui-controls.css">
-  <link rel="stylesheet" href="/navigation.css">
-  <link rel="stylesheet" href="/performance.css">
-  <link rel="stylesheet" href="/preview-ui.css">
   <script>window.STUDIO_TOKEN = "__STUDIO_TOKEN__";</script>
-  <link rel="stylesheet" href="/record-ids.css">
-  <link rel="stylesheet" href="/record-labels.css">
-  <script src="/original-mode.js" defer></script>
-  <script src="/record-labels.js" defer></script>
-  <script src="/search-pinyin.js" defer></script>
-  <script src="/search.js" defer></script>
-  <script src="/record-ids.js" defer></script>
-  <script src="/expressions.js" defer></script>
-  <script src="/asset-names.js" defer></script>
-  <script src="/preview-ui.js" defer></script>
-  <script src="/video-library.js" defer></script>
-  <link rel="stylesheet" href="/video-library.css">
-  <script src="/screen-effects.js" defer></script>
-  <link rel="stylesheet" href="/screen-effects.css">
-  <script src="/preview-text.js" defer></script>
-  <script src="/scene.js" defer></script>
-  <script src="/branches.js" defer></script>
-  <script src="/timeline.js" defer></script>
-  <script src="/conditions.js" defer></script>
-  <script src="/condition-library.js" defer></script>
-  <script src="/effects.js" defer></script>
-  <script src="/history.js" defer></script>
-  <script src="/dialogue-text.js" defer></script>
-  <script src="/dialogue-selection.js" defer></script>
-  <link rel="stylesheet" href="/dialogue-selection.css">
-  <script src="/action-editor.js" defer></script>
-  <script src="/ui-controls.js" defer></script>
-  <script src="/events.js" defer></script>
-  <script src="/save-review.js" defer></script>
-  <script src="/event-ownership.js" defer></script>
-  <script src="/remote-talks.js" defer></script>
-  <script src="/indexed-talks.js" defer></script>
-  <script src="/app.js" defer></script>
-  <script src="/social-media.js" defer></script>
-  <script src="/branch-tree.js"></script>
-<script src="/message-graph.js" defer></script>
-<script src="/social.js" defer></script>
-  <script src="/space-style.js" defer></script>
-  <script src="/space.js" defer></script>
-<script src="/event-types.js" defer></script>
-<script src="/event-bindings.js" defer></script>
-<script src="/character-ui.js" defer></script>
-<script src="/minigame-sudoku.js" defer></script>
-<script src="/minigame-library.js" defer></script>
-<script src="/character-states.js" defer></script>
-<script src="/character-controls.js" defer></script>
-
-<script src="/character-images.js" defer></script>
-<script src="/character-model.js" defer></script>
-<script src="/characters.js" defer></script>
-<script src="/warehouse.js" defer></script>
-<script src="/libraries.js" defer></script>
-<script src="/messages.js" defer></script>
-<script src="/idle-chats.js" defer></script>
-<script src="/external-uses.js" defer></script>
-<script src="/external-dialogues.js" defer></script>
-<link rel="stylesheet" href="/idle-chats.css">
-<script src="/goals.js" defer></script>
-<link rel="stylesheet" href="/plugin-mode.css">
-<script src="/plugin-mode.js" defer></script>
-<link rel="stylesheet" href="/editor-music.css">
-<script src="/editor-music.js" defer></script>
-<script src="/workshop-publish-ui.js" defer></script>
-<script src="/workshop.js" defer></script>
-  <script src="/app-updates.js" defer></script>
-  <script src="/dialogue-shortcuts.js" defer></script>
-  <script src="/locations.js" defer></script>
-  <script src="/asset-picker.js" defer></script>
-  <script src="/help.js" defer></script>
-  <script src="/navigation.js" defer></script>
-<link rel="stylesheet" href="/characters.css">
-<link rel="stylesheet" href="/space-style.css">
-<link rel="stylesheet" href="/minigame-library.css">
-<link rel="stylesheet" href="/goals.css">
-<link rel="stylesheet" href="/messages.css">
-<link rel="stylesheet" href="/json-editor.css">
-<link rel="stylesheet" href="/editor-theme.css">
-<script src="/config-doctor.js" defer></script>
-<script src="/json-editor.js" defer></script>
-<script src="/onboarding.js" defer></script>
-<link rel="stylesheet" href="/character-model.css">
-<link rel="stylesheet" href="/glass-palette.css">
-<link rel="stylesheet" href="/glass-theme.css">
-<link rel="stylesheet" href="/glass-tones.css">
-<link rel="stylesheet" href="/frosted-glass.css">
-<link rel="stylesheet" href="/home-feedback.css">
-<link rel="stylesheet" href="/atelier-tones.css">
-<link rel="stylesheet" href="/atelier.css">
-<link rel="stylesheet" href="/noir-tones.css">
-<link rel="stylesheet" href="/noir.css">
-<script src="/theme.js" defer></script>
-<script src="/noir.js" defer></script>
-<script src="/liquid-glass.js" defer></script>
+  <link rel="stylesheet" href="/pack/core.css?v=__BUILD__">
+  <script src="/pack/core.js?v=__BUILD__" defer></script>
 </head>
 <body>
-  <section id="studio-onboarding" class="brand-only" aria-label="拾光工坊启动与首次使用引导"><div class="startup-brand"><img src="/icon.png" alt="拾光工坊图标"><h1>拾光工坊</h1><p>学生时代模组编辑器</p></div></section>
-  <header class="app-header">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">◫</span><div><strong>拾光工坊</strong><span>学生时代 · 独立编辑器</span></div></div>
-    <div class="project-control"><span class="field-caption">模组</span><select id="project-select" aria-label="模组"><option value="">正在读取模组…</option></select><button class="icon-button" data-action="refresh-projects" title="刷新模组列表" aria-label="刷新模组列表">↻</button></div>
-    <div class="header-actions"><button id="open-workshop" class="secondary">工坊主页</button><button class="quiet" data-action="create-project">＋ 新建</button><button class="quiet" id="copy-project" data-action="copy-project" disabled>创建副本</button><span class="header-divider"></span><button class="icon-button" id="undo" data-action="undo" title="撤销 ⌘Z" aria-label="撤销" disabled>↶</button><button class="icon-button" id="redo" data-action="redo" title="重做 ⇧⌘Z" aria-label="重做" disabled>↷</button><button class="primary" id="save" data-action="save" disabled><span>保存模组</span><kbd>⌘S</kbd></button></div>
-  </header>
-  <main class="workspace">
-    <aside class="dialogue-sidebar">
-      <button class="text-button event-list-back" data-action="event-list">← 事件列表</button>
-      <div class="sidebar-preview"><button class="primary" data-action="preview-story">▶ 从所选对话预览</button></div>
-      <div class="event-controls"><select id="event-select" aria-label="当前事件"><option value="all">全部对话</option></select><button class="icon-button" data-action="event-details" title="事件设置" aria-label="事件设置">⋯</button></div>
-      <label class="search-box"><span aria-hidden="true">⌕</span><input id="talk-search" type="search" placeholder="搜索对话…" aria-label="搜索对话"><kbd>⌘F</kbd></label>
-      <div class="list-meta"><span id="talk-count">尚未打开模组</span></div><div class="new-content-actions"><button class="secondary" data-action="add-blank-talk">＋ 添加空白对话</button><button class="secondary" data-action="add-talk">＋ 添加对话</button></div>
-      <div id="talk-list" class="talk-list" aria-label="对话列表"></div>
-      <div class="sidebar-bottom"><button data-action="move-up" title="前移一句">↑ 前移</button><button data-action="move-down" title="后移一句">↓ 后移</button><button data-action="duplicate-talk">复制</button><button class="danger-text" data-action="delete-talk" title="删除所选对话">删除</button></div>
-    </aside>
-    <section class="editor-column">
-      <div id="editor-scroll" class="editor-scroll">
-        <section id="scene-panel" class="inline-scene-panel" hidden>
-          <div class="inline-scene-heading"><h2>当前舞台</h2><div id="scene-speakers" class="scene-speakers" aria-label="本句说话人"></div><div class="protagonist-gender event-grade"><span>事件学段</span><div class="segmented" role="group" aria-label="整个事件的学段"><button data-action="set-grade" data-value="0" aria-pressed="true">小学</button><button data-action="set-grade" data-value="1" aria-pressed="false">中学</button></div></div><div class="protagonist-gender"><span>主角性别 <small>预览</small></span><div class="segmented" role="group" aria-label="白雨性别"><button data-action="set-protagonist-gender" data-value="1" aria-pressed="true">男</button><button data-action="set-protagonist-gender" data-value="2" aria-pressed="false">女</button></div></div></div>
-          <div class="stage-catalog-buttons"><button id="scene-enter-button" data-action="pick-person"><span class="stage-catalog-icon" aria-hidden="true">＋</span><span><strong>人物登场</strong><small>选择已有角色</small></span><span aria-hidden="true">›</span></button><button id="scene-cg-button" data-action="add-cg"><span class="stage-catalog-icon" aria-hidden="true">▣</span><span><strong>CG</strong><small>插入一张 CG 画面</small></span><span aria-hidden="true">›</span></button><button id="scene-background-button" data-action="pick-background"><span class="stage-catalog-icon" aria-hidden="true">▧</span><span><strong>场景</strong><small>选择背景图片</small></span><span aria-hidden="true">›</span></button></div>
-          <div id="large-scene" class="large-scene" tabindex="0" aria-label="当前完整场景，单击选人，拖动设置移动，右键编辑人物"></div>
-          <div class="stage-tools"><label><span>在场人物</span><select data-reference-table="PersonCfg" id="scene-person-select" data-no-search="true" aria-label="操作在场人物"></select></label><div class="stage-action-pair"><button id="scene-action-button" class="secondary" data-action="action-editor">人物动作</button><button id="scene-effect-button" class="secondary" data-action="screen-effect">屏幕效果</button></div></div>
-          <div id="scene-initial-position" class="scene-initial-position" aria-label="人物初始站位"></div>
-          <div class="scene-player-controls"><button class="primary" data-scene="play">播放</button><button class="secondary" data-action="history-export">导出对话</button><button class="secondary" data-action="dialogue-import">导入对话</button></div>
-          <div hidden><span id="scene-position"></span><span id="preview-history-count"></span><p id="scene-status"></p><span id="scene-summary"></span><div id="scene-warnings"></div></div>
-          <div id="story-preview-controls" hidden></div>
-        </section>
-        <div id="editor-content" class="editor-content"></div>
+  <section id="studio-onboarding" class="dive" aria-label="拾光工坊 2.0 启动画面"><div class="dv"><div class="dv-c"><i></i><b></b></div><h1>拾光工坊<em>2.0</em></h1></div></section>
+
+  <!-- 剧情：舞台占满中间，左边剧本，下面这一句的设置；两边都能收起，收起后舞台放大 -->
+  <main class="workspace" aria-label="剧情编辑">
+    <button type="button" class="fold-t at-l" data-fold="stage.list" data-side="l" aria-label="展开剧本"><span>剧本</span></button>
+    <aside class="dialogue-sidebar w" data-pane="stage.list">
+      <header class="w-hd story-hd">
+        <button class="icon-button bare event-list-back" data-action="event-list" aria-label="返回事件列表" data-tip="返回事件列表"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M27.4 16H5M12.6 8.4 5 16 12.6 23.6"/></svg></button>
+        <strong id="dialogue-name" class="dialogue-name"></strong><div class="event-controls"><button type="button" id="event-switch" class="ev-sw" aria-haspopup="dialog" data-tip="切换事件"><span></span><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 12.4 16 21 25 12.4"/></svg></button><button type="button" class="icon-button bare" id="event-prev" data-tip="剧情线中的上一个事件" aria-label="上一个事件"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M20.4 7 12 16 20.4 25"/></svg></button><button type="button" class="icon-button bare" id="event-next" data-tip="剧情线中的下一个事件" aria-label="下一个事件"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M11.6 7 20 16 11.6 25"/></svg></button></div>
+      </header>
+      <div class="story-tools">
+        <label class="search-box"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M13.8 5.4A8.4 8.4 0 1 0 13.81 5.4M20 20 27 27"/></svg><input id="talk-search" type="search" placeholder="搜索对话" aria-label="搜索对话"></label>
+        <div class="list-meta"><span id="talk-count">尚未打开模组</span></div>
       </div>
-    </section>
-    <aside class="preview-column">
-      <div class="preview-heading"><h2>人物与表情</h2></div>
-      <div id="scene-cast"></div>
-      <div id="preview-controls" class="preview-controls"></div>
-      <div id="portrait-inspector" class="portrait-inspector"></div>
-      <div id="portrait-note" class="preview-note"></div>
-      <div class="expression-header"><h3>表情选择</h3><span id="expression-current">默认</span></div>
-      <div id="expression-grid" class="expression-grid"></div>
-      <div class="preview-footnote">点击表情或选择服装立即应用，可以撤销。服装为「自动」时，游戏里按事件触发地点决定。</div>
+      <div id="talk-list" class="talk-list" aria-label="对话列表"></div>
+      <div id="story-next" class="story-next" hidden></div>
+      <form id="story-write" class="story-write" autocomplete="off">
+        <button type="button" id="write-who" class="write-who" data-tip="切换说话人，也可按 Tab 键"></button>
+        <textarea id="write-text" rows="1" placeholder="输入下一句对话" aria-label="输入下一句对话，按回车添加"></textarea>
+      </form>
+      <footer class="sidebar-bottom">
+        <button data-action="add-talk" data-tip="在当前句后插入对话，沿用说话人与背景" data-tip-side="top"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 6V26M6 16H26"/></svg>对话</button><button class="icon-button bare" id="story-add-more" aria-label="插入其他内容" data-tip="插入其他内容" data-tip-side="top" aria-haspopup="menu"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 11.6 16 21.6 26 11.6"/></svg></button><span class="grow"></span>
+        <button class="icon-button bare" data-action="move-up" data-tip="前移一句" data-tip-side="top" aria-label="前移一句"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 27V5.4M7.6 13.8 16 5.4 24.4 13.8"/></svg></button><button class="icon-button bare" data-action="move-down" data-tip="后移一句" data-tip-side="top" aria-label="后移一句"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 5V26.6M7.6 18.2 16 26.6 24.4 18.2"/></svg></button><button class="icon-button bare" data-action="duplicate-talk" data-tip="创建副本" data-tip-side="top" aria-label="创建副本"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 11H27V27H11ZM21 11V5H5V21H11"/></svg></button><button class="icon-button bare danger-text" data-action="delete-talk" data-tip="删除对话" data-tip-side="top" aria-label="删除对话"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 9H27M12 9V5H20V9M8 9 9.6 27H22.4L24 9M13.6 14V22M18.4 14V22"/></svg></button>
+      </footer>
+      <button type="button" class="fold-x at-l" data-fold="stage.list" data-side="l" aria-label="收起剧本" data-tip="收起剧本"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M20.4 6 10.4 16 20.4 26"/></svg></button>
+      <i class="drag-w" data-drag="list" aria-hidden="true"></i>
     </aside>
+
+    <section class="editor-column">
+      <section id="scene-panel" class="stage-room" hidden>
+        <div class="stage-set">
+          <div class="stage-frame"><i id="stage-mark" class="stage-mark" aria-hidden="true"></i><div id="large-scene" class="large-scene" tabindex="0" aria-label="当前完整场景，单击选择人物，拖动调整位置，右键编辑人物"></div></div>
+          <nav class="stage-strip" aria-label="舞台工具">
+            <div class="stage-add">
+            <button id="scene-enter-button" data-action="pick-person"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 27.4Q6.6 20.6 16 20.6T26 27.4M16 5A5.4 5.4 0 1 0 16.01 5"/></svg><span>登场</span></button>
+            <button id="scene-background-button" data-action="pick-background"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 6H28V26H4ZM4 22.4 11.4 15 17 20.6 21 16.6 28 23.6M21 10.4H21.02"/></svg><span>背景</span></button>
+            <button id="scene-cg-button" data-action="add-cg"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M4.6 6.6H27.4V25.4H4.6ZM10 6.6V25.4M22 6.6V25.4M4.6 12.8H10M4.6 19.2H10M22 12.8H27.4M22 19.2H27.4"/></svg><span>CG</span></button>
+            <button id="scene-action-button" data-action="actor-action"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M18.4 4 7 18H15L13 28 25 13.4H17Z"/></svg><span>动作</span></button>
+            <button id="scene-effect-button" data-action="screen-effect"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M4.6 6H27.4V21.6H4.6ZM11 27H21M16 21.6V27"/></svg><span>屏幕</span></button>
+            </div>
+            <div class="stage-play scene-player-controls">
+            <button data-scene="play" data-tip="播放本句的动作与声音" data-tip-side="left"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M8.6 5 26.6 16 8.6 27Z"/></svg><span>播放</span></button>
+            <button class="primary" data-action="preview-story" data-tip="从本句开始全屏预览" data-tip-side="left"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M12 5H5V12M20 5H27V12M12 27H5V20M20 27H27V20"/></svg><span>预览</span></button>
+            <button data-stage-max data-tip="收起剧本与设置，放大舞台" data-tip-side="left"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 6H28V26H4ZM9 11H23V21H9Z"/></svg><span>放大</span></button>
+            </div>
+          </nav>
+        </div>
+        <div class="stage-view" id="stage-view" hidden><div class="segmented" role="group" aria-label="整个事件的学段"><button data-action="set-grade" data-value="0" aria-pressed="true">小学</button><button data-action="set-grade" data-value="1" aria-pressed="false">中学</button></div><div class="segmented" role="group" aria-label="主角性别（仅影响预览）" data-tip="仅影响预览"><button data-action="set-protagonist-gender" data-value="1" aria-pressed="true">男主角</button><button data-action="set-protagonist-gender" data-value="2" aria-pressed="false">女主角</button></div></div>
+        <div id="story-preview-controls" hidden></div>
+      </section>
+      <div id="story-empty" class="w" hidden></div>
+    </section>
+
+    <section class="preview-column w" data-pane="stage.deck" aria-label="本句设置">
+      <i class="drag-h" data-drag="deck" aria-hidden="true"></i>
+      <div class="deck-in">
+        <nav id="story-side-tabs" class="deck-tabs" aria-label="本句设置"></nav>
+        <div id="editor-scroll" class="editor-scroll"><div id="side-banner" hidden></div><div id="editor-content" class="editor-content"></div></div>
+      </div>
+      <button type="button" class="fold-x at-b" data-fold="stage.deck" data-side="b" aria-label="收起本句设置" data-tip="收起本句设置" data-tip-side="top"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M6 11.6 16 21.6 26 11.6"/></svg></button>
+    </section>
   </main>
-  <div hidden aria-hidden="true"><i id="connection-dot"></i><span id="footer-status"></span><span id="project-path"></span></div>
+
   <div id="toast-region" class="toast-region" aria-live="polite" popover="manual"></div>
-  <dialog id="modal"><div id="modal-content"></div></dialog>
-  <div id="scene-context-menu" class="scene-context-menu" role="menu" hidden></div>
-  <input type="file" id="audio-file" accept="audio/*,.wav,.ogg,.mp3,.flac,.m4a" hidden>
   <audio id="audio-audition" preload="none" hidden></audio>
-<dialog id="story-history" aria-label="剧情日志">
-  <div id="story-history-entries" tabindex="0" aria-label="已播放的对话"></div>
-</dialog>
+  <dialog id="story-history" data-plain aria-label="剧情日志"><div id="story-history-entries" tabindex="0" aria-label="已播放的对话"></div></dialog>
 </body>
 </html>

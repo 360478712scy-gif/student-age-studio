@@ -2,11 +2,11 @@
 from __future__ import annotations
 import save_review
 
-import copy
+from plain import clone
 import math
 import re
 import urllib.parse
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
 POST = 'KZoneContentCfg'
 COMMENT = 'KZoneCommentCfg'
@@ -96,46 +96,10 @@ class SocialEditor:
                            'avatarAvailable': available, 'description': profile.get('desc') or ''})
         return result
 
-    def load(self, project_id, token=None):
-        with self.store.lock:
-            project = self.store.project(project_id)
-            revision = self.store.revision(project)
-            warnings = []
-            posts, comments = self.local(project, POST, warnings), self.local(project, COMMENT, warnings)
-            commands = self.store.workshop_info(project_id)['commands']
-            reference_names = {'ConditionTypeCfg', 'PersonStateCfg', 'PersonCfg', 'PersonAttrCfg', 'EvtCfg', 'KZoneProfileCfg', 'KZoneAvatarCfg', 'KZoneColorCfg', POST, COMMENT}
-            for templates in commands.values():
-                if not isinstance(templates, list): continue
-                for template in templates:
-                    for parameter in template.get('parameters', []):
-                        name = parameter.get('range', {}).get('table')
-                        if name and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*Cfg', name): reference_names.add(name)
-            refs, local_ids = {}, {}
-            for name in sorted(reference_names):
-                try:
-                    local = self.local(project, name)
-                    refs[name] = {**self.store.catalog_rows(name), **local}
-                    local_ids[name] = list(local)
-                except self.b.ApiError as error:
-                    refs[name] = copy.deepcopy(self.store.catalog_rows(name))
-                    local_ids[name] = []
-                    warnings.append(error.message)
-            accounts = self.accounts(project, token)
-            editor = self.state(project)
-            if revision != self.store.revision(project):
-                raise self.b.ApiError('读取时模组发生了变化，请重新打开。', 409, 'conflict')
-            return {'project': project.public(), 'revision': revision, 'posts': posts, 'comments': comments,
-                    'referencePosts': copy.deepcopy(self.store.catalog_rows(POST)), 'referenceComments': copy.deepcopy(self.store.catalog_rows(COMMENT)),
-                    'accounts': accounts, 'refs': refs, 'localIds': local_ids, 'commands': commands,
-                    'defaults': {'post': copy.deepcopy(POST_DEFAULT), 'comment': copy.deepcopy(COMMENT_DEFAULT)},
-                    'editor': editor, 'warnings': list(dict.fromkeys(warnings)),
-                    'semantics': {'playerRole': 0, 'commentSuffixMin': 1, 'commentSuffixMax': 99,
-                                  'emptyPostConditions': 'effect-only', 'replyParent': 'root-comment',
-                                  'commentEffects': 'on-appearance', 'onePlayerChoicePerTarget': True}}
-
-    def merged_incoming(self, incoming, previous, name):
+    def merged_incoming(self, incoming, previous, name, complete=False):
         self.b.validate_map(incoming, name, allow_zero=True)
-        return {key: {**copy.deepcopy(previous.get(key, {})), **copy.deepcopy(row)} for key, row in incoming.items()}
+        if complete: return clone(incoming)  # every field is here already; one that is missing was deleted
+        return {key: {**clone(previous.get(key, {})), **clone(row)} for key, row in incoming.items()}
 
     def validate(self, project, posts, comments, previous_posts, previous_comments, editor):
         b, store = self.b, self.store
@@ -199,7 +163,7 @@ class SocialEditor:
             table = all_posts if match[1] == 'post' else all_comments
             if match[2] not in table:
                 if not values: continue
-                raise b.ApiError('暂存的白雨评论找不到对应动态或评论。')
+                raise b.ApiError('暂存的白雨评论未找到对应的动态或评论。')
             affected.add(match[2] if match[1] == 'post' else str(int(match[2]) // 100))
         # Validate changed post graphs as a unit, so deletion cannot leave dangling
         # child links or resurrect a disabled player response through auto-comments.
@@ -288,12 +252,12 @@ class SocialEditor:
             revision = self.store.revision(project)
             save_review.revision(payload, revision, self.b.ApiError, '模组已被其他窗口修改，已保留当前草稿；请重新载入后保存。')
             previous_posts, previous_comments = [self.store.preserve_editing_rows(project,n,self.local(project,n)) for n in (POST,COMMENT)]
-            posts = self.merged_incoming(payload.get('posts'), previous_posts, POST)
-            comments = self.merged_incoming(payload.get('comments'), previous_comments, COMMENT)
+            posts = self.merged_incoming(payload.get('posts'), previous_posts, POST, payload.get('complete'))
+            comments = self.merged_incoming(payload.get('comments'), previous_comments, COMMENT, payload.get('complete'))
             posts = self.store.preserve_editing_rows(project, POST, posts)
             comments = self.store.preserve_editing_rows(project, COMMENT, comments)
             if not isinstance(payload.get('editor', {}), dict): raise self.b.ApiError('企鹅动态编辑记录格式无效。')
-            editor = {**self.state(project), **copy.deepcopy(payload.get('editor', {}))}
+            editor = {**self.state(project), **clone(payload.get('editor', {}))}
             if not isinstance(editor.get('disabledOptions'), dict): raise self.b.ApiError('白雨评论的暂存记录格式无效。')
             with save_review.checking(self.b.ApiError, '企鹅动态与评论'):
                 self.validate(project, posts, comments, previous_posts, previous_comments, editor)

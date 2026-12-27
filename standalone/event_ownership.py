@@ -1,5 +1,7 @@
 """Editor ownership survives disconnected runtime edges; never inferred by title."""
 def ids(value):
+    if not value: return []
+    if type(value) is int: return [str(value)]  # the game takes a bare number for a list of one
     return [str(v) for v in value if type(v) is int or isinstance(v,str) and v.isdigit()] if isinstance(value,list) else []
 
 
@@ -8,37 +10,95 @@ def _number(value):
 
 
 def _links(talks, options, folders):
-    edges={t:ids(r.get('nextTalk'))+ids(r.get('nextTalk2'))+[
-        dest for oid in ids(r.get('option')) for field in ('talkId','talkId2') for dest in ids(options.get(oid,{}).get(field))] for t,r in talks.items()}
+    """What each line leads to."""
+    edges,choices_to={},{}
+    for t,r in talks.items():  # most lines have one follower and nothing else: ask only for what is there
+        out=ids(r.get('nextTalk'))
+        other,choices=r.get('nextTalk2'),r.get('option')
+        if other: out+=ids(other)
+        if choices:
+            for oid in ids(choices):
+                to=choices_to.get(oid)
+                if to is None:
+                    option=options.get(oid) or {}
+                    to=choices_to[oid]=ids(option.get('talkId'))+ids(option.get('talkId2'))
+                out+=to
+        edges[t]=out
     for folder in folders.values():
         parent=str(folder.get('parentTalkId'))
         edges.setdefault(parent,[]).extend(ids(folder.get('talkIds'))+[str(folder[k]) for k in ('routerId','exitId','endId') if folder.get(k)])
-    reverse={}
-    for src,dests in edges.items():
-        for dest in dests: reverse.setdefault(dest,[]).append(src)
-    return edges, reverse
-
-
-def _walk(talks, edges, todo, assign, allow=None):
-    seen=set()
-    while todo:
-        t=todo.pop()
-        if t in seen or t not in talks:continue
-        seen.add(t)
-        if allow is not None and not allow(t):continue
-        assign(t);todo.extend(edges.get(t,[]))
+    return edges
 
 
 def _forward(events, talks, options, edges):
     """Lines reached by walking forward from an event entry. This is real membership."""
     reached={}
     for event,row in events.items():
-        todo=ids(row.get('talkId'))+[dest for oid in ids(row.get('options')) for field in ('talkId','talkId2') for dest in ids(options.get(oid,{}).get(field))]
-        _walk(talks, edges, todo, lambda t,event=event: reached.setdefault(t,set()).add(event))
+        todo,seen=ids(row.get('talkId'))+[dest for oid in ids(row.get('options')) for field in ('talkId','talkId2') for dest in ids(options.get(oid,{}).get(field))],set()
+        while todo:
+            t=todo.pop()
+            if t in seen or t not in talks: continue
+            seen.add(t)
+            if t in reached: reached[t].add(event)
+            else: reached[t]={event}
+            todo+=edges.get(t,())
     return reached
 
 
-def display_ownership(events, talks, options, folders, band=None, _prepared=None):
+def _beside(events, talks, options, edges, forward, band=None):
+    """{line: events} of what is shown with an event although its entry does not lead there. A line that does belong to
+    an event leads on only to lines that do as well, so nothing new is found by walking on from it."""
+    more,loose={},[t for t in talks if t not in forward]
+    def add(t,event):
+        if t in more: more[t].add(event)
+        else: more[t]={event}
+    if loose:  # a chain that runs into the event, and what leaves that chain
+        back={}
+        for src in loose:
+            for dest in edges.get(src,()):
+                if dest in talks: back.setdefault(dest,[]).append(src)
+        entries={}
+        for dest in back:
+            for event in forward.get(dest,()): entries.setdefault(event,[]).append(dest)
+        for event,todo in entries.items():
+            seen=set()
+            while todo:
+                for prev in back.get(todo.pop(),()):
+                    if prev not in seen: seen.add(prev);todo.append(prev)
+            todo,seen=list(seen),set()
+            while todo:
+                t=todo.pop()
+                if t in seen or t not in talks or t in forward: continue
+                seen.add(t);add(t,event);todo+=edges.get(t,())
+    # The event's number block. Bucketed once: scanning every talk for each event is quadratic on large mods.
+    allowed,seeds=set(events) if band is None else {str(v) for v in band if str(v) in events},{}
+    numbers={_number(e):e for e in allowed if _number(e)}
+    for t in talks:
+        event=numbers.get(n//1000) if (n:=_number(t)) is not None else None
+        if event is not None and event not in forward.get(t,()): seeds.setdefault(event,[]).append(t)
+    for oid,row in options.items():
+        event=numbers.get(n//100) if (n:=_number(oid)) is not None else None
+        if event is not None: seeds.setdefault(event,[]).extend(ids(row.get('talkId'))+ids(row.get('talkId2')))
+    for event,todo in seeds.items():
+        seen=set()
+        while todo:
+            t=todo.pop()
+            if t in seen or t not in talks: continue
+            seen.add(t)
+            owned=forward.get(t)
+            if owned is None: add(t,event);todo+=edges.get(t,())
+            elif event not in owned: add(t,event)
+    return more
+
+
+def _listed(forward, more):
+    out={t:[int(next(iter(v)))] if len(v)==1 else sorted(map(int,v)) for t,v in forward.items() if t not in more}
+    for t,v in more.items():
+        if both:=v|forward.get(t,set()): out[t]=sorted(map(int,both))
+    return out
+
+
+def display_ownership(events, talks, options, folders, band=None):
     """Lines to show while an event is open. This does not make them members of the event.
 
     A line that runs into the event, continues out of it, or sits in the event's number
@@ -46,46 +106,9 @@ def display_ownership(events, talks, options, folders, band=None, _prepared=None
     an external dialogue unless the event entry actually reaches it.
     ``band`` limits the number block to those event ids.
     """
-    event_ids=set(events)
-    band_ids=event_ids if band is None else {str(v) for v in band if str(v) in event_ids}
-    # ownership() already has the links and forward walk; reuse them (the walk is copied, it is extended here).
-    edges, reverse, forward_walk=_prepared if _prepared else (*_links(talks, options, folders), None)
-    reached={t:set(v) for t,v in forward_walk.items()} if forward_walk is not None else _forward(events, talks, options, edges)
-    forward=set(reached)
-    by_event={}
-    for talk,evs in reached.items():
-        for event in evs: by_event.setdefault(event,set()).add(talk)
-    for event,members in by_event.items():
-        todo,seen=list(members),set(members)
-        fresh=[]
-        while todo:
-            current=todo.pop()
-            for prev in reverse.get(current,[]):
-                if prev in forward or prev in seen or prev not in talks:continue
-                seen.add(prev);reached.setdefault(prev,set()).add(event);todo.append(prev);fresh.append(prev)
-        _walk(talks, edges, fresh, lambda t,event=event: reached.setdefault(t,set()).add(event),
-              lambda t,event=event: not (t in forward and event not in reached.get(t,())))
-    # Bucket talks and options by their event-number prefix once; scanning every talk for each
-    # event is quadratic and took seconds on large mods.
-    talks_by_event,options_by_event={},{}
-    for t in talks:
-        if (n:=_number(t)) is not None: talks_by_event.setdefault(n//1000,[]).append(t)
-    for oid,row in options.items():
-        if (n:=_number(oid)) is not None: options_by_event.setdefault(n//100,[]).append(row)
-    for event in band_ids:
-        number=_number(event)
-        if not number:continue
-        seeds=list(talks_by_event.get(number,()))
-        for row in options_by_event.get(number,()):
-            seeds.extend(ids(row.get('talkId'))+ids(row.get('talkId2')))
-        def allow(t,event=event):
-            owned=reached.get(t)
-            if owned and event not in owned and t in forward:
-                owned.add(event)
-                return False
-            return True
-        _walk(talks, edges, seeds, lambda t,event=event: reached.setdefault(t,set()).add(event), allow)
-    return {t:sorted(map(int,v)) for t,v in reached.items() if v}
+    edges=_links(talks, options, folders)
+    forward=_forward(events, talks, options, edges)
+    return _listed(forward, _beside(events, talks, options, edges, forward, band))
 
 
 def ownership(events, talks, options, folders, previous=None, band=None, anchor=None):
@@ -96,25 +119,33 @@ def ownership(events, talks, options, folders, previous=None, band=None, anchor=
     list keeps them. ``anchor`` ids were just created inside the event and stay members
     even when their number would otherwise only be a display hint.
     """
-    event_ids=set(events)
+    previous=previous or {}
     anchored={str(v) for v in (anchor or []) if str(v) in talks}
-    edges,reverse=_links(talks, options, folders)
+    edges=_links(talks, options, folders)
     forward=_forward(events, talks, options, edges)
     # A saved owner that exists only because an older build treated display lines as
     # members is dropped, otherwise the external list stays empty after one save.
-    shown=set(display_ownership(events, talks, options, folders, band, _prepared=(edges, reverse, forward)))
-    extra=shown-set(forward)-anchored
-    retained={}
-    for t,v in (previous or {}).items():
-        if t not in talks or t in extra:continue
-        for e in set(ids(v)) & event_ids: retained.setdefault(e,[]).append(t)
-    result={t:set(v) for t,v in forward.items()}
-    for event in events:
-        _walk(talks, edges, list(retained.get(event,[])), lambda t,event=event: None if t in forward else result.setdefault(t,set()).add(event))
+    retained,more={},{}
+    kept=[t for t in previous if t in talks and t not in forward]
+    if kept:
+        beside=_beside(events, talks, options, edges, forward, band)
+        for t in kept:
+            if t in beside and t not in anchored: continue
+            for e in set(ids(previous[t])):
+                if e in events: retained.setdefault(e,[]).append(t)
+    for event,todo in retained.items():
+        seen=set()
+        while todo:
+            t=todo.pop()
+            if t in seen or t not in talks or t in forward: continue
+            seen.add(t)
+            if t in more: more[t].add(event)
+            else: more[t]={event}
+            todo+=edges.get(t,())
     for t in anchored:
-        if t not in result: result[t]=set()
-        for e in set(ids((previous or {}).get(t))) & event_ids: result[t].add(e)
-    return {t:sorted(map(int,v)) for t,v in result.items() if v}
+        for e in set(ids(previous.get(t))):
+            if e in events: more.setdefault(t,set()).add(e)
+    return _listed(forward, more)
 
 
 def deletion(events,talks,options,folders,previous,removed,interactions=None,reference_talks=None,band=None):

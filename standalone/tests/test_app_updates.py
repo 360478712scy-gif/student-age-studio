@@ -7,6 +7,7 @@ import stat
 import tempfile
 import time
 import unittest
+import urllib.error
 from unittest.mock import patch
 import zipfile
 import sys
@@ -88,13 +89,34 @@ class UpdatesTest(unittest.TestCase):
         feed={'format':1,'runtimeAbi':1,'version':'v1.3.1-beta.1','commit':commit,'size':len(self.payload),'sha256':hashlib.sha256(self.payload).hexdigest()}
         def opener(url):
             self.calls.append(url)
-            if url.endswith('/updates/latest.json'):return io.BytesIO(json.dumps(feed).encode())
+            if url.endswith('/updates/latest-2.json'):return io.BytesIO(json.dumps(feed).encode())
             self.assertEqual(url,'https://raw.githubusercontent.com/owner/repo/'+commit+'/student-age-studio-update.zip')
             return io.BytesIO(self.payload)
         self.updater.opener=opener
         self.stage()
         self.assertFalse(any('/releases' in u for u in self.calls))
         self.updater.activate();self.assertTrue(read_state(self.updater.root)['active'])
+
+    def lists(self, **feeds):
+        """An update branch with several lists; every payload is found under its own name."""
+        commit,files='b'*40,{}
+        def feed(version,name):
+            files[name]=archive(version)
+            return {'format':1,'runtimeAbi':1,'version':'v'+version,'asset':name,'commit':commit,'size':len(files[name]),'sha256':hashlib.sha256(files[name]).hexdigest(),'notes':'说明 '+version}
+        lists={('latest-2.json' if k=='two' else 'latest.json'):feed(v,k+'.zip') for k,v in feeds.items()}
+        def opener(url):
+            self.calls.append(url);name=url.rsplit('/',1)[1]
+            if '/updates/' in url:
+                if name not in lists:raise urllib.error.HTTPError(url,404,'missing',{},None)
+                return io.BytesIO(json.dumps(lists[name]).encode())
+            return io.BytesIO(files[name])
+        self.updater.config['sourceUpdates']=True;self.updater.opener=opener
+
+    def wait(self):
+        for _ in range(300):
+            status=self.updater.status()
+            if status['status']!='downloading':return status
+            time.sleep(.01)
 
     def test_official_fallback_recovers_blocked_raw_and_interrupted_download(self):
         import urllib.error
@@ -105,7 +127,7 @@ class UpdatesTest(unittest.TestCase):
         def opener(url):
             self.calls.append(url)
             if 'raw.githubusercontent.com' in url:raise urllib.error.URLError('blocked raw')
-            if '/contents/latest.json?ref=updates' in url:return io.BytesIO(json.dumps(feed).encode())
+            if '/contents/latest-2.json?ref=updates' in url:return io.BytesIO(json.dumps(feed).encode())
             self.assertIn('/contents/student-age-studio-update.zip?ref='+'a'*40,url)
             payload_calls.append(url)
             return io.BytesIO(self.payload[:70] if len(payload_calls)==1 else self.payload)
@@ -163,6 +185,27 @@ class UpdatesTest(unittest.TestCase):
         second=subprocess.run([sys.executable,'-B',str(self.base/'update_bootstrap.py')],env=env,capture_output=True,text=True)
         self.assertEqual(second.returncode,0,second.stderr);self.assertIn('BUILTIN_BOOT_OK',second.stdout)
 
+
+    def install(self, version):
+        (self.base/'error_logs.py').write_text(f"APP_VERSION='{version}'",encoding='utf-8')
+        self.updater.current=version
+
+    def test_the_way_back_to_the_last_1x_and_forward_again(self):
+        self.install('2.0.0');self.lists(one='1.5.9',two='2.0.0')
+        self.assertEqual(self.updater.check()['status'],'current')
+        self.updater.back_to_old();status=self.wait();self.assertEqual((status['status'],status['version'],status['older']),('ready','v1.5.9',True))
+        self.updater.activate();self.assertEqual(read_state(self.updater.root)['chosen'],'2.0.0')
+        folder=select_web(self.base,self.updater.root);self.assertIn('1.5.9',str(folder));mark_healthy(self.updater.root)
+        self.assertEqual(select_web(self.base,self.updater.root),folder)  # and it stays at every start
+        self.install('2.0.1');self.assertEqual(select_web(self.base,self.updater.root),self.base)  # a newer client installed by hand wins
+
+    def test_the_way_back_needs_a_1x_version_and_a_connection(self):
+        self.install('2.0.0');self.lists(two='2.0.0');self.assertEqual(self.updater.back_to_old()['status'],'error')
+        self.lists(one='2.0.0');self.assertEqual(self.updater.back_to_old()['status'],'error')
+        def broken(url):raise TimeoutError()
+        self.updater.opener=broken;self.assertEqual(self.updater.back_to_old()['status'],'error');self.assertFalse(read_state(self.updater.root))
+        self.updater.managed=False
+        with self.assertRaises(ValueError):self.updater.back_to_old()
 
     def test_automatic_recheck_preserves_downloaded_update(self):
         self.stage();identifier=self.updater.staged;calls=len(self.calls)

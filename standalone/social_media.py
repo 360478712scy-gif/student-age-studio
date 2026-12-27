@@ -1,5 +1,5 @@
 """Read the complete TMP emoji texture, never the thumbnail of a sliced sprite."""
-from storage_paths import game_cache, auxiliary_cache
+from storage_paths import game_cache
 from pathlib import Path
 import json
 import os

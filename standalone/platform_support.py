@@ -1,9 +1,11 @@
 """Small OS boundary for local locking, workers, and revealing exported files."""
+import contextlib
 import os
 import errno
 import stat as stat_mode
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 if os.name == 'nt':
@@ -12,6 +14,18 @@ else:
     import fcntl
 
 _metadata_api = None
+
+
+def same_bundle(saved, path):
+    """Whether a file of the game still holds what was read from it. `saved`: 'size:time' at that moment.
+
+    Unity writes a mark of the content into the name of a bundle, so the name and the size settle it. The time does not count
+    then: checking the game's files, moving the game or copying it to another disk changes nothing in the bundle."""
+    import re
+    path = Path(path)
+    stat = path.stat()
+    size, _, time = str(saved or '').partition(':')
+    return size == str(stat.st_size) and (bool(re.search(r'_[0-9a-f]{32}\.bundle$', path.name)) or time == str(stat.st_mtime_ns))
 
 
 def file_fingerprint(path):
@@ -117,8 +131,15 @@ def worker_command(script, game):
     return [sys.executable, str(script), '--game', str(game)]
 
 
-def process_options():
-    return {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+def process_options(quiet=False):
+    """quiet: background work that must not slow down the window or the game."""
+    if os.name != 'nt': return {}
+    return {'creationflags': subprocess.CREATE_NO_WINDOW | (subprocess.BELOW_NORMAL_PRIORITY_CLASS if quiet else 0)}
+
+
+def quiet_command(command):
+    """The same for macOS and Linux, where the priority is part of the command."""
+    return command if os.name == 'nt' or not os.path.exists('/usr/bin/nice') else ['/usr/bin/nice', '-n', '10', *command]
 
 
 def reveal_file(path):
@@ -130,9 +151,22 @@ def reveal_file(path):
         subprocess.Popen(['xdg-open', str(Path(path).parent)])
 
 
+_wait = threading.local()
+
+
+@contextlib.contextmanager
+def patience(seconds):
+    """How long this thread waits for a file that another program holds."""
+    before, _wait.seconds = getattr(_wait, 'seconds', 5), seconds
+    try:
+        yield
+    finally:
+        _wait.seconds = before
+
+
 def replace_file(source, destination):
     """Windows readers/antivirus may briefly hold a file without delete sharing."""
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + getattr(_wait, 'seconds', 5)
     while True:
         try:
             return os.replace(source, destination)

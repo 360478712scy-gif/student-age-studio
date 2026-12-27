@@ -39,9 +39,12 @@ try {
 }
 $runtime=[Reflection.Assembly]::LoadFile($dll)
 if(!$runtime.GetType('Python.Runtime.Loader').GetMethod('Initialize')){throw 'Python runtime entry point unavailable'}
-$probe=Join-Path $root 'runtime-diagnostics.json'
-& (Join-Path $root 'runtime\StudioEngine.exe') --diagnose-runtime --diagnostic-json $probe
-if($LASTEXITCODE -ne 0){throw "Frozen runtime diagnostics failed: $LASTEXITCODE"}
-$report=Get-Content -LiteralPath $probe -Raw | ConvertFrom-Json
-if($report.code -ne 'ok' -or !$report.readOnly){throw 'Frozen runtime diagnostic report was not successful/read-only'}
+# Outside the package: the report names folders of this computer and must not be handed on.
+$probe=Join-Path ([IO.Path]::GetTempPath()) ('studio-diagnostics-'+[Guid]::NewGuid().ToString('N')+'.json')
+try {
+ & (Join-Path $root 'runtime\StudioEngine.exe') --diagnose-runtime --diagnostic-json $probe
+ if($LASTEXITCODE -ne 0){throw "Frozen runtime diagnostics failed: $LASTEXITCODE"}
+ $report=Get-Content -LiteralPath $probe -Raw | ConvertFrom-Json
+ if($report.code -ne 'ok' -or !$report.readOnly){throw 'Frozen runtime diagnostic report was not successful/read-only'}
+} finally {if(Test-Path -LiteralPath $probe){Remove-Item -LiteralPath $probe -Force}}
 'WINDOWS_LAUNCHER_RUNTIME_OK'

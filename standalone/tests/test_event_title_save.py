@@ -47,7 +47,7 @@ class EventTitleSaveTests(unittest.TestCase):
 
     def test_title_only_preserves_unknowns_pages_and_exact_target_backup(self):
         payload = self.payload()
-        entries, summaries, packed = self.gen.entries, self.gen.summaries, self.gen.packed()
+        entries, packed = self.gen.entries, self.gen.packed()
         original_page = self.gen.page(['7001', '7002'])['rows']
         context = self.store.talk_segments.request_context
         context.token = self.gen.generation
@@ -65,7 +65,7 @@ class EventTitleSaveTests(unittest.TestCase):
         self.assertEqual(b.read_json(backup / 'transaction.json')['files'], {'Cfgs/zh-cn/EvtCfg.json': True})
         for key, raw in self.before.items():
             if key != 'Cfgs/zh-cn/EvtCfg.json': self.assertEqual((self.project.path / key).read_bytes(), raw, key)
-        self.assertIs(self.gen.entries, entries); self.assertIs(self.gen.summaries, summaries); self.assertIs(self.gen.packed(), packed)
+        self.assertIs(self.gen.entries, entries); self.assertIs(self.gen.packed(), packed)
         self.assertEqual(self.gen.page(['7001', '7002'])['rows'], original_page)
         self.assertEqual(self.gen.page(['7001'])['revision'], result['revision'])
 

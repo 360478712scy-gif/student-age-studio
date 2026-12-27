@@ -1,5 +1,5 @@
 """Persist unfinished audio drafts without replacing existing native/UP exports."""
-import copy
+from plain import clone
 import math
 import re
 
@@ -69,10 +69,10 @@ def save(store, project, data, previous, maps, original_talks, api):
     import up_audio
     from native_audio import export
     previous = previous if isinstance(previous, dict) else {}
-    draft = {**copy.deepcopy(previous), **copy.deepcopy(data)} if isinstance(data, dict) else copy.deepcopy(data)
+    draft = {**clone(previous), **clone(data)} if isinstance(data, dict) else clone(data)
     if isinstance(draft, dict):
         for field in ('upAudio', 'nativeSnapshot', 'runtimeVersion'):
-            if field in previous: draft[field] = copy.deepcopy(previous[field])
+            if field in previous: draft[field] = clone(previous[field])
             else: draft.pop(field, None)
     talks = maps.setdefault('TalkCfg.json', {})
     audios = {**store.catalog_rows('AudioCfg'), **maps.get('AudioCfg.json', {})}
@@ -94,18 +94,18 @@ def save(store, project, data, previous, maps, original_talks, api):
     relative = 'StudentAgeStudio/audio-cues.json'
     if notes:
         return {relative: api.json_bytes(draft)}, set(), notes + ['声音草稿已保存；未完成设置沿用原有游戏音频和 UP 配置。']
-    cues = {'version': 1, 'sfx': {}, 'bgm': [], **copy.deepcopy(draft)}
+    cues = {'version': 1, 'sfx': {}, 'bgm': [], **clone(draft)}
     for field in ('nativeSnapshot', 'upAudio'):
         if compile_previous.get(field) != previous.get(field): cues[field] = {}
     previous = compile_previous
     # These are the only TalkCfg fields written by the native/UP audio exporters.
-    before = {key: {field: copy.deepcopy(row[field]) for field in ('audio', 'effect') if field in row} for key, row in talks.items()}
-    old_local_audios = copy.deepcopy(maps.get('AudioCfg.json', {}))
-    local_audios = copy.deepcopy(old_local_audios)
+    before = {key: {field: clone(row[field]) for field in ('audio', 'effect') if field in row} for key, row in talks.items()}
+    old_local_audios = clone(maps.get('AudioCfg.json', {}))
+    local_audios = clone(old_local_audios)
     keys = set(cues['sfx']) | set(cues.get('nativeAudio', {})) | set(previous.get('nativeSnapshot', {})) | set(previous.get('upAudio', {}).get('effects', {}))
     keys.update(str(i) for group in cues['bgm'] for i in group['talkIds'])
     for key in keys:
-        if key in talks: talks[key] = copy.deepcopy(talks[key])
+        if key in talks: talks[key] = clone(talks[key])
     try:
         up_audio.remove_effects(talks, previous.get('upAudio', {}))
         plan = export(cues, previous, talks, original_talks, audios, maps.get('EvtCfg.json', {}), maps.get('OptionCfg.json', {}))
@@ -131,7 +131,7 @@ def save(store, project, data, previous, maps, original_talks, api):
             if {f: row[f] for f in ('audio', 'effect') if f in row} != saved:
                 row = talks[key] = dict(row)
                 for field in ('audio', 'effect'):
-                    if field in saved: row[field] = copy.deepcopy(saved[field])
+                    if field in saved: row[field] = clone(saved[field])
                     else: row.pop(field, None)
         return {relative: api.json_bytes(draft)}, set(), ['声音草稿已保存，沿用原有游戏音频和 UP 配置：' + str(error)]
     changes, touched = {}, set()

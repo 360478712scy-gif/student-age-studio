@@ -5,13 +5,13 @@ import threading
 from functools import lru_cache
 from pathlib import Path
 from storage_paths import game_cache
-_SCHEMA=json.loads(Path(__file__).with_name('catalog-schema.json').read_text('utf-8'))['schemas']
-NAMES=tuple(n for n,s in _SCHEMA.items() if s.get('allowIncomplete'))
+PACKED=json.loads(Path(__file__).with_name('catalog-schema.json').read_text('utf-8'))['schemas']  # every table the editor knows, also without the game. Copy before changing
+NAMES=tuple(n for n,s in PACKED.items() if s.get('allowIncomplete'))
 LOOKUPS=tuple(n for n in ('NegotiationSkillCfg','NegotiationBuffCfg') if n not in NAMES)
+EXTRA=('ClothTypeCfg','AttrUnitCfg','AttrUnitCondCfg')  # only looked up, for the preview: outfits and what one step of an attribute is worth
 @lru_cache(maxsize=1)
 def schemas():
-    data=json.loads(Path(__file__).with_name('catalog-schema.json').read_text('utf-8'))['schemas']
-    return {n:data[n] for n in (*NAMES,*LOOKUPS)}
+    return {n:PACKED[n] for n in (*NAMES,*LOOKUPS)}
 _lock=threading.RLock()
 @lru_cache(maxsize=4)
 def _read(game,stamp):
@@ -19,10 +19,10 @@ def _read(game,stamp):
     with _lock:
         try:
             old=json.loads(cache.read_text('utf-8'))
-            if old.get('stamp')==[list(s) for s in stamp] and old.get('version')==4:return old['tables']
+            if old.get('stamp')==[list(s) for s in stamp] and old.get('version')==6:return old['tables']
         except (OSError,ValueError,KeyError):pass
         from extract_game_assets import UnityPy
-        tables={n:{} for n in (*NAMES,*LOOKUPS)}
+        tables={n:{} for n in (*NAMES,*LOOKUPS,*EXTRA)}
         by_stem={n.lower():n for n in tables}
         for path,_,_ in stamp:
             env=UnityPy.load(path)
@@ -35,7 +35,7 @@ def _read(game,stamp):
                 if isinstance(rows,dict):tables[table].update(rows)
         from platform_support import replace_file
         cache.parent.mkdir(parents=True,exist_ok=True);stage=cache.with_name(cache.name+'.'+uuid.uuid4().hex+'.tmp')
-        stage.write_text(json.dumps({'version':4,'stamp':stamp,'tables':tables},ensure_ascii=False),'utf-8');replace_file(stage,cache)
+        stage.write_text(json.dumps({'version':6,'stamp':stamp,'tables':tables},ensure_ascii=False),'utf-8');replace_file(stage,cache)
         return tables
 
 def original_rows(game,name):

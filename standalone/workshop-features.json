@@ -200,7 +200,8 @@
     "description": "设置行动名称、效果和触发事件",
     "primaryTable": "ActionCfg",
     "tables": [
-      "ActionCfg"
+      "ActionCfg",
+      "ActionEvtCfg"
     ],
     "entry": {
       "kind": "table",
@@ -360,6 +361,21 @@
     "native": true,
     "homeCategory": "builtin",
     "createLabel": "添加闲聊"
+  },
+  {
+    "id": "outline",
+    "label": "剧情大纲",
+    "description": "按章节规划剧情线：触发时机、剧情、选项走向与收获",
+    "tables": [
+      "StoryOutlineCfg"
+    ],
+    "entry": {
+      "kind": "outline"
+    },
+    "group": "剧情与互动",
+    "native": true,
+    "homeCategory": "builtin",
+    "createLabel": "新建大纲"
   },
   {
     "id": "external-dialogues",

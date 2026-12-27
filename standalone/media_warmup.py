@@ -110,8 +110,7 @@ class MediaWarmup:
     def request_scan(self):
         # A picker asks for change detection, never invalidates existing media.
         with self.lock:
-            if self.thread and self.thread.is_alive() and not self._scan_active and time.monotonic() >= self._scan_not_before:
-                self.wake.set()
+            if self.thread and self.thread.is_alive(): self.wake.set()
 
     def close(self):
         self.stop.set(); self.wake.set();self.update(status="cancelled")
@@ -128,44 +127,32 @@ class MediaWarmup:
             finally:
                 self._scan_not_before = time.monotonic() + 30
                 self._scan_active = False
-            self.wake.wait(30)
+            # Nothing to do until a picker opens, new pictures were extracted, or something failed and is due again.
+            self.wake.wait(300 if self.get()['status'] != 'complete' else None)
+            self.stop.wait(max(0, self._scan_not_before - time.monotonic()))  # an open picker asks often; twice a minute is plenty
+
+    SKIP = {'Backups', 'ModBackups', 'Exports', 'node_modules', '__pycache__'}
 
     def files(self, roots, excluded):
-        found = {}
-        # Reuse resolved paths within this scan. Exclusions must compare real
-        # paths: an ancestor alias can give the same directory another spelling.
-        _cache = {}
-        def _resolved(p):
+        """Every picture and sound below the folders, with size and times, from the folder listings alone."""
+        real = lambda p: os.path.normcase(str(Path(p).resolve()))
+        found, skip = {}, {real(p) for p in excluded}
+
+        def walk(folder):
+            if self.stop.is_set() or os.path.normcase(folder) in skip: return
             try:
-                key = os.path.normcase(os.path.abspath(p))
-            except (OSError, ValueError):
-                key = str(p)
-            hit = _cache.get(key)
-            if hit is not None:
-                return hit
-            try:
-                value = Path(p).resolve()
-            except (OSError, ValueError):
-                value = Path(p)
-            if len(_cache) < 32768:
-                _cache[key] = value
-            return value
-        excluded_resolved = {_resolved(item) for item in excluded}
-        def _is_excluded(p):
-            return _resolved(p) in excluded_resolved
+                with os.scandir(folder) as listing: entries = list(listing)
+            except OSError: return
+            for entry in entries:
+                try:
+                    if entry.is_symlink() or hasattr(entry, 'is_junction') and entry.is_junction(): continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if not entry.name.startswith('.') and entry.name not in self.SKIP: walk(entry.path)
+                    elif os.path.splitext(entry.name)[1].lower() in MEDIA:
+                        s = entry.stat(follow_symlinks=False); found[entry.path] = [s.st_size, s.st_mtime_ns, s.st_ctime_ns]
+                except OSError: pass
         for root in roots:
-            if not root.is_dir() or root.is_symlink() or _is_excluded(root): continue
-            for directory, dirs, files in os.walk(root, followlinks=False):
-                if self.stop.is_set(): return found
-                base = Path(directory)
-                dirs[:] = [n for n in dirs if not n.startswith('.') and n not in {'Backups','ModBackups','Exports','node_modules','__pycache__'}
-                           and not (base/n).is_symlink() and not (hasattr(base/n,'is_junction') and (base/n).is_junction()) and not _is_excluded(base/n)]
-                for name in files:
-                    p = base/name
-                    if p.suffix.lower() not in MEDIA or p.is_symlink(): continue
-                    try:
-                        s = p.stat(); found[str(_resolved(p))] = [s.st_size, s.st_mtime_ns, s.st_ctime_ns]
-                    except OSError: pass
+            if root.is_dir() and not root.is_symlink(): walk(str(root.resolve()))
         return found
 
     def checkpoint(self, store, kind, signature, warnings=None):
@@ -187,7 +174,7 @@ class MediaWarmup:
 
     def ui_assets(self, store):
         import subprocess
-        from platform_support import worker_command,process_options
+        from platform_support import worker_command,process_options,quiet_command
         sources=list((store.game/'StudentAge_Data/StreamingAssets').rglob('*.bundle'))+list((store.game/'DLC').rglob('*.bundle'))
         if not sources: return []
         def snapshot():
@@ -206,8 +193,8 @@ class MediaWarmup:
         with self.lock:
             if self.stop.is_set():return []
             command=worker_command(Path(__file__).with_name('warm_ui_assets.py'),store.game)+['--skip',json.dumps(sorted(known),ensure_ascii=False)]
-            process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',**process_options())
-            self.process=process
+            process=subprocess.Popen(quiet_command(command),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',**process_options(quiet=True))
+            self.process=process;self.built=True
         tail=[]
         try:
             # Progress lines arrive per finished item; anything else is error text.
@@ -235,98 +222,6 @@ class MediaWarmup:
         finally:
             if process.poll() is None:process.kill();process.wait()
             with self.lock:self.process=None
-
-    def model_files_signature(self, store, models):
-        entries=[]
-        for root in [store.game/'StudentAge_Data/StreamingAssets',store.game/'DLC',game_cache(store.game)/'live-model-v1',game_cache(store.game)/'native-models-v1',game_cache(store.game)/'portrait-cache',game_cache(store.game)/'native-portrait-status']:
-            if root.exists():
-                for p in sorted(root.rglob('*')):
-                    if p.is_file():
-                        stat=p.stat();entries.append([str(p),stat.st_size,stat.st_mtime_ns])
-        return [[list(model) for model in models],entries]
-
-    def native_models(self, store):
-        # The runtime renders the complete authored face set per clothing slot.
-        from live_model import request
-        from portraits import expression_status
-        people = store.catalog_rows('PersonCfg')
-        models = [(int(key), grade, gender) for key,row in people.items() if str(key).isdigit()
-                  for grade,field in [(0,'l2d'),(1,'l2d2')] if row.get(field)
-                  for gender in ([1,2] if int(key)==0 and len(row[field])>1 else [1])]
-        model_signature=self.model_files_signature(store, models)
-        saved=self.checkpoint(store,'models',model_signature)
-        if saved is not None:
-            known=[f'人物 {key.split(":")[1]}：{record.get("message","缓存失败")}' for key,record in self.load_attempts().items() if key.startswith('model:') and isinstance(record,dict) and record.get('gaveUp') and record.get('signature')==model_signature]
-            if known: self.update(abandoned=list(dict.fromkeys(self.get().get('abandoned',[])+known)))
-            return saved
-        warnings=[];abandoned=[]
-        count=max(1,len(models))
-        retry_progress={'index':0,'total':0};verified=set()
-        def show(i,fraction,retrying=False):
-            if retrying:
-                k,n=retry_progress['index'],max(1,retry_progress['total'])
-                self.update(status='running', phase=f'重试未缓存的人物模型 · {k+1}/{n}', percent=90+int(5*(k+min(1,max(0,fraction)))/n), done=k,total=n)
-            else:
-                self.update(status='running', phase=f'缓存全部人物模型与表情 · 人物 {i+1}/{len(models)}', percent=35+int(55*(i+min(1,max(0,fraction)))/count), done=i,total=len(models))
-        def work(i,role,grade,gender,retrying):
-            show(i,0,retrying)
-            state=self.wait_for(lambda:request(store.game,role,grade,gender,background=True),'人物模型')
-            if self.stop.is_set(): return
-            # Reader.extract has already exported the model metadata. Do not
-            # import UnityPy into the HTTP process just to inspect clothing.
-            name=people[str(role)]['l2d2' if grade else 'l2d'][1 if role==0 and gender==2 else 0]
-            clothes={0};signatures=set()
-            for path in (game_cache(store.game)/'native-models-v1').glob(name+'-*/model.json'):
-                layers=json.loads(path.read_text()).get('layers',{}).get('Cloth',{})
-                for key,value in layers.items():
-                    signature=json.dumps(value,sort_keys=True)
-                    if str(key).isdigit() and 0<=int(key)<=9 and signature not in signatures:
-                        clothes.add(int(key));signatures.add(signature)
-            for cloth in sorted(clothes):
-                from portraits import portrait_key
-                stamp_path=game_cache(store.game)/'native-portrait-status'/(portrait_key(role,grade,cloth,gender)+'.json')
-                try: old=json.loads(stamp_path.read_text())
-                except (OSError,ValueError): old={}
-                profile_stamp=state.get('cacheStamp')
-                if old.get('complete') and old.get('liveProfileStamp')!=profile_stamp:
-                    old['complete']=False
-                    store.asset_catalog.api.atomic_write(stamp_path,store.asset_catalog.api.json_bytes(old))
-                slot=sorted(clothes).index(cloth)
-                # Later attempts only redo what is still missing: clothing this run already cached is left alone.
-                if (role,grade,cloth,gender) in verified:
-                    show(i,(slot+1)/len(clothes),retrying); continue
-                def faces_step(status,slot=slot):
-                    known=status.get('faces') if isinstance(status.get('faces'),list) else []
-                    drawn=len(status.get('available') or [])
-                    show(i,(slot+(drawn/len(known) if known else 0))/len(clothes),retrying)
-                status=self.wait_for(lambda:expression_status(store.game,role,grade,cloth,0,request=True,gender=gender,background=True),'人物表情',faces_step)
-                if self.stop.is_set(): return
-                if status.get('liveProfileStamp')!=profile_stamp:
-                    saved=json.loads(stamp_path.read_text());saved['liveProfileStamp']=profile_stamp
-                    store.asset_catalog.api.atomic_write(stamp_path,store.asset_catalog.api.json_bytes(saved))
-                verified.add((role,grade,cloth,gender))
-        deferred=[]
-        for i,(role,grade,gender) in enumerate(models):
-            if self.stop.is_set(): return []
-            key=f'model:{role}:{grade}:{gender}'
-            given=self.abandoned(key,model_signature)
-            if given: abandoned.append(f'人物 {role}：{given.get("message","缓存失败")}'); continue
-            ok,message=self.attempt(store,key,model_signature,lambda:work(i,role,grade,gender,False))
-            if not ok and not self.stop.is_set(): deferred.append((i,role,grade,gender,message))
-        # Everything else is cached; the items that kept failing automatically get one more try
-        # (only their missing parts), then are given up.
-        retry_progress['total']=len(deferred)
-        for n,(i,role,grade,gender,message) in enumerate(deferred):
-            if self.stop.is_set(): return []
-            retry_progress['index']=n
-            key=f'model:{role}:{grade}:{gender}'
-            ok,message=self.attempt(store,key,model_signature,lambda:work(i,role,grade,gender,True),tries=RETRY_TRIES)
-            if not ok and not self.stop.is_set():
-                self.give_up(store,key,model_signature,message); abandoned.append(f'人物 {role}：{message}')
-        self.update(abandoned=list(dict.fromkeys(self.get().get('abandoned',[])+abandoned)))
-        if not self.stop.is_set():
-            self.checkpoint(store,'models',self.model_files_signature(store, models),warnings)
-        return warnings
 
     def wait_for(self,poll,label,on_progress=None,stall=900,retry=False):
         """Poll a worker until ready. Time out only while nothing changes; waiting
@@ -359,13 +254,14 @@ class MediaWarmup:
         warnings=[];self.update(abandoned=[])
         # Live2D preview and model prewarming are temporarily paused.
         # Static portrait rendering remains available on demand.
-        self.scan_media(store,projects,warnings)
+        self.built=False
+        assets=self.scan_media(store,projects,warnings)
         if self.stop.is_set(): return
         for name,label,stage in (('ui','原版界面与小游戏配图',self.ui_assets),):
             if self.stop.is_set(): return
             self.run_stage(store,name,label,stage,warnings)
         if self.stop.is_set(): return
-        assets=self.scan_media(store,projects,warnings,90,9)
+        if self.built: assets=self.scan_media(store,projects,warnings,90,9)  # only when new pictures were just made
         if self.stop.is_set(): return
         abandoned=self.get().get('abandoned',[])
         phase='后台缓存完成' if not warnings else '部分素材缓存未完成'
@@ -408,16 +304,17 @@ class MediaWarmup:
         # Preserve dormant caches without reading their source files.
         from project_preferences import under
         scanned={os.path.normcase(os.path.abspath(p)) for p in roots}
-        entries={p:r for p,r in previous.items() if not under(p,scanned) and (not policy or not policy.blocked(p))};pending=[]
+        entries={p:r for p,r in previous.items() if p not in found and not under(p,scanned) and (not policy or not policy.blocked(p))};pending=[]
+        previews=auxiliary_cache(store.asset_catalog.settings_path.parent,'PreviewCache')
+        try:
+            with os.scandir(previews) as listing: made={os.path.join(str(previews),entry.name) for entry in listing}
+        except OSError: made=set()
         for path,stamp in found.items():
             old=previous.get(path,{})
-            if old.get('stamp')==stamp and 'validation' in old and all(Path(p).is_file() for p in old.get('outputs',[])):
-                entries[path]=old
-                if old.get('validation'):
-                    from asset_catalog import stamp as validation_stamp
-                    info=dict(old['validation']);info['_fingerprint']=validation_stamp(Path(path))
-                    store.asset_catalog._remember_validation((path,info['_fingerprint'],'audio' if Path(path).suffix.lower() not in IMAGES else 'image'),info)
+            if old.get('stamp')==stamp and 'validation' in old and all(p in made or os.path.isfile(p) for p in old.get('outputs',[])): entries[path]=old
             else: pending.append((path,stamp))
+        # Pickers read these answers when they need one; filling their memory with every picture would ask for each file again.
+        store.asset_catalog.checked=entries
         if pending: self.update(status='running',phase='缓存全部图片与模组素材',percent=start,done=0,total=len(pending))
         def cache_file(path,stamp):
             outputs=[]
@@ -450,8 +347,9 @@ class MediaWarmup:
             if not ok and not self.stop.is_set():
                 self.give_up(store,key,signature,message); abandoned.append(Path(path).name+'：'+message)
         if abandoned: self.update(abandoned=list(dict.fromkeys(self.get().get('abandoned',[])+abandoned)))
-        images=[{'_path':Path(p),'assetId':p,'name':Path(p).name} for p in found if p in entries and Path(p).suffix.lower() in IMAGES]
-        store.asset_catalog._deduplicate_backgrounds(images)
+        if pending or entries!=previous or not store.asset_catalog.hash_index_path.is_file():
+            images=[{'_path':Path(p),'assetId':p,'name':Path(p).name} for p in found if p in entries and Path(p).suffix.lower() in IMAGES]
+            store.asset_catalog._deduplicate_backgrounds(images)
         while store.asset_catalog.hash_progress()['running'] and not self.stop.is_set():
             status=store.asset_catalog.hash_progress()
             self.update(status='running',phase=f"整理全部素材索引 · {status['done']}/{status['total']}",percent=start+int(span*(.7+.3*status['percent']/100)),done=status['done'],total=status['total'])

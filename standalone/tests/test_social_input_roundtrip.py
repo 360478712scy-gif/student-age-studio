@@ -10,6 +10,9 @@ class SocialInputRoundTripTests(unittest.TestCase):
     setUp = fixtures.StorySpaceIsolationTests.setUp
     write = fixtures.StorySpaceIsolationTests.write
 
+    def load(self):
+        return {'posts': b.read_json(self.cfg/'KZoneContentCfg.json'), 'comments': b.read_json(self.cfg/'KZoneCommentCfg.json'), 'editor': {'disabledOptions': {}}, 'revision': self.store.revision(self.project)}
+
     def test_existing_comment_edits_update_incoming_delays_and_preserve_rows(self):
         self.write('PersonCfg', {'3': {'id': 3, 'name': '杰哥'}, '4': {'id': 4, 'name': '小雅'}})
         profile = b.read_json(self.cfg/'KZoneProfileCfg.json')['3']
@@ -20,7 +23,7 @@ class SocialInputRoundTripTests(unittest.TestCase):
         self.write('KZoneContentCfg', {'12345': post})
         self.write('KZoneCommentCfg', {'1234501': comment, '1234502': reply})
         protected = (self.cfg/'TalkCfg.json').read_bytes()
-        data = self.store.social.load(self.ident)
+        data = self.load()
         data['posts']['12345']['comments'][0][1] = 1
         data['comments']['1234501']['content'] = '修改后的评论'
         data['comments']['1234501']['roles'] = [4]
@@ -29,7 +32,7 @@ class SocialInputRoundTripTests(unittest.TestCase):
         data['comments']['1234502']['content'] = '修改后的回复'
         del data['comments']['1234501']['future']
         self.store.social.save({'projectId': self.ident, 'revision': data['revision'], 'posts': data['posts'], 'comments': data['comments'], 'editor': data['editor']})
-        data = self.store.social.load(self.ident)
+        data = self.load()
         self.assertEqual(data['posts']['12345']['comments'], [[1234501, 1]])
         self.assertEqual(data['comments']['1234501']['comments'], [[1234502, 1]])
         self.assertEqual(data['comments']['1234501']['content'], '修改后的评论')

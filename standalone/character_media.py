@@ -1,7 +1,6 @@
 """Expand character catalog entries into selectable clothing / expression images."""
-from storage_paths import game_cache, auxiliary_cache
+from storage_paths import game_cache
 import json
-from pathlib import Path
 import re
 
 NAMES=['默认','高兴','生气','伤心','害羞','喜欢','认真','疑惑','惊讶','得意','微笑','坏笑','担心','害怕','难过','咆哮','窘迫','不满','冷笑','无语','苦笑']

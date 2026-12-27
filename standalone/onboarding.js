@@ -1,112 +1,72 @@
-/* First-run setup plus non-blocking media cache progress. */
-(()=>{'use strict';
-const root=document.getElementById('studio-onboarding'),q=s=>root.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labels=['准备资料','素材与缓存','偏好设置','认识工具栏','欢迎参加公测'];
-const kinds=[['portrait','人物立绘','角色与服装'],['background','场景背景','故事发生的地方'],['cg','CG 插画','值得记住的瞬间'],['audio','音乐与音效','为故事添上声音'],['social','动态配图','企鹅空间的照片'],['avatar','人物头像','每个角色的面孔']];
-const api=async(path,data)=>{const r=await fetch('/api/'+path,{method:data===undefined?'GET':'POST',headers:{'X-Studio-Token':STUDIO_TOKEN,'Content-Type':'application/json'},body:data===undefined?undefined:JSON.stringify(data)});const v=await r.json();if(!r.ok)throw Error(v.error||'操作未完成');return v;};
-const pause=ms=>new Promise(r=>setTimeout(r,ms));
-let first=window.STUDIO_ONBOARDING_COMPLETE!==true,step=0,ready=false,working=false,folderState={folders:{}},drafts={},preferences={},locations={},cacheSettings={},cacheDraft='',prepared=null,initialized=false;
-function notice(text){const e=q('[data-onboarding-notice]');if(e)e.textContent=text||'';}
-function controls(){if(!q('[data-guide-next]'))return;q('[data-guide-next]').disabled=working||step===0&&!ready;q('[data-guide-back]').disabled=working;q('[data-guide-skip]').disabled=working;q('[data-guide-skip]').textContent=step===0?'跳过等待':'暂时跳过';}
-function shell(){
- root.dataset.first=String(first);root.classList.remove('brand-only');
- root.innerHTML=`<div class="guide-shell"><aside class="guide-identity"><img class="guide-logo" src="/icon.png" alt="拾光工坊图标"><h1>拾光工坊</h1><p>学生时代模组编辑器</p><span class="guide-version">${esc(window.STUDIO_VERSION||'')}</span><ol>${labels.map((v,i)=>`<li data-guide-step="${i}" ${i===step?'aria-current="step"':''}><span>${String(i+1).padStart(2,'0')}</span>${v}</li>`).join('')}</ol><small>拾起灵感，写下你的学生时代。</small></aside><section class="guide-content"><div class="guide-page" id="guide-page" tabindex="-1"></div><p class="guide-notice" data-onboarding-notice role="status" aria-live="polite"></p><footer class="guide-footer"><button data-guide-back>上一步</button><span></span><button data-guide-skip>跳过等待</button><button class="primary" data-guide-next>继续 <span aria-hidden="true">→</span></button></footer></section></div>`;
- q('[data-guide-back]').onclick=()=>{if(step>0){step--;render();}};
- q('[data-guide-next]').onclick=()=>advance(false);
- q('[data-guide-skip]').onclick=()=>advance(true);
- render();
+/* 启动画面与首次设置。能自动找到的都直接填好，首次只需确认一次；素材在后台继续准备 */
+(() => {
+'use strict';
+const D = window.Desk,{ esc, ico } = D,Dive = window.DeskDive,root = document.getElementById('studio-onboarding'),pause = ms => new Promise(r => setTimeout(r, ms));
+const api = async (path, data) => { const r = await fetch('/api/' + path, { method: data === undefined ? 'GET' : 'POST', headers: { 'X-Studio-Token': window.STUDIO_TOKEN, 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data) }), v = await r.json(); if (!r.ok) throw Error(v.error || '操作未完成。'); return v; };
+/* 游戏找不到或配置读不出来时照常进入，本模组的内容仍可编辑；总览里说明情况 */
+let trouble = null; window.STUDIO_GAME = { get trouble() { return trouble; }, async retry() { await api('game-prepare', {}); location.reload(); } };
+let first = window.STUDIO_ONBOARDING_COMPLETE !== true,ready = false,L = null,C = null,state = null,working = false,note = '';
+
+/* ── 素材准备 ── 编辑器可用后就放行，其余在角落继续显示进度 */
+let running = null, last = null;
+const tell = detail => window.dispatchEvent(new CustomEvent('desk-work', { detail }));
+function corner(s) { last = s; const issue = s.status === 'error' || !!s.warnings?.length; first_(s, issue); if (s.showProgress !== true || s.status !== 'running' && !issue) return tell(null); tell({ percent: Math.max(0, Math.min(100, Math.floor(Number(s.percent) || 0))), label: issue ? '部分素材读取失败' : '正在准备素材', text: issue ? '查看详情' : s.phase || '' }); }
+/* 首次读取原版素材要几分钟：用一张卡片说明在做什么、做到哪里，读完以后自己收起。可以先关掉，左下角仍有进度 */
+let box = null, hidden = false;
+function first_(s, issue) {
+  if (s.showProgress !== true || hidden || root.hidden === false && !root.classList.contains('leaving')) return; const done = s.status !== 'running'; if (done && !box) return;
+  if (!box) { box = document.createElement('aside'); box.className = 'work-card'; box.setAttribute('role', 'status'); box.onclick = e => { if (e.target.closest('[data-hide]')) { hidden = true; box.remove(); box = null; } }; document.body.append(box); }
+  const at = done ? 100 : Math.max(0, Math.min(99, Math.floor(Number(s.percent) || 0))); D.morph(box, `<header><strong>${done ? issue ? '部分素材未能读取' : '原版素材已就绪' : '正在读取原版素材'}</strong><b class="num">${at}%</b></header><progress max="100" value="${at}"></progress><p>${done ? issue ? '其余内容不受影响。可在“工坊设置 › 素材”中重新读取。' : '以后启动时直接使用。游戏更新时只补充变化的部分。' : '首次使用时读取一次，约需 3 至 5 分钟，以后长期有效。期间可正常编辑，图片会陆续显示。'}</p><button type="button" class="quiet" data-hide>${done ? '关闭' : '收起'}</button>`);
+  if (done) { const n = box; box = null; hidden = true; if (!issue) setTimeout(() => { n.classList.add('out'); setTimeout(() => n.remove(), 220); }, 4200); }
 }
-function render(){
- root.dataset.step=String(step+1);root.querySelectorAll('[data-guide-step]').forEach(n=>{if(Number(n.dataset.guideStep)===step)n.setAttribute('aria-current','step');else n.removeAttribute('aria-current');n.classList.toggle('done',Number(n.dataset.guideStep)<step);});
- const page=q('#guide-page');page.classList.remove('guide-enter');
-   q('[data-guide-back]').hidden=step===0;q('[data-guide-skip]').hidden=step!==0;q('[data-guide-next]').innerHTML=step===4?'进入拾光工坊 <span aria-hidden="true">→</span>':'继续 <span aria-hidden="true">→</span>';
- if(step===0){page.innerHTML='<span class="guide-eyebrow">从这里开始</span><h2>先把创作资料准备好</h2><p class="guide-description">正在读取模组目录。素材缓存会在后台继续，可以先完成设置并开始编辑。</p><div class="guide-preparation"><div class="guide-orbit"><img src="/icon.png" alt=""></div><h3 data-prepare-phase>正在准备…</h3><progress data-prepare-progress aria-label="素材准备进度"></progress><p data-prepare-count></p></div><p class="guide-caption">原版素材与可用预览保存在本机。原版和模组素材会自动在后台准备，素材发生变化时只更新变化部分。</p><div class="guide-preparation-issues" data-prepare-issues></div>';updateProgress(prepared);}
- if(step===1){page.innerHTML=`<span class="guide-eyebrow">给灵感安个家</span><h2>你的素材，放在哪里？</h2><p class="guide-description">缓存路径必须设置；素材文件夹可选，之后也能在素材仓库添加。</p><div class="guide-folders">${cacheField()}${kinds.map(([kind,title,hint])=>`<label class="guide-folder"><span><strong>${title}</strong><small>${hint}</small></span><div><input data-guide-folder="${kind}" aria-label="${title}文件夹路径" placeholder="尚未设置 · 可粘贴完整路径" value="${esc(drafts[kind]??folderState.folders[kind]?.path??'')}"><button type="button" data-guide-browse="${kind}">选择</button></div></label>`).join('')}</div>`;bindCache(page);page.querySelectorAll('[data-guide-folder]').forEach(n=>n.oninput=()=>{drafts[n.dataset.guideFolder]=n.value;});page.querySelectorAll('[data-guide-browse]').forEach(n=>n.onclick=()=>chooseFolder(n.dataset.guideBrowse));}
- if(step===2){const options=[['saveOnExit','退出时自动保存','开启后退出编辑器会先保存；关闭时，有未保存内容会询问你。'],['backupCleanup','自动清理旧备份','每个模组保留最近 5 份完整备份，较旧备份自动删除。'],['logCleanup','自动清理错误日志','保留最近 20 份错误日志，方便定位问题。'],['showRecordIds','显示编号 ID','在事件、对话、人物和物品旁显示游戏编号。']];page.innerHTML=`<span class="guide-eyebrow">按你的习惯来</span><h2>选择适合你的工作方式</h2><p class="guide-description">这些设置保存在本机，之后仍可在顶部工具栏或工坊设置中调整。</p><div class="guide-preferences">${options.map(([key,title,hint])=>`<label class="guide-preference"><span><strong>${title}</strong><small>${hint}</small></span><input type="checkbox" data-guide-pref="${key}" role="switch" ${preferences[key]?'checked':''}><span class="guide-switch" aria-hidden="true"></span></label>`).join('')}</div>`;page.querySelectorAll('[data-guide-pref]').forEach(n=>n.onchange=()=>{preferences[n.dataset.guidePref]=n.checked;});}
- if(step===3){const items=[['↶ ↷','后退与前进','返回浏览过的页面，不撤销内容。'],['▣','模组选择 / 刷新','切换本地或订阅模组，重新读取目录。'],['⌂','工坊主页','回到功能入口与收藏。'],['＋','新建模组','创建自己的独立作品。'],['▧','创建副本','复制当前模组，保留原作。'],['↶ ↷','撤销 / 重做','撤销或恢复编辑修改。'],['↓','保存模组','保存当前修改；支持 Ctrl / ⌘ + S。'],['✓','自动保存','离开编辑页面时自动保存。退出设置在工坊设置中。'],['▱','手动备份','先保存，再备份完整模组。'],['#','显示 ID','显示或隐藏游戏编号。'],['?','操作说明','查看编辑功能的使用方法。'],['⚙','工坊设置','游戏与模组目录、退出保存、备份和错误日志。']];page.innerHTML=`<span class="guide-eyebrow">认识你的创作桌面</span><h2>常用操作，都在顶部</h2><p class="guide-description">不同页面共用一套工具栏。不可用的操作会自动变灰。</p><div class="guide-toolbar-map">${items.map(([icon,title,hint])=>`<article><span aria-hidden="true">${icon}</span><div><strong>${title}</strong><p>${hint}</p></div></article>`).join('')}</div>`;}
- if(step===4){page.innerHTML='<span class="guide-eyebrow">'+esc(window.STUDIO_VERSION||'')+' · 公测邀请</span><h2>欢迎，一起拾起这段时光。</h2><p class="guide-description">感谢你参加拾光工坊 Beta 公测。无论是遇到 Bug、提出建议，还是交流模组创作，都欢迎告诉我们。</p><div class="guide-welcome-mark"><img src="/icon.png" alt="拾光工坊"></div><div class="guide-contacts"><div><span>反馈与编辑器讨论 QQ 群</span><strong>1121725122</strong><button data-guide-copy="1121725122">复制群号</button></div><div><span>也可以通过邮箱反馈</span><strong>360478712scy@gmail.com</strong><button data-guide-copy="360478712scy@gmail.com">复制邮箱</button></div></div><p class="guide-caption">反馈问题时，附上软件版本、操作步骤和错误日志，会更容易找到原因。</p>';page.querySelectorAll('[data-guide-copy]').forEach(n=>n.onclick=async()=>{try{await navigator.clipboard.writeText(n.dataset.guideCopy);notice('已复制。');}catch{notice('请复制：'+n.dataset.guideCopy);}});}
- void page.offsetWidth;page.classList.add('guide-enter');controls();notice('');page.focus({preventScroll:true});
+window.STUDIO_CACHE_DETAILS = at => { const s = last; if (!s) return; const issue = s.status === 'error' || !!s.warnings?.length; D.pop(at, `<div class="work-pop"><h3>${esc(s.phase || '正在准备素材')}</h3><p>${issue ? esc((s.warnings || []).join('；')) : '可继续编辑，图片将在读取完成后显示。'}</p>${s.abandoned?.length ? `<p>${s.abandoned.length} 项素材多次读取失败，已跳过。</p>` : ''}${issue ? '<button type="button" class="primary" data-retry>重新准备</button>' : ''}</div>`, { width: 320, side: 'top', setup(n, close) { n.onclick = e => { if (e.target.closest('[data-retry]')) { close(); prepare(); } }; } }); };
+function prepare() {
+  if (running) return running; let go; running = new Promise(r => { go = r; }); const mine = running;
+  (async () => { let gap = 60; try { let s = await api('startup-preparation', {}); while (true) { progress(s); corner(s); if (s.editorReady || s.status !== 'running') go(s); if (s.status !== 'running') break; await pause(gap); gap = Math.min(700, gap * 2); s = await api('startup-preparation'); } } catch (e) { const s = { status: 'error', editorReady: true, phase: '素材准备已中断', percent: state?.percent || 0, warnings: [e.message], showProgress: state?.showProgress === true }; progress(s); corner(s); go(s); } finally { running = null; } })();
+  return mine;
 }
-function updateProgress(state){if(!state)return;prepared=state;const phase=q('[data-prepare-phase]'),progress=q('[data-prepare-progress]'),count=q('[data-prepare-count]');if(phase)phase.textContent=state.phase;if(progress){if(state.total){progress.max=state.total;progress.value=state.done||0;}else progress.removeAttribute('value');}if(count)count.textContent=[state.projectCount!=null?state.projectCount+' 个模组':'',state.assets?state.assets+' 条素材记录':'',state.total?`${state.done} / ${state.total}`:''].filter(Boolean).join(' · ');const issues=q('[data-prepare-issues]');if(issues&&state.warnings?.length)issues.innerHTML='<details><summary>部分素材的准备说明</summary>'+state.warnings.map(s=>'<p>'+esc(s)+'</p>').join('')+'</details>';}
-let cachePromise=null,cacheHideTimer;
-const cacheBall=document.createElement('button');
-cacheBall.id='studio-cache-progress';cacheBall.type='button';cacheBall.hidden=true;
-cacheBall.setAttribute('aria-live','polite');document.body.append(cacheBall);
-const cacheDetails=document.createElement('section');cacheDetails.id='studio-cache-details';cacheDetails.hidden=true;
-cacheDetails.innerHTML='<strong data-cache-phase></strong><p data-cache-description></p><button type="button" data-cache-retry>重试缓存</button><button type="button" data-cache-close>收起</button>';
-document.body.append(cacheDetails);
-cacheBall.onclick=()=>{cacheDetails.hidden=!cacheDetails.hidden;};
-cacheDetails.querySelector('[data-cache-close]').onclick=()=>{cacheDetails.hidden=true;cacheBall.focus();};
-cacheDetails.querySelector('[data-cache-retry]').onclick=()=>prepare();
-const cacheTasks=new Map();
-function summarizeCache(){
- // Only the first complete preparation owns the corner indicator. On-demand
- // previews, catalog scans and subsequent warmups never make it reappear.
- const state=cacheTasks.get('startup');
- if(state?.showProgress===true)paintCache(state);
- else{clearTimeout(cacheHideTimer);cacheBall.hidden=true;cacheDetails.hidden=true;}
+
+/* ── 画面 ── */
+const mark = '<div class="startup-brand"><i class="su-m"></i><h1>拾光工坊<b>2.0</b></h1><p>学生时代模组编辑器</p>', splash = () => { root.innerHTML = Dive.html(); root.classList.add('dive'); Dive.restore(); };
+function progress(s) { state = s; if (root.classList.contains('dive') && !Dive.flying) Dive.say(s.phase, s.showProgress && s.total ? s.done / s.total * 100 : undefined); }
+const line = (key, label, path, found, tip, busy) => `<div class="su-r${found ? ' ok' : ''}"><i${busy && !found ? ' class="spinner"' : ''}>${busy && !found ? '' : ico(found ? 'check' : 'warn')}</i><div><strong>${label}</strong><small title="${esc(path)}">${esc(path || tip)}</small></div><button type="button" data-pick="${key}" ${working ? 'disabled' : ''}>${path ? '更改' : '选择文件夹'}</button></div>`;
+function form() {
+  root.classList.remove('dive'); const game = L.active?.game || '', mods = L.modsStatus?.path || L.active?.mods || '', scan = L.status === 'running', own = L.modsStatus?.projectCount > 0, theme = window.STUDIO_THEME;
+  D.morph(root, `<div class="su"><header>${mark}</div></header><section class="su-w"><h2>初始设置</h2>${line('game', '游戏文件夹', game, !!game, scan ? '正在查找已安装的游戏' : '未找到已安装的游戏', scan)}${!game && !scan && L.managed !== false ? '<div class="su-more"><button type="button" data-scan>重新查找</button><button type="button" class="quiet" data-deep>全盘查找</button></div>' : ''}${line('mods', '模组文件夹', mods, !!mods, '首次新建模组时自动创建')}${line('cache', '缓存位置', C.path || C.suggestedPath || '', !C.error, '用于保存素材缓存')}<div class="su-r"><i>${ico('sun')}</i><div><strong>主题</strong></div><span class="seg">${[['auto', '跟随系统'], ['day', '日间'], ['night', '夜间']].map(([v, l]) => `<button type="button" data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</span></div><footer><p role="status">${esc(note || (!game && !scan && own ? '未选择游戏时，原版人物与素材暂不可用。' : '以上设置可在“工坊设置”中更改。'))}</p><button type="button" class="primary" data-start ${(game || own && !scan) && !working ? '' : 'disabled'}>${working ? '<i class="spinner"></i>正在准备' : '开始使用'}</button></footer></section></div>`);
 }
-function showCache(state){cacheTasks.set('startup',state);summarizeCache();}
-window.STUDIO_CACHE_TASKS={
- update(){},
- finish(){}
-};
-// Native modal dialogs occupy the top layer, above every ordinary z-index.
-// Move the same small indicator into the latest open dialog, keeping it visible.
-function placeCache(){const dialogs=[...document.querySelectorAll('dialog[open]')],parent=dialogs.at(-1)||document.body;for(const node of [cacheBall,cacheDetails])if(node.parentNode!==parent)parent.append(node);}
-new MutationObserver(placeCache).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open']});
-function paintCache(state){
- clearTimeout(cacheHideTimer);
- const running=state.status==='running',issue=state.status==='error'||!!state.warnings?.length;
- const percent=Math.max(0,Math.min(100,Math.floor(Number(state.percent)||0)));
- const label=issue?'缓存部分未完成':running?'后台缓存中':'缓存完成';
- placeCache();cacheBall.hidden=false;cacheBall.textContent=percent+'%';cacheBall.dataset.status=issue?'error':state.status;
- cacheBall.style.setProperty('--cache-progress',percent+'%');
- cacheBall.title=label+' · '+state.phase+'（点击查看）';cacheBall.setAttribute('aria-label',label+'，'+percent+'%，点击查看详情');
- cacheDetails.querySelector('[data-cache-phase]').textContent=state.phase;
- const abandoned=state.abandoned?.length?`已放弃 ${state.abandoned.length} 项连续多次失败的素材（改动文件或点“重试”会再次尝试）：${state.abandoned.join('；')}`:'';
- cacheDetails.querySelector('[data-cache-description]').textContent=[issue?(state.warnings||[]).join('；'):'可以继续编辑。尚未缓存的素材会在准备完成后可用。',abandoned].filter(Boolean).join('\n');
- cacheDetails.querySelector('[data-cache-retry]').hidden=!issue;
- if(!running&&!issue)cacheHideTimer=setTimeout(()=>{cacheBall.hidden=true;cacheDetails.hidden=true;},4000);
+const redraw = () => { if (first && !root.hidden) form(); };
+async function watch() { while (L.status === 'running') { redraw(); await pause(900); L = await api('game-locations'); if (!L.active && L.installations?.length && L.status !== 'running') { L = await choose('game', L.installations[0].game); } } redraw(); }
+async function choose(key, path) { if (key === 'game') { await api('game-select', { game: path }); return api('game-locations'); } if (key === 'mods') { const s = await api('mods-select', { mods: path }); if (s.selectedProjectId) localStorage.setItem('studentAgeStudio.project', s.selectedProjectId); return api('game-locations'); } C = await api('cache-settings', { path }); return L; }
+async function act(fn) { if (working) return; working = true; note = ''; redraw(); try { await fn(); } catch (e) { note = e.message; } finally { working = false; redraw(); } }
+root.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return; const s = b.dataset;
+  if (s.themeV) { window.STUDIO_SET_THEME(s.themeV).catch(() => {}); return redraw(); } if ('retry' in s) return boot();
+  if ('scan' in s || 'deep' in s) return api('game-scan', { deep: 'deep' in s }).then(async () => { L = await api('game-locations'); return watch(); }).catch(x => { note = x.message; redraw(); });
+  if (s.pick) return act(async () => { const now = { game: L.active?.game, mods: L.modsStatus?.path, cache: C.path || C.suggestedPath }[s.pick], v = await window.STUDIO_PICK_FOLDER(s.pick, now || ''); if (v && v !== now) L = await choose(s.pick, v); });
+  if ('start' in s) act(async () => { await settle(); await prepare(); await api('display-settings', { onboardingComplete: true }); window.STUDIO_ONBOARDING_COMPLETE = true; first = false; splash(); await reveal(); });
+});
+/* 缓存位置没设过时直接使用建议的位置；游戏配置没读过时先读一遍 */
+async function settle() { if (C.required) { C = await api('cache-settings', { path: C.path || C.suggestedPath }); if (C.required) throw Error(C.error || '缓存位置不可用，请选择其他文件夹。'); } if (!L.active) trouble = { kind: 'missing' }; else if (L.needsPreparation) { progress({ phase: '正在读取游戏配置' }); try { await api('game-prepare', {}); L = await api('game-locations'); } catch (e) { trouble = { kind: 'unread', message: e.message }; } } }
+
+/* ── 进入编辑器 ── */
+let entered = false;
+async function enter() {
+  if (entered) return; let bad = null; try { await window.STUDIO_INITIALIZE(); } catch (e) { bad = e; } entered = true; if (window.STUDIO_CURRENT_PROJECT?.()) return window.STUDIO_OPEN_WORKSHOP();
+  const n = document.createElement('section'); n.id = 'studio-empty-home'; n.innerHTML = `<div class="empty">${ico(bad ? 'warn' : 'plus')}<h3>${bad ? '模组读取失败' : '暂无模组'}</h3><p>${esc(bad ? bad.message : '新建模组后即可开始编辑。已有模组时，可在“工坊设置”中选择模组文件夹。')}</p><div class="row">${bad ? '<button type="button" class="primary" data-again>重新读取</button>' : `<button type="button" class="primary" data-new>${ico('plus')}新建模组</button>`}<button type="button" data-game-location>工坊设置</button></div></div>`;
+  n.onclick = e => { if (e.target.closest('[data-new]')) window.STUDIO_NEW_PROJECT(false); if (e.target.closest('[data-again]')) location.reload(); }; document.body.append(n); window.addEventListener('studio-project-ready', () => n.remove(), { once: true });
 }
-function prepare(){
- if(cachePromise)return cachePromise;
- let release;
- cachePromise=new Promise(resolve=>{release=resolve;});
- const readyPromise=cachePromise;
- // Keep monitoring after releasing the startup gate. Finishing/retrying must
- // never reload the project or replace an editor containing an unsaved draft.
- (async()=>{try{
-   let state=await api('startup-preparation',{});
-   while(true){
-     updateProgress(state);showCache(state);
-     if(state.editorReady||state.status!=='running')release(state);
-     if(state.status!=='running')break;
-     await pause(700);state=await api('startup-preparation');
-   }
- }catch(e){
-   const state={status:'error',editorReady:true,phase:'缓存暂时中断',percent:prepared?.percent||0,warnings:[e.message],showProgress:prepared?.showProgress===true};
-   updateProgress(state);showCache(state);release(state);
- }finally{cachePromise=null;}})();
- return readyPromise;
+/* 先起飞，再打开模组；界面在幕后完整画过一遍以后才开门 */
+const painted = () => new Promise(r => { const t = setTimeout(r, 900); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(); })); });
+async function reveal() { Dive.ok('mind'); const land = Dive.go(); await enter(); window.STUDIO_BOOTSTRAPPING = false; document.documentElement.removeAttribute('data-booting'); await painted(); Dive.shown(); if (await land) root.hidden = true; else { root.classList.add('leaving'); await pause(D.state.get('motion', true) === false || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240); root.hidden = true; } root.classList.remove('leaving', 'dive', 'go'); root.replaceChildren(); delete document.documentElement.dataset.dive; window.STUDIO_NAV?.changed(); window.dispatchEvent(new CustomEvent('studio-startup-complete', { detail: { first } })); if (C?.movedFrom) setTimeout(() => D.toast('缓存已移出模组文件夹，新位置可在“工坊设置”中查看。'), 1600); if (C?.editorInMods) setTimeout(() => D.toast('编辑器位于模组文件夹内，游戏会将其当作模组读取。请将编辑器移至其他文件夹。', 'note'), 2600); }
+async function boot() {
+  splash(); Dive.start(root);
+  try {
+    [L, C] = await Promise.all([api('game-locations'), api('cache-settings')]); window.STUDIO_MODS_STATUS = L.modsStatus; ready = true; Dive.ok('voice');
+    if (!L.active && L.managed !== false) { if (!L.modsStatus?.projectCount) first = true; if (L.status !== 'running') { await api('game-scan', { deep: false }); L = await api('game-locations'); } if (first) { form(); await watch(); if (L.active && !working) redraw(); return; } progress({ phase: '正在查找游戏' }); await Promise.race([watch(), pause(8000)]); }
+    if (first) return form();
+    await settle(); await prepare(); await reveal();
+  } catch (e) { ready = true; root.classList.remove('dive'); root.innerHTML = mark + `<p class="su-bad" role="alert">${esc(e.message)}</p><div class="row"><button type="button" class="primary" data-retry>重新启动</button><button type="button" data-game-location>工坊设置</button></div></div>`; }
 }
-async function chooseFolder(kind){try{let path;if(window.pywebview?.api?.choose_folder)path=await window.pywebview.api.choose_folder(kind);else if(window.STUDIO_CHOOSE_ASSET_FOLDER)path=await window.STUDIO_CHOOSE_ASSET_FOLDER(kind);else{q(`[data-guide-folder="${kind}"]`).focus();notice('请粘贴文件夹的完整路径。');return;}if(path){drafts[kind]=path;q(`[data-guide-folder="${kind}"]`).value=path;}}catch(e){notice(e.message);}}
-async function saveFolders(){let changed=false;folderState=await api('asset-folders');for(const [kind,path] of Object.entries(drafts)){if(path===(folderState.folders[kind]?.path||''))continue;folderState=await api('asset-folders',{kind,path,settingsRevision:folderState.revision});changed=true;}drafts={};if(changed)notice('素材文件夹已保存，将在后台自动缓存。');}
-async function advance(skip){if(working)return;working=true;controls();notice('');try{if(step===1){await saveCache();await saveFolders();await prepare();}if(step===2){await STUDIO_NAV.setSaveOnExit(preferences.saveOnExit);await StudentAgeRecordLabels.setVisible(preferences.showRecordIds);if(preferences.backupCleanup!==(locations.backups?.autoCleanup!==false))locations.backups=await api('backup-settings',{autoCleanup:preferences.backupCleanup});if(preferences.logCleanup!==(locations.errorLogs?.autoCleanup!==false))locations.errorLogs=await api('error-log-settings',{autoCleanup:preferences.logCleanup});}if(step===4){await api('display-settings',{onboardingComplete:true});window.STUDIO_ONBOARDING_COMPLETE=true;await reveal();return;}step++;render();}catch(e){notice(e.message);}finally{working=false;controls();}}
-async function initialize(){if(initialized)return;let initializationError=null;try{await window.STUDIO_INITIALIZE();}catch(e){initializationError=e;}if(window.STUDIO_CURRENT_PROJECT?.()){await window.STUDIO_OPEN_WORKSHOP();}else{const empty=document.createElement('section');empty.id='studio-empty-home';empty.innerHTML='<img src="/icon.png" alt=""><h1>你的故事，从这里开始。</h1><p>创建第一个模组，或在工坊设置中选择已有的模组目录。</p><div><button class="primary" data-empty-create>新建模组</button><button data-game-location>工坊设置</button></div>';if(initializationError){empty.querySelector('h1').textContent='暂时无法打开模组';empty.querySelector('p').textContent=initializationError.message;const retry=document.createElement('button');retry.textContent='重试读取';retry.onclick=()=>location.reload();empty.querySelector('div').append(retry);}document.body.append(empty);empty.querySelector('[data-empty-create]').onclick=()=>window.STUDIO_NEW_PROJECT(false);window.addEventListener('studio-project-ready',()=>empty.remove(),{once:true});}initialized=true;}
-async function reveal(){await initialize();window.STUDIO_BOOTSTRAPPING=false;document.documentElement.removeAttribute('data-booting');root.classList.add('guide-leaving');await pause(matchMedia('(prefers-reduced-motion: reduce)').matches?0:200);root.hidden=true;root.classList.remove('guide-leaving');window.STUDIO_NAV?.changed();window.dispatchEvent(new Event('studio-startup-complete'));}
-function cacheField(){return `<label class="guide-folder cache-folder-setting"><span><strong>缓存文件夹 · 必填</strong><small>更新版本继续复用；内容随素材和编辑状态自动更新。</small></span><div><input data-cache-folder aria-label="缓存文件夹路径" placeholder="请选择专用缓存文件夹" value="${esc(cacheDraft)}" required><button type="button" data-cache-browse>选择</button></div></label><p class="guide-caption">已有缓存时请选择原来的 Cache 文件夹。此处只存可重新生成的缓存，素材与模组仍保留在原位置。</p>`;}
-function bindCache(parent){const input=parent.querySelector('[data-cache-folder]');input.oninput=()=>{cacheDraft=input.value;};parent.querySelector('[data-cache-browse]').onclick=async()=>{try{let path;if(window.pywebview?.api?.choose_folder)path=await window.pywebview.api.choose_folder('cache');else if(window.STUDIO_CHOOSE_ASSET_FOLDER)path=await window.STUDIO_CHOOSE_ASSET_FOLDER('cache');else{input.focus();notice('请粘贴缓存文件夹的完整路径。');return;}if(path){cacheDraft=path;input.value=path;}}catch(e){notice(e.message);}};}
-async function saveCache(){if(!cacheDraft.trim())throw Error('缓存路径必须设置，请先选择缓存文件夹。');if(cacheSettings.required||cacheDraft!==cacheSettings.path)cacheSettings=await api('cache-settings',{path:cacheDraft});if(cacheSettings.required)throw Error(cacheSettings.error||'请设置可用的缓存目录。');}
-function cacheUpgrade(){root.dataset.first='false';root.innerHTML=`<section class="cache-upgrade"><img src="/icon.png" alt=""><h1>设置一次，更新继续用</h1><p>请补设缓存路径。以后更新编辑器会沿用此目录，缓存仍会随当前素材与编辑内容更新。</p>${cacheField()}<p data-onboarding-notice role="status">${esc(cacheSettings.error||'缓存路径必须设置，保存后即可进入工坊。')}</p><button class="primary" data-cache-continue>保存并进入工坊</button></section>`;bindCache(root);q('[data-cache-continue]').onclick=async()=>{const b=q('[data-cache-continue]');b.disabled=true;try{await saveCache();await prepare();await reveal();}catch(e){notice(e.message);b.disabled=false;}};}
-async function boot(){try{
- await pause(380);if(first)shell();else{root.dataset.first='false';root.innerHTML='<div class="startup-brand"><img src="/icon.png" alt="拾光工坊图标"><h1>拾光工坊</h1><p>学生时代模组编辑器</p><p data-prepare-phase>正在准备创作资料…</p><progress data-prepare-progress aria-label="素材准备进度"></progress><p data-prepare-count></p><p data-onboarding-notice role="status"></p></div>';}
- [folderState,locations,preferences,cacheSettings]=await Promise.all([api('asset-folders'),api('game-locations'),api('display-settings'),api('cache-settings')]);
- cacheDraft=cacheSettings.path||'';
- preferences={...preferences,backupCleanup:locations.backups?.autoCleanup!==false,logCleanup:locations.errorLogs?.autoCleanup!==false};ready=true;controls();
- if(cacheSettings.required){if(!first)cacheUpgrade();else updateProgress({phase:'目录已就绪，请继续设置素材与缓存',done:0,total:0});return;}
- const state=await prepare();if(state.status==='error')notice('可以继续进入工坊，稍后在工坊设置检查目录。');if(!first)await reveal();
- }catch(e){ready=true;notice('准备未完成：'+e.message+'。请检查缓存与游戏目录。');controls();if(!first){const retry=document.createElement('button');retry.textContent='重试启动';retry.onclick=boot;root.append(retry);}}}
-window.STUDIO_ONBOARDING={get step(){return step;},get ready(){return ready;},get active(){return !root.hidden;},get first(){return first;}};
-boot();
+window.STUDIO_CACHE_TASKS = { update() {}, finish() {} };
+D.state.ready ? D.state.ready.then(boot, boot) : boot();
 })();

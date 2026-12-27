@@ -460,7 +460,7 @@ class SteamBridge:
             ERESULT_NO_CONNECTION: '网络未连接',
             ERESULT_INVALID_PARAM: '参数无效',
             ERESULT_FILE_NOT_FOUND: '物品不存在（可能已被删除）',
-            ERESULT_ACCESS_DENIED: '无权限（不是该物品的作者吗）',
+            ERESULT_ACCESS_DENIED: '无权限，当前 Steam 账号不是该物品的作者',
             ERESULT_LIMIT_EXCEEDED: '超出 Steam 限制',
             ERESULT_TIMEOUT: 'Steam 超时',
         }.get(int(code), f'Steam 返回码 {code}')

@@ -6,14 +6,13 @@ Writes bubble.png + emoji.png + manifest.json describing the exact RectTransform
 and its txtex_emoji child, in the game's 2560x1440 canvas units, so the editor's stage can
 draw the bubble like NewTalkView does (x 0, y bubbleParm, scaled in over 0.5 s).
 """
-import argparse
 import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'standalone'))
-from extract_game_assets import UnityPy, connect_dependencies, bundle_members, DEFAULT_GAME  # noqa: E402
+from extract_game_assets import UnityPy, connect_dependencies, bundle_members  # noqa: E402
 from UnityPy.classes import PPtr  # noqa: E402
 from PIL import Image, ImageChops  # noqa: E402
 
@@ -32,7 +31,7 @@ def resources(game, cache_dir):
     game = Path(game)
     folder = game / 'StudentAge_Data/StreamingAssets/aa/StandaloneWindows64'
     if not folder.is_dir():
-        raise FileNotFoundError('找不到游戏资源目录：' + str(folder))
+        raise FileNotFoundError('未找到游戏资源目录：' + str(folder))
     out = Path(cache_dir); out.mkdir(parents=True, exist_ok=True)
     index = {member.lower(): path for path in folder.rglob('*.bundle') for member in bundle_members(path)}
     found = {}

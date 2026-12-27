@@ -1,0 +1,390 @@
+"""What the assistant's tools write into a mod: known before it reaches the disk, kept so that it can be taken back.
+
+Every write into a mod goes through StudioStore.commit. While one of the tools runs, its thread carries a Step, and
+commit shows that Step the old and the new bytes first. If the write would remove rows or empty their content, nothing
+is written at all: the call ends with Loss, the author is asked, and the same call runs again with exactly these losses
+allowed. What does get written goes into the Ledger of the answer, row by row, so that the author's own saves in
+between never count as the assistant's.
+"""
+import json
+import threading
+from collections import Counter
+from contextlib import contextmanager
+
+SIDE = 'StudentAgeStudio/'
+DEEP = '\x1f'  # between the two levels of a key in the editor's own files
+TEXT = '\x00'  # the one key of a file that cannot be read as JSON: it travels as text
+# Fields that only lead somewhere or follow from the lines around them. An emptied one is no lost content.
+LINKS = {'TalkCfg': {'nextTalk', 'nextTalk2', 'option', 'roles', 'highlights', 'vocals', 'replace', 'time', 'maxoptions'}, 'OptionCfg': {'talkId', 'talkId2'}, 'EvtCfg': {'talkId', 'options', 'maxoptions'}}
+HOLDS = {'TalkCfg': ('option',), 'EvtCfg': ('talkId', 'options')}  # unless what they led to is then reached by nobody
+PICKED = {'TalkCfg': ('bg', 'audio')}  # numbers that stand for a picture or a sound: 0 takes it away
+OWN = {'id', 'nextTalk', 'nextTalk2', 'option', 'options', 'talkId', 'talkId2', 'next', 'comments', 'parent'}  # not compared when a row only got another number
+NO_DEMAND = [[999, 1000]]  # how the game writes "no condition"
+# What the author wrote into the editor's own files. The rest of them is bookkeeping.
+SETTINGS = {'color', 'state', 'collapsed'}
+KEPT = {'event-folders.json': None, 'event-notes.json': None, 'outlines.json': None, 'switch-names.json': None, 'character-outfits.json': None, 'character-romance.json': None, 'space-layouts.json': None, 'audio-cues.json': ('sfx', 'bgm'), 'editor-state.json': ('externalDialogueFolders',)}
+
+
+class Loss(BaseException):
+    """This write would take something away. Not an Exception: the save routes answer those by trying another way."""
+
+    def __init__(self, lost, found):
+        super().__init__(lost)
+        self.lost, self.found = lost, found
+
+
+class Closed(BaseException):
+    """The answer is over; nothing may be written in its name any more."""
+
+
+# ── reading ──
+def _parse(data, api):
+    if data is None:
+        return {}
+    text = data.decode('utf-8-sig')
+    try:
+        return json.loads(text, strict=False)
+    except ValueError:
+        return api.load_compatible_json(text)
+
+
+def _shape(name, value):
+    if isinstance(value, dict):
+        return 'side' if name.startswith(SIDE) else 'map'
+    if isinstance(value, list) and all(isinstance(r, dict) and 'id' in r for r in value) and len({str(r['id']) for r in value}) == len(value):
+        return 'list'
+    return 'whole'
+
+
+def _flat(value):
+    """The editor's own files hold maps of maps and lists with ids; each entry in there is a row of its own."""
+    out = {}
+    for k, v in value.items():
+        if v == {} or v == []:
+            out[k + DEEP] = v  # an empty one is told apart from none at all
+        elif isinstance(v, dict):
+            out.update({k + DEEP + n: x for n, x in v.items()})
+        elif isinstance(v, list) and all(isinstance(r, dict) and r.get('id') for r in v):
+            out.update({k + DEEP + '#' + str(r['id']): r for r in v})
+        else:
+            out[k] = v
+    return out
+
+
+def _deep(rows):
+    out, held = {}, {}
+    for key, row in rows.items():
+        part, deep, rest = key.partition(DEEP)
+        if not deep:
+            out[part] = row
+        elif not rest:
+            out.setdefault(part, row)
+        else:
+            listed = rest.startswith('#') and isinstance(row, dict) and '#' + str(row.get('id')) == rest
+            if part not in held:
+                held[part] = out[part] = [] if listed else {}
+            if listed:
+                held[part].append(row)
+            else:
+                held[part][rest] = row
+    return out
+
+
+def rows(name, data, api):
+    """{key: value} of a file, None when nobody can read it."""
+    try:
+        value = _parse(data, api)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None
+    shape = _shape(name, value)
+    return _flat(value) if shape == 'side' else value if shape == 'map' else {str(r['id']): r for r in value} if shape == 'list' else {'': value}
+
+
+def compare(name, old, new, api):
+    """{key: [old, new]} with None for what does not exist; a row on one side only also names the row before it."""
+    a, b = rows(name, old, api), rows(name, new, api)
+    if a is None or b is None:
+        return {TEXT: [None if v is None else v.decode('utf-8', 'replace') for v in (old, new)]}
+    out = {}
+    for mine, other, only in ((a, b, lambda row, before: [row, None, before]), (b, a, lambda row, before: [None, row, before])):
+        before = None
+        for key, row in mine.items():
+            if key not in other:
+                out[key] = only(row, before)
+            elif mine is a and other[key] != row:
+                out[key] = [row, other[key]]
+            before = key
+    return out
+
+
+# ── losses ──
+def filled(value):
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, dict):
+        return any(filled(v) for v in value.values())
+    if isinstance(value, list):
+        return value != NO_DEMAND and any(filled(v) for v in value)
+    return bool(value)
+
+
+def _texts(value):
+    return [v for v in value if isinstance(v, str) and v.strip()] if isinstance(value, list) else []
+
+
+def _entries(value):
+    """Conditions and effects: a list with one list or record for each."""
+    return [v for v in value if isinstance(v, (list, dict)) and filled(v)] if isinstance(value, list) and filled(value) else []
+
+
+def emptied(old, new, skip=()):
+    """Fields that had content and lose it, or lists of texts, conditions or effects that get shorter."""
+    out = []
+    for field, was in old.items():
+        now = new.get(field)
+        if field in skip or now == was or not filled(was) or isinstance(was, (int, float)) and field in new:
+            continue
+        if not filled(now) or len(_texts(now)) < len(_texts(was)) or len(_entries(now)) < len(_entries(was)):
+            out.append(field)
+    return out
+
+
+def _numbers(value):
+    return {str(v) for v in value if isinstance(v, int) and not isinstance(v, bool)} if isinstance(value, list) else set()
+
+
+def _alike(row):
+    return json.dumps({k: v for k, v in row.items() if k not in OWN and filled(v)}, sort_keys=True, ensure_ascii=False)
+
+
+class Step:
+    """One tool call. `allowed` holds the losses the author has agreed to; with `confirm` any write at all is asked about."""
+
+    def __init__(self, store, root, ledger, api, allowed=(), confirm=False):
+        self.store, self.root, self.ledger, self.api, self.allowed, self.confirm = store, str(root), ledger, api, set(allowed), confirm
+        self.files, self.gone, self.freely = {}, set(), False
+
+    def __enter__(self):
+        self.outer, self.store.watching.step = getattr(self.store.watching, 'step', None), self
+        return self
+
+    def __exit__(self, *_):
+        self.store.watching.step = self.outer
+
+    @contextmanager
+    def write(self, project, files):
+        """Around one write into a mod: {file: (old bytes, new bytes)}."""
+        if str(project.path) != self.root:
+            yield
+            return
+        with self.ledger.lock:
+            if self.ledger.closed:
+                raise Closed
+            found = {name: compare(name, old, new, self.api) for name, (old, new) in files.items()}
+            found = {name: changed for name, changed in found.items() if changed}
+            lost = [] if self.freely else [one for one in self.losses(found) if one['mark'] not in self.allowed]
+            if lost or self.confirm and not self.freely:
+                raise Loss(lost, found)
+            yield
+            self.gone |= {(name, key) for name, changed in found.items() for key, change in changed.items() if change[1] is None}
+            merge(self.files, found)
+            self.ledger.add(found)
+
+    def losses(self, found):
+        out, gone = [], self.gone | {(name, key) for name, changed in found.items() for key, change in changed.items() if change[1] is None}
+        deleted = {key for name, key in gone if name.startswith('Cfgs/')}
+        for name, changed in found.items():
+            short = name.rsplit('/', 1)[-1]
+            if name.startswith(SIDE):
+                out += self._side(name, short, changed, deleted)
+                continue
+            table = short[:-5]
+            moved = Counter(_alike(change[1]) for change in changed.values() if change[0] is None and isinstance(change[1], dict))
+            held = {n for change in changed.values() if isinstance(change[1], dict) for f in ('option', 'options', 'talkId', 'talkId2', 'nextTalk', 'nextTalk2') for n in _numbers(change[1].get(f))}
+            both = [c for c in changed.values() if isinstance(c[0], dict) and isinstance(c[1], dict)]
+            fewer = {f for f in PICKED.get(table, ()) if sum(bool(c[1].get(f)) for c in changed.values() if isinstance(c[1], dict)) < sum(bool(c[0].get(f)) for c in both)}  # not when it only moves to another line
+            for key, change in changed.items():
+                old, new = change[0], change[1]
+                if key == TEXT:
+                    if old and old.strip():
+                        out.append({'mark': (name, key, ''), 'file': name, 'key': '', 'row': None, 'field': ''})
+                elif new is None:
+                    if isinstance(old, dict):
+                        said = _alike(old)
+                        if moved[said] > 0:
+                            moved[said] -= 1
+                            continue
+                        if said == '{}' or table == 'TalkCfg' and not any(filled(old.get(f)) for f in ('content', 'effect', 'effect2', 'check', 'option', 'miniGame', 'screenEffect')):
+                            continue
+                    elif not filled(old):
+                        continue
+                    out.append({'mark': (name, key, ''), 'file': name, 'key': key, 'row': old, 'field': ''})
+                elif isinstance(old, dict) and isinstance(new, dict) and name.startswith('Cfgs/'):
+                    out += [{'mark': (name, key, field), 'file': name, 'key': key, 'row': old, 'field': field, 'was': len(old[field]) if isinstance(old[field], list) else 1, 'now': len(new[field]) if isinstance(new.get(field), list) else 0} for field in emptied(old, new, LINKS.get(table, ()))]
+                    out += [{'mark': (name, key, field), 'file': name, 'key': key, 'row': old, 'field': field} for field in fewer if old.get(field) and not new.get(field)]
+                    out += [{'mark': (name, key, field), 'file': name, 'key': key, 'row': old, 'field': field} for field in HOLDS.get(table, ()) if _numbers(old.get(field)) - _numbers(new.get(field)) - deleted - held - {'1'}]
+                elif old is not None and filled(old) and not filled(new):
+                    out.append({'mark': (name, key, ''), 'file': name, 'key': key, 'row': old, 'field': '' if name.startswith('Cfgs/') or not key else key})
+        return out
+
+    def _side(self, name, short, changed, deleted):
+        """Storylines, notes, names, clothes and sounds. What belongs to something that goes as a whole goes with it."""
+        if '/Backups/' in name:
+            return [{'mark': (name, TEXT, ''), 'file': name, 'key': '', 'row': None, 'field': ''}]
+        if short not in KEPT or TEXT in changed:
+            return [{'mark': (name, TEXT, ''), 'file': name, 'key': '', 'row': None, 'field': ''}] if TEXT in changed and changed[TEXT][0] else []
+        out, parts, heard, plays = [], KEPT[short], {}, set()
+        records = {}
+        for key, change in changed.items():
+            part, _, rest = key.partition(DEEP)
+            old, new = change[0], change[1]
+            if parts is None:
+                if short == 'outlines.json' and rest != 'title':
+                    continue  # the author sees every change of an outline before it counts; only a whole one can get lost
+                if part not in deleted and rest not in SETTINGS and filled(old) and not filled(new):
+                    records.setdefault(part, {})[rest] = old
+            elif part == 'bgm':
+                heard.update({str(t): old for t in (old or {}).get('talkIds') or []} if isinstance(old, dict) else {})
+                plays |= {str(t) for t in (new or {}).get('talkIds') or []} if isinstance(new, dict) else set()
+            elif part in parts and rest not in deleted and filled(old) and not filled(new):
+                if part == 'externalDialogueFolders' and all(str(t) in deleted for t in old.get('talkIds') or []):
+                    continue
+                out.append({'mark': (name, key, ''), 'file': name, 'key': rest, 'part': part, 'row': old, 'field': ''})
+        out += [{'mark': (name, key, tuple(sorted(row))), 'file': name, 'key': key, 'part': '', 'row': row, 'field': ''} for key, row in records.items()]
+        quiet = sorted(t for t in heard if t not in plays and t not in deleted)
+        if quiet:
+            out.append({'mark': (name, 'bgm', tuple(quiet)), 'file': name, 'key': quiet[0], 'part': 'bgm', 'row': heard[quiet[0]], 'field': '', 'count': len(quiet)})
+        return out
+
+    def back(self, project):
+        """Take back what this call has already written, because its next write may not happen."""
+        if self.files:
+            self.freely = True
+            try:
+                put(self.store, project, self.files, self.api)
+            finally:
+                self.freely = False
+            self.gone.clear()
+
+
+# ── what one answer has written ──
+def merge(files, found):
+    """Add changes to earlier ones: the first old state against the last new one."""
+    for name, changed in found.items():
+        mine = files.setdefault(name, {})
+        for key, change in changed.items():
+            have = mine.get(key)
+            if have and have[1] == change[0]:  # otherwise the author has edited it in between: their version is the one to return to
+                change = [have[0], change[1], *(have[2:] or change[2:])]
+            if change[0] == change[1]:
+                mine.pop(key, None)
+            else:
+                mine[key] = list(change)
+        if not mine:
+            files.pop(name)
+
+
+class Ledger:
+    def __init__(self, closed=False):
+        self.files, self.keep, self.lock, self.closed = {}, lambda files: None, threading.RLock(), closed
+
+    def add(self, found):
+        merge(self.files, found)
+        self.keep(self.files)  # at once: a crash must not take the way back with it
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+        return self.files
+
+
+# ── putting back ──
+def _woven(there, missing):
+    """The keys in there with the missing ones back behind the neighbour each had: {key: the one before it}."""
+    follow, out = {}, []
+    for key, before in missing.items():
+        follow.setdefault(before, []).append(key)
+
+    def take(anchor):
+        stack = follow.pop(anchor, [])[::-1]
+        while stack:
+            key = stack.pop()
+            out.append(key)
+            stack += follow.pop(key, [])[::-1]
+    take(None)
+    for key in there:
+        out.append(key)
+        take(key)
+    for anchor in list(follow):  # the neighbour is gone as well
+        take(anchor)
+    return out
+
+
+def _line_up(now, have, want):
+    """Lists of numbers, such as the order of the lines: only what was added or removed is undone."""
+    was, wanted, before, missing = set(have), set(want), None, {}
+    out = [v for v in now if v not in was or v in wanted]
+    there = set(out)
+    for value in want:
+        if value not in was and value not in there:
+            missing[value] = before
+        before = value
+    return _woven(out, missing)
+
+
+def _plain(*lists):
+    return all(v is None or isinstance(v, list) and not any(isinstance(x, (dict, list)) for x in v) for v in lists)
+
+
+def restored(name, data, changed, api, back=False, force=False):
+    """(new bytes or None, keys left alone) for one file with these changes taken back, or made again with `back`."""
+    if TEXT in changed:
+        have, want = changed[TEXT] if back else changed[TEXT][::-1]
+        if (None if data is None else data.decode('utf-8', 'replace')) != have and not force:
+            return None, [TEXT]
+        return (want or '{}\n').encode('utf-8'), []
+    try:
+        value = _parse(data, api)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None, list(changed)
+    shape, kept, missing, touched = _shape(name, value), [], {}, False
+    now = _flat(value) if shape == 'side' else dict(value) if shape == 'map' else {str(r['id']): r for r in value} if shape == 'list' else {'': value}
+    for key, change in changed.items():
+        have, want = (change[0], change[1]) if back else (change[1], change[0])
+        there = now.get(key)
+        if there == want:
+            continue
+        if there != have and not force:
+            if shape != 'side' or not isinstance(there, list) or not _plain(there, have, want):
+                kept.append(key)
+                continue
+            want = _line_up(there, have or [], want or [])
+        touched = True
+        if want is None:
+            now.pop(key, None)
+        else:
+            if key not in now and len(change) > 2:
+                missing[key] = change[2]
+            now[key] = want
+    if not touched:
+        return None, kept
+    if missing:  # the order of the lines in the file is the order in which the editor lists them
+        now = {key: now[key] for key in _woven([k for k in now if k not in missing], missing)}
+    if shape == 'list':
+        return api.json_bytes(list(now.values())), kept
+    return api.json_bytes(_deep(now) if shape == 'side' else now if shape == 'map' else now.get('')), kept
+
+
+def put(store, project, files, api, back=False, force=False):
+    """Take an answer's changes back, or make them again. Returns (files written, rows left alone)."""
+    changes, kept = {}, 0
+    for name, changed in files.items():
+        path = api.safe_path(project.path, name)
+        data, alone = restored(name, path.read_bytes() if path.is_file() else None, changed, api, back, force)
+        if data is not None:
+            changes[name] = data
+        parts = KEPT.get(name.rsplit('/', 1)[-1], ()) if name.startswith(SIDE) else None
+        kept += sum(1 for key in alone if parts is None or key.partition(DEEP)[0] in parts)
+    if changes:
+        store.commit(project, changes, store.revision(project), raw=True)
+    return list(changes), kept

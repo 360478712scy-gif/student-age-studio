@@ -1,0 +1,61 @@
+'use strict';
+// 预览的状态机要和原版对话界面（NewTalkView）一致：打字、等待动作、纸条、限时选项、自动、快进，以及各状态能用的按键。
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+let clock=0,timers=[],frames=[],seq=0;const listeners={};
+const setTimeout_=(run,ms)=>{timers.push({id:++seq,at:clock+Math.max(0,ms),run});return seq;},clear=id=>{timers=timers.filter(t=>t.id!==id);};
+const window={addEventListener:(type,run)=>{(listeners[type]||=[]).push(run);}};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../talk-show.js'),'utf8'),{window,navigator:{platform:'Win32'},setTimeout:setTimeout_,clearTimeout:clear,performance:{now:()=>clock},requestAnimationFrame:f=>f,cancelAnimationFrame:()=>{},innerHeight:900,document:{body:{classList:{add(){},remove(){}}}},addEventListener:()=>{},Math,Number,String,Object,Infinity});
+const {Show,Keys}=window.StudentAgeShow;
+// 时间按 10 毫秒一步推进，画面帧和计时器都在这里走
+function run(ms){for(const end=clock+ms;clock<end;){clock+=10;const f=frames;frames=[];for(const x of f)x.run();for(const t of timers.filter(t=>t.at<=clock).sort((a,b)=>a.at-b.at)){if(timers.includes(t)){timers.splice(timers.indexOf(t),1);t.run();}}}}
+function stage(lines){
+ clock=0;timers=[];frames=[];let at=0;const log=[],row=()=>lines[at],scene=()=>({talkId:at+1,content:row().text??'一二三四五六七八九十',paperId:row().paper||0,cg:row().cg||null,transition:row().cover?{kind:row().cover}:null,screen:{command:row().command||[]}});
+ const seen={};const show=new Show({
+  paint:(s,o)=>log.push('画'+s.talkId+(o.animate?'':'静')),type:n=>{seen.shown=n;},size:()=>[...scene().content].length,lasts:()=>row().motion||0,noted:s=>!!s.paperId,forked:()=>!!row().options,limit:()=>row().time||0,effect:s=>{if(row().effect)log.push('效果'+s.talkId);},refuse:()=>log.push('不能快进'),
+  cover:(kind,s,done,rate)=>{log.push('换场'+kind);const id=setTimeout_(done,{wipe:1200,mosaic:750,later:2800}[kind]/rate);return {cancel:()=>clear(id)};},
+  next:plain=>{if(plain)log.push('直接');go();},choose:()=>log.push('选项'),paper:on=>{if(on)log.push('纸条');},tools:keys=>{seen.offered=keys.join();},clock:left=>{seen.left=left;},timeout(){log.push('超时');go();},sound:name=>log.push('响'+name),setting:()=>({speed:1,span:1}),log:()=>log.push('日志'),menu:()=>log.push('菜单'),hide:()=>log.push('隐藏'),save(){},load(){},
+ },{now:()=>clock,frame:run=>{frames.push({id:++seq,run});return seq;},drop:id=>{frames=frames.filter(f=>f.id!==id);}});
+ function go(){if(at+1>=lines.length){show.over();log.push('完');return;}at++;show.enter(scene());}
+ return {show,seen,log,start(){show.enter(scene(),{first:true});},get at(){return at+1;}};
+}
+const promises=[];const says=(text,fn)=>{fn();promises.push(text);};
+
+says('文字按每秒 20 字出现，第一下点击补全，第二下才到下一句',()=>{const s=stage([{},{}]);s.start();assert.equal(s.show.state,'type');run(200);assert(s.seen.shown>=3&&s.seen.shown<=4,String(s.seen.shown));s.show.click();assert.equal(s.seen.shown,Infinity);assert.equal(s.show.state,'end');assert.equal(s.at,1);s.show.click();assert.equal(s.at,2);});
+says('人物动作没做完时，文字出完后点击不翻页',()=>{const s=stage([{motion:2},{}]);s.start();run(600);assert.equal(s.show.state,'end');s.show.click();assert.equal(s.at,1);assert.equal(s.log.at(-1),'响next','没到时候点了也响一声');run(1500);s.show.click();assert.equal(s.at,2);});
+says('换场期间没有可用按键，点击无效，揭开后才开始打字',()=>{const s=stage([{},{cover:'wipe'}]);s.start();s.show.click();s.show.click();assert.equal(s.show.state,'cover');assert.equal(s.seen.offered,'');s.show.click();assert.equal(s.show.key('next'),false);assert.equal(s.show.key('menu'),false);run(1000);assert.equal(s.show.state,'cover');run(260);assert.equal(s.show.state,'type');});
+says('“稍后转场”接在换场之后，再开始这一句',()=>{const s=stage([{},{cover:'mosaic',command:[4006]}]);s.start();s.show.click();s.show.click();run(760);assert.deepEqual(s.log.slice(-2),['换场mosaic','换场later']);assert.equal(s.show.state,'cover');run(2820);assert.equal(s.show.state,'type');});
+says('打开预览的第一句不做换场',()=>{const s=stage([{cover:'wipe'}]);s.start();assert.equal(s.show.state,'type');});
+says('纸条在文字之后等一次点击才出现，关掉后直接到下一句',()=>{const s=stage([{paper:7},{}]);s.start();s.show.click();assert.equal(s.show.state,'note');s.show.click();assert.equal(s.show.state,'paper');assert.equal(s.show.key('next'),false,'纸条开着时按键无效');s.show.click();assert.equal(s.at,2);assert.deepEqual(s.log.slice(-3),['响tap','直接','画2'],'同一句上的选项不再出现');});
+says('没有时限的选项在文字出完后立刻出现',()=>{const s=stage([{options:[1,2]},{}]);s.start();s.show.click();assert.equal(s.show.state,'option');assert.equal(s.seen.offered,'log,menu,save,load');s.show.click();assert.equal(s.at,1,'点空白处不会选');});
+says('限时选项先等一次点击，再开始倒数，数完一秒后自动选择',()=>{const s=stage([{options:[1,2],time:3},{}]);s.start();s.show.click();assert.equal(s.show.state,'count');run(5000);assert.equal(s.show.state,'count','不点就不开始');s.show.click();assert.equal(s.show.state,'option');run(2900);assert(s.seen.left>0&&s.seen.left<.2);run(900);assert.equal(s.at,1);run(300);assert.equal(s.at,2);assert(s.log.includes('超时'));});
+says('效果在文字出完的那一刻生效，补全也算，每句一次；空白对话切过去时就生效',()=>{const s=stage([{effect:1},{text:' ',effect:1},{}]);s.start();run(300);assert(!s.log.includes('效果1'));s.show.click();assert.equal(s.log.filter(x=>x==='效果1').length,1);s.show.click();run(20);assert.equal(s.log.filter(x=>x==='效果2').length,1);assert.equal(s.at,3);});
+says('不能快进的时候按 Ctrl 会说明原因',()=>{const s=stage([{cg:3},{}]);s.start();assert.equal(s.show.key('fast'),false);assert.equal(s.log.at(-1),'不能快进');const o=stage([{options:[1]}]);o.start();o.show.click();assert.equal(o.show.key('fast'),false);assert.notEqual(o.log.at(-1),'不能快进','选项出现时没有提示');});
+says('自动：文字出完后停一秒翻页；只剩“结束自动”可用',()=>{const s=stage([{},{},{}]);s.start();s.show.key('auto');assert.equal(s.seen.offered,'auto');assert.equal(s.show.key('next'),false);assert.equal(s.show.key('log'),false);assert.equal(s.show.key('menu'),false);run(520);assert.equal(s.at,1);run(1050);assert.equal(s.at,2);s.show.key('auto');assert.equal(s.show.auto,false);run(4000);assert.equal(s.at,2);});
+says('自动遇到有动作的句子，等动作做完再停一秒',()=>{const s=stage([{motion:3},{}]);s.start();s.show.key('auto');run(3500);assert.equal(s.at,1);run(700);assert.equal(s.at,2);});
+says('自动时有时限的选项直接出现，自动在选完后继续',()=>{const s=stage([{options:[1],time:5},{},{}]);s.start();s.show.key('auto');run(600);assert.equal(s.show.state,'option');assert.equal(s.show.auto,true);assert.equal(s.seen.offered,'auto');});
+says('自动遇到纸条就停下',()=>{const s=stage([{paper:7},{}]);s.start();s.show.key('auto');run(1700);assert.equal(s.show.state,'paper');assert.equal(s.show.auto,false);});
+says('快进：一切按二十倍速，动作和换场也一样，遇到选项停下',()=>{const s=stage([{motion:5},{cover:'wipe',motion:3},{cover:'mosaic'},{options:[1]}]);s.start();s.show.key('fast');assert.equal(s.seen.offered,'fast');run(300);assert(s.at<4,'动作和换场也要时间');run(700);assert.equal(s.at,4);assert.equal(s.show.state,'option');assert.equal(s.show.fast,false);assert(s.log.includes('换场wipe'));assert(s.log.includes('画2静'));});
+says('中途开关快进，从已经写到的字接着往下写',()=>{const s=stage([{text:'一'.repeat(200)},{}]);s.start();run(500);const n=s.seen.shown;assert(n>=9&&n<=11);s.show.key('fast');run(20);assert(s.seen.shown>n&&s.seen.shown<60,String(s.seen.shown));s.show.key('fast');const m=s.seen.shown;run(100);assert(s.seen.shown>=m&&s.seen.shown<m+5);});
+says('显示 CG 时自动和快进都关掉，只有点击有效',()=>{const s=stage([{},{cg:3},{}]);s.start();s.show.key('auto');run(1700);assert.equal(s.at,2);assert.equal(s.show.auto,false);assert.equal(s.seen.offered,'');assert.equal(s.show.key('next'),false);s.show.click();s.show.click();assert.equal(s.at,3);});
+says('空白对话直接略过',()=>{const s=stage([{},{text:'  '},{}]);s.start();s.show.click();s.show.click();run(30);assert.equal(s.at,3);});
+says('自动、快进打开的纸条照样能点掉',()=>{for(const key of ['auto','fast'])for(const wait of [0,700]){const s=stage([{paper:7},{}]);s.start();run(wait);s.show.key(key);run(2600);assert.equal(s.show.state,'paper',key+wait);assert(!s.show.auto&&!s.show.fast);s.show.click();assert.equal(s.at,2,key+wait);}});
+says('快进不会停在动作比文字长的句子上',()=>{const s=stage(Array.from({length:40},()=>({text:'好的',motion:.43})));s.start();s.show.key('fast');run(6000);assert.equal(s.show.state,'over');});
+says('动作没做完时打开自动，做完后接着走',()=>{const s=stage([{text:'嗯',motion:1.5},{}]);s.start();run(300);s.show.key('auto');assert.equal(s.at,1);assert.equal(s.log.at(-1),'响next');run(1100);assert.equal(s.at,1);run(1300);assert.equal(s.at,2);});
+says('字出完后关掉自动，已经排好的那一次翻页仍会发生，之后停下',()=>{const s=stage([{},{},{}]);s.start();s.show.key('auto');run(900);assert.equal(s.show.state,'end');s.show.key('auto');run(900);assert.equal(s.at,2);run(5000);assert.equal(s.at,2);});
+says('没有下一句、纸条开着时，按 Ctrl 不提示',()=>{const s=stage([{paper:7}]);s.start();s.show.click();s.show.click();assert.equal(s.show.state,'paper');s.show.key('fast');assert(!s.log.includes('不能快进'));const e=stage([{cg:3}]);e.show.ctx.more=()=>false;e.start();e.show.key('fast');assert(!e.log.includes('不能快进'));});
+says('播放完毕后不再响应任何按键',()=>{const s=stage([{}]);s.start();s.show.click();s.show.click();assert.equal(s.show.state,'over');for(const k of ['next','log','auto','fast','menu','hide'])assert.equal(s.show.key(k),false);});
+
+// 按键
+let on=true,top='talk';const ran=[],back=[],scrolls=[];new Keys({on:()=>on,top:()=>top,run:n=>ran.push(n),back:()=>back.push(top),scroll:(by,fresh)=>scrolls.push([by,fresh]),move(){}});
+const fire=(type,o)=>{const e={type,repeat:false,metaKey:false,ctrlKey:false,altKey:false,shiftKey:false,timeStamp:clock,deltaMode:0,stopped:false,prevented:false,stopImmediatePropagation(){this.stopped=true;},preventDefault(){this.prevented=true;},...o};for(const f of listeners[type])f(e);return e;},press=(code,o={})=>{const a=fire('keydown',{code,...o});fire('keyup',{code,...o});return a;};
+says('每个键对应原版的操作，松开时才执行',()=>{for(const [code,name]of Object.entries({Enter:'next',Space:'next',Tab:'log',ShiftLeft:'auto',ControlLeft:'fast',Backslash:'hide',Escape:'menu',F5:'save',F8:'load'})){ran.length=0;fire('keydown',{code});assert.equal(ran.length,0);fire('keyup',{code});assert.deepEqual(ran,[name],code);}});
+says('组合键不会触发，编辑器的快捷键也收不到',()=>{ran.length=0;for(const o of [{code:'KeyB',metaKey:true},{code:'KeyK',ctrlKey:true},{code:'ArrowDown',altKey:true},{code:'Digit1',altKey:true},{code:'Delete'}]){const e=press(o.code,o);assert(e.stopped);}
+ fire('keydown',{code:'ShiftLeft',shiftKey:true});fire('keydown',{code:'KeyA',shiftKey:true});fire('keyup',{code:'KeyA',shiftKey:true});fire('keyup',{code:'ShiftLeft'});fire('keydown',{code:'ControlLeft',ctrlKey:true});fire('pointerdown',{});fire('keyup',{code:'ControlLeft'});assert.deepEqual(ran,[]);press('Space');assert.deepEqual(ran,['next'],'之后恢复正常');});
+says('按住不放只算一次；进预览之前按下的键松开时不算',()=>{ran.length=0;fire('keydown',{code:'Space'});fire('keydown',{code:'Space',repeat:true});fire('keyup',{code:'Space'});fire('keyup',{code:'Enter'});assert.deepEqual(ran,['next']);});
+says('保存的快捷键照常放行，预览之外一概不管',()=>{assert.equal(fire('keydown',{code:'KeyS',ctrlKey:true}).stopped,false);fire('keyup',{code:'KeyS'});on=false;assert.equal(fire('keydown',{code:'Space'}).stopped,false);on=true;});
+says('滚轮向下是下一句，向上是日志，一次滑动只算一次',()=>{ran.length=0;clock+=1000;for(let i=0;i<20;i++){clock+=16;fire('wheel',{deltaY:9});}assert.deepEqual(ran,['next']);clock+=400;fire('wheel',{deltaY:-100});assert.deepEqual(ran,['next','log']);clock+=400;for(let i=0;i<3;i++){clock+=90;fire('wheel',{deltaY:100});}assert.equal(ran.filter(x=>x==='next').length,4,'鼠标滚轮一格一句');});
+says('日志里只有 Tab、Esc、右键能关，空格不翻页，滚轮用来翻看',()=>{top='log';ran.length=back.length=0;press('Space');press('ShiftLeft');assert.equal(back.length,0);press('Tab');press('Escape');fire('contextmenu',{});assert.equal(back.length,3);clock+=500;fire('wheel',{deltaY:40});assert.deepEqual(scrolls.at(-1),[40,true]);assert.deepEqual(ran,[]);top='talk';});
+says('菜单里 Esc 只是关闭菜单，回车和空格留给被选中的按钮',()=>{top='menu';ran.length=back.length=0;assert.equal(press('Enter').prevented,false);press('Escape');assert.deepEqual(back,['menu']);assert.deepEqual(ran,[]);top='talk';});
+says('在菜单里按下回车、菜单随即关闭，松开时不算剧情的下一句',()=>{ran.length=0;top='menu';fire('keydown',{code:'Enter'});top='talk';fire('keyup',{code:'Enter'});assert.deepEqual(ran,[]);press('Enter');assert.deepEqual(ran,['next']);});
+says('慢慢滚的一小格也算一次',()=>{ran.length=0;for(let i=0;i<3;i++){clock+=250;fire('wheel',{deltaY:4,wheelDeltaY:-12});run(120);}assert.deepEqual(ran,['next','next','next']);});
+console.log(`TALK_SHOW_OK ${promises.length} 条`);

@@ -1,8 +1,7 @@
 """Read original configuration locally, without starting or patching StudentAge."""
-from storage_paths import game_cache, auxiliary_cache
+from storage_paths import game_cache
 import argparse
 import json
-import os
 from pathlib import Path
 from platform_support import replace_file
 from extract_game_assets import UnityPy

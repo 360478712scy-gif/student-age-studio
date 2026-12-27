@@ -1,4 +1,5 @@
 """Original-event deletion/reimport and explicit save acknowledgements."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import copy
 import unittest
 import server as b

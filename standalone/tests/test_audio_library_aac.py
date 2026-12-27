@@ -1,4 +1,5 @@
 """Real WAV inputs exercise audio-library AAC previews and native WAV registration."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import base64
 import io
 import json
@@ -107,7 +108,7 @@ class AudioLibraryAacTests(unittest.TestCase):
         self.assertEqual(repeated['skipped'], 1)
         self.assertFalse(repeated['imported'])
 
-    def test_bad_audio_or_metadata_never_commits_a_registration(self):
+    def test_bad_audio_never_commits_a_registration(self):
         self.source.write_bytes(b'RIFF\x00\x00\x00\x00WAVEfmt ')
         before = self.snapshot()
         result = self.assets.import_folder(self.payload())
@@ -118,11 +119,17 @@ class AudioLibraryAacTests(unittest.TestCase):
         with patch.object(api, 'prepare_audio_import', side_effect=api.ApiError('decode failed', 422)), self.assertRaises(api.ApiError):
             self.assets.import_folder(self.payload())
         self.assertEqual(self.snapshot(), before)
+
+    def test_a_damaged_record_of_imports_is_kept_and_never_stops_an_import(self):
         path = self.project.path / 'StudentAgeStudio/audio-imports.json'
-        for value in ([], {'version': 1, 'previews': []}, {'version': 1, 'previews': {'1': None}}):
-            api.atomic_write(path, api.json_bytes(value)); before = self.snapshot()
-            with self.subTest(value=value), self.assertRaises(api.ApiError): self.assets.import_folder(self.payload())
-            self.assertEqual(self.snapshot(), before)
+        for number, value in enumerate(([], {'version': 1, 'previews': []}, {'version': 1, 'previews': {'1': None}})):
+            damaged = api.json_bytes(value)
+            api.atomic_write(path, damaged)
+            self.source.write_bytes(self.raw + bytes(number))
+            with self.subTest(value=value):
+                self.assertTrue(self.assets.import_folder(self.payload())['count'])
+                self.assertTrue(api.read_json(path)['previews'])
+                self.assertIn(damaged, [kept.read_bytes() for kept in (path.parent / 'Backups/damaged').iterdir()])
 
     def test_audio_library_accepts_actual_aac_with_an_mp3_filename(self):
         _, _, aac = api.prepare_audio_import({'fileName': 'source.wav', 'transcode': 'aac',

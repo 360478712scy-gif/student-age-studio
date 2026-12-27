@@ -12,7 +12,7 @@ assert.deepEqual(B.optionParents(doc,'10'),[1,2]);assert.deepEqual(B.optionParen
 assert.throws(()=>B.create(doc,folders,1,10),/多句共用/);assert(B.describe(doc,folders,1,10).shared);assert(B.describe(doc,folders,1,10,B.optionParentCounts(doc)).shared);
 const saved=R.revive(R.pack(talks));talks[2].option=[];
 assert.deepEqual(B.optionParents(doc,10),[1]);assert.equal(B.optionParentCounts(doc).get(10),1);assert.equal(B.describe(doc,folders,1,10).shared,false);
-const folder=B.create(doc,folders,1,10);B.insert(doc,folders,folder,{id:5,content:'新句',option:[],nextTalk:[]});assert.deepEqual(folder.talkIds,[5]);assert.deepEqual([...doc.options[10].talkId],[5]);
+const folder=B.create(doc,folders,1,10);require('../timeline.js').insert(doc,folders,folder,{id:5,content:'新句',option:[],nextTalk:[]});assert.deepEqual(folder.talkIds,[5]);assert.deepEqual([...doc.options[10].talkId],[5]);
 assert.deepEqual(B.optionParents({...doc,talks:saved},10),[1,2]);assert.equal(B.optionParentCounts({...doc,talks:saved}).get(10),2,'an undo snapshot keeps its own option fields');
 talks[11]=talks[1];talks[11].id=11;delete talks[1];assert.deepEqual(B.optionParents(doc,10),[11],'renumbered rows retain their current ID');
 delete talks[11].option;assert.deepEqual(B.optionParents(doc,10),[]);assert.equal(B.optionParentCounts(doc).has(10),false);assert.equal(R.stats(talks).loaded,0);

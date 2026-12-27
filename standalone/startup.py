@@ -30,6 +30,8 @@ class StartupPreparation:
             if self.state['status'] == 'running':
                 return self.get()
             self.state = self.initial_state('running')
+            # Reading the tables is all that is needed to begin; with them in place the window need not ask twice.
+            self.state['editorReady'] = self.server.store.catalog_prepared()
             self.state['showProgress'] = not folders_only and not self.cache_completed()
         threading.Thread(target=self.run, args=(preferred, folders_only), daemon=True).start()
         return self.get()
@@ -70,7 +72,7 @@ class StartupPreparation:
                     self.update(phase='缓存'+label, done=0, total=0, percent=index*25)
                     state = jobs.get()
                     # Refresh checks bundle fingerprints; unchanged outputs are reused.
-                    if state['status'] != 'running':
+                    if state['status'] != 'running' and not jobs.current():
                         try:
                             state = jobs.start()
                         except Exception as error:

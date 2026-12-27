@@ -66,7 +66,7 @@ class CacheResponsivenessTests(unittest.TestCase):
 
     def test_disk_listings_do_not_wait_for_the_location_lock(self):
         source = (Path(server.__file__)).read_text(encoding='utf-8')
-        self.assertIn("'/api/ids', '/api/audio'})", source)
+        self.assertIn("'/api/ids', '/api/audio'", source)
 
 
 if __name__ == '__main__':

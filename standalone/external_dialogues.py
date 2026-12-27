@@ -1,6 +1,6 @@
 """Event-less TalkCfg editing and editor-only folders, without synthetic events."""
 import save_review
-import copy
+from plain import clone
 META='externalDialogueFolders'
 
 def folders(value,talks,api,issues=None):
@@ -9,7 +9,7 @@ def folders(value,talks,api,issues=None):
         if message not in notes: notes.append(message)
         save_review.note(message)
     if not isinstance(value,dict):
-        note('对话夹格式无效，已保留未完成草稿。'); return copy.deepcopy(value)
+        note('对话夹格式无效，已保留未完成草稿。'); return clone(value)
     if len(value)>2000: note('对话夹数量超过 2000，已保留草稿。')
     used=set()
     for key,row in value.items():
@@ -23,7 +23,7 @@ def folders(value,talks,api,issues=None):
             if str(ident) not in talks: note('对话夹包含不存在或事件所属的对话。')
             if ident in used: note('一条对话只能归属一个对话夹。')
             used.add(ident)
-    return copy.deepcopy(value)
+    return clone(value)
 
 def load(store,project_id,api,metadata=False):
     with store.lock,store.catalog_scope():
@@ -34,7 +34,7 @@ def load(store,project_id,api,metadata=False):
         else:
             doc=store.load(project.id);table=store.table(project.id,'TalkCfg')
         state=api.read_json(api.safe_path(project.path,'StudentAgeStudio/editor-state.json'),{})
-        groups=copy.deepcopy(state.get(META,{}))
+        groups=clone(state.get(META,{}))
         shared={str(i) for f in (groups.values() if isinstance(groups,dict) else [])
                 if isinstance(f,dict) and f.get('uses') for i in (f.get('talkIds',[]) if isinstance(f.get('talkIds',[]),list) else [])}
         shared.update(str(i) for i in (state.get('externalDialogueIds',[]) if isinstance(state.get('externalDialogueIds',[]),list) else []))

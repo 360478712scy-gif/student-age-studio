@@ -217,7 +217,7 @@
         "label": "图片",
         "type": "string",
         "editorType": "Image",
-        "description": "建议分辨率：150x150像素且背景透明的png",
+        "description": "建议使用 150 × 150 像素、背景透明的 PNG 图片",
         "required": true,
         "nullable": false,
         "hidden": false,

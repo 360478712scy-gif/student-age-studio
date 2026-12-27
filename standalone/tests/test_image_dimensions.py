@@ -1,4 +1,5 @@
 """Generated images only; no game or Mod assets copied."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import io
 import sys
 import unittest

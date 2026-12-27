@@ -146,13 +146,13 @@ def preview(store, project_ids):
             conflicts.append({'kind': 'file', 'table': '', 'label': '文件', 'id': relative,
                               'options': [{'projectId': pid, 'projectName': names[pid], 'name': str(file.stat().st_size) + ' 字节'} for pid, file in entries]})
         # Cross-mod checks that are not choices: a dialogue/option owned by one mod's event but overridden by another.
-        talk_owner = {}
+        talk_owner = {}  # the same words under the same number in two mods are no conflict
         for project in projects:
-            for key in tables_by_project[project.id].get('TalkCfg', {}):
-                talk_owner.setdefault(key, set()).add(project.id)
-        shared = sum(1 for owners in talk_owner.values() if len(owners) > 1)
+            for key, line in tables_by_project[project.id].get('TalkCfg', {}).items():
+                talk_owner.setdefault(key, set()).add(json.dumps(line, sort_keys=True, ensure_ascii=False))
+        shared = sum(1 for versions in talk_owner.values() if len(versions) > 1)
         if shared:
-            problems.append(f'有 {shared} 句对话编号同时存在于多个模组，合并后只保留所选模组的那一版，其他模组接到这些对话的连接会指向保留下来的内容。')
+            problems.append(f'有 {shared} 句内容不同的对话在多个模组中使用了相同的编号，合并后只保留所选模组的那一版，其他模组接到这些对话的连接会指向保留下来的内容。')
         total = sum(f.stat().st_size for files in files_by_project.values() for f in files.values())
         if total > MAX_TOTAL:
             problems.append('素材总量超过 4 GB，无法合并。')
@@ -168,6 +168,32 @@ def _choose(choices, kind, table, key, entries):
         if pid == wanted:
             return value
     return entries[0][1]
+
+
+def _join(target, value):
+    """Bookkeeping of a later mod beside that of the earlier ones. Under a number stands one record: the first keeps it."""
+    for key, item in value.items():
+        there = target.get(key)
+        if key not in target:
+            target[key] = copy.deepcopy(item)
+        elif str(key).isdigit():
+            continue
+        elif key == 'bgm' and isinstance(there, list) and isinstance(item, list):  # a line belongs to one range of music
+            taken = {t for g in there if isinstance(g, dict) for t in g.get('talkIds') or []}
+            used = {str(g.get('id')) for g in there if isinstance(g, dict)}
+            for group in item:
+                lines = [t for t in group.get('talkIds') or [] if t not in taken] if isinstance(group, dict) else []
+                if lines:
+                    name, step = str(group.get('id')), 1
+                    while name in used:
+                        step += 1
+                        name = f"{group.get('id')}-{step}"
+                    used.add(name)
+                    there.append({**copy.deepcopy(group), 'talkIds': lines, **({'id': name} if name != str(group.get('id')) else {})})
+        elif isinstance(there, dict) and isinstance(item, dict):
+            _join(there, item)
+        elif isinstance(there, list) and isinstance(item, list) and key != 'saves':
+            there += [v for v in copy.deepcopy(item) if v not in there]
 
 
 def _merge_state(states):
@@ -195,13 +221,8 @@ def _merge_state(states):
                     while new_id in target:
                         new_id = str(int(new_id) + 1000) if str(new_id).isdigit() else new_id + '_'
                     target[new_id] = {**premise, 'id': int(new_id) if str(new_id).isdigit() else premise.get('id')}
-            elif isinstance(value, dict):
-                target = merged.setdefault(key, {})
-                if isinstance(target, dict):
-                    for k, v in value.items():
-                        target.setdefault(k, v)
-            elif key not in merged:
-                merged[key] = value
+            else:
+                _join(merged, {key: value})
     return merged
 
 
@@ -273,8 +294,14 @@ def merge(store, project_ids, choices=None, name=''):
                         try: data = api.read_json(file, {})
                         except api.ApiError: continue
                         current = others.get(file.name)
-                        if isinstance(data, dict) and isinstance(current, dict):
-                            for k, v in data.items(): current.setdefault(k, v)
+                        if file.name in ('event-folders.json', 'outlines.json') and isinstance(data, dict) and isinstance(current, dict):
+                            # Every mod numbers its storylines and outlines from 1: give the later ones new numbers and put them after the others.
+                            last = max((int(k) for k in current if str(k).isdigit()), default=0)
+                            order = max((v.get('order') or 0 for v in current.values() if isinstance(v, dict)), default=0)
+                            for step, v in enumerate((v for v in data.values() if isinstance(v, dict)), 1):
+                                current[str(last + step)] = {**v, 'id': last + step, 'order': order + step}
+                        elif isinstance(data, dict) and isinstance(current, dict):
+                            _join(current, data)
                         elif file.name not in others:
                             others[file.name] = data
             state_dir = destination.path / STATE_DIR

@@ -1,4 +1,5 @@
 """A request that never finishes (the editor looks frozen) is written to slow-requests.log with where it waits."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import sys
 import tempfile
 import threading

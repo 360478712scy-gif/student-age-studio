@@ -20,68 +20,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install 'certifi>=2026.2.25' 'Pillow==12.3.0' 'numpy>=2,<3' 'imageio-ffmpeg>=0.6,<0.7'
+      - run: python -m pip install -r requirements.txt
       - run: python -B -m unittest discover -s standalone/tests
-      - run: node standalone/tests/relation-optional-action.cjs
-      - run: node standalone/tests/automatic-command-removal.cjs
-      - run: node standalone/tests/event-location-conditions.cjs
-      - run: node standalone/tests/command-localization.cjs
-      - run: node standalone/tests/indexed-talks.cjs
-      - run: node standalone/tests/remote-talks.cjs
-      - run: node standalone/tests/story-discard-exit.cjs
-      - run: node standalone/tests/branch-stale-metadata.cjs
-      - run: node standalone/tests/unfinished-page-save.cjs
-      - run: node standalone/tests/goals-incomplete-navigation.cjs
-      - run: node standalone/tests/messages-incomplete-navigation.cjs
-      - run: node standalone/tests/draft-save-inputs.cjs
-      - run: node standalone/tests/remote-scene.cjs
-      - run: node standalone/tests/event-list-cache.cjs
-      - run: node standalone/tests/bulk-references.cjs
-      - run: node standalone/tests/catalog-preload.cjs
-      - run: node standalone/tests/bgm-editor.cjs
-      - run: node standalone/tests/bgm-playback.cjs
-      - run: node standalone/tests/up-audio-warning.cjs
-      - run: node standalone/tests/mac-folder-bridge.cjs
-      - run: node standalone/tests/story-id-claims.cjs
-      - run: node standalone/tests/original-id-numbering.cjs
-      - run: node standalone/tests/timeline-folder-drop.cjs
-      - run: node standalone/tests/all-story-export.cjs
-      - run: node qa/tests/dialogue-text.cjs
-      - run: node qa/tests/scene-engine.cjs
-      - run: node standalone/tests/scene-authoring-route.cjs
-      - run: node standalone/tests/native-dialogue-branch.cjs
-      - run: node standalone/tests/implicit-entry-edit.cjs
-      - run: node standalone/tests/story-import-performance.cjs
-      - run: node standalone/tests/story-list-performance.cjs
-      - run: node standalone/tests/dialogue-step-pagination.cjs
-      - run: node standalone/tests/branch-option-index.cjs
-      - run: node standalone/tests/event-empty-performance.cjs
-      - run: node standalone/tests/talk-field-scan.cjs
-      - run: node standalone/tests/save-payload-state.cjs
-      - run: node standalone/tests/json-unrelated-save.cjs
-      - run: node standalone/tests/remote-routing.cjs
-      - run: node --expose-gc standalone/tests/remote-load-order.cjs
-      - name: Prepare settings browser checks
+      - name: Prepare browser checks
         if: runner.os == 'Linux'
+        shell: bash
         run: |
           npm install --prefix "$RUNNER_TEMP/studio-browser-checks" --no-save --package-lock=false playwright@1.62.1
           "$RUNNER_TEMP/studio-browser-checks/node_modules/.bin/playwright" install --with-deps chromium
-      - name: Test settings update entry and polling
-        if: runner.os == 'Linux'
-        env:
-          PLAYWRIGHT_MODULE: ${{ runner.temp }}/studio-browser-checks/node_modules/playwright
-        run: |
-          node standalone/tests/settings-open.cjs
-          node standalone/tests/app-updates-poll.cjs
-          node standalone/tests/up-video-ui.cjs
-          node standalone/tests/condition-native-numeric.cjs
-          node standalone/tests/condition-talk-references.cjs
-          node standalone/tests/command-localization-ui.cjs
-          node standalone/tests/workshop-unbind-ui.cjs
-          node standalone/tests/love-gift-ui.cjs
-          node standalone/tests/asset-picker-session.cjs
-          node standalone/tests/unfinished-draft-ui.cjs
-          node standalone/tests/social-comment-edit.cjs
+          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/studio-browser-checks/node_modules/playwright" >> "$GITHUB_ENV"
+      - name: Editor checks (with a browser on Linux)
+        run: node standalone/tests/run.cjs
   publish:
     needs: validate
     outputs:
@@ -110,7 +59,7 @@ jobs:
       - name: Build checked update asset
         env:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: python -B tools/build_update.py --version "$RELEASE_TAG" --out release/student-age-studio-update.zip
+        run: python -B tools/build_update.py --version "$RELEASE_TAG" --out release/student-age-studio-2-update.zip
       - name: Publish lightweight update channel
         env:
           RELEASE_TAG: ${{ steps.version.outputs.tag }}
@@ -125,8 +74,10 @@ jobs:
             git -C /tmp/studio-feed checkout --orphan updates
             git -C /tmp/studio-feed rm -rf .
           fi
-          cp release/student-age-studio-update.zip /tmp/studio-feed/
-          git -C /tmp/studio-feed add student-age-studio-update.zip
+          # latest.json and its package belong to 1.x and stay at its last version: 1.x clients fetch them by themselves,
+          # and 2.x uses them for the way back. Never write them from here.
+          cp release/student-age-studio-2-update.zip /tmp/studio-feed/
+          git -C /tmp/studio-feed add student-age-studio-2-update.zip
           git -C /tmp/studio-feed diff --cached --quiet || git -C /tmp/studio-feed commit -m "Code payload $RELEASE_TAG"
           export PAYLOAD_COMMIT=$(git -C /tmp/studio-feed rev-parse HEAD)
           python - <<'PYFEED'
@@ -135,11 +86,11 @@ jobs:
           sys.path.insert(0,'standalone')
           from error_logs import display_version
           notes_file='docs/releases/v'+display_version(os.environ['RELEASE_TAG'].removeprefix('v')).replace('.','')+'.md'
-          p=Path('/tmp/studio-feed/student-age-studio-update.zip');data=p.read_bytes()
-          feed={'format':1,'runtimeAbi':1,'version':os.environ['RELEASE_TAG'],'commit':os.environ['PAYLOAD_COMMIT'],'sha256':hashlib.sha256(data).hexdigest(),'size':len(data),'notes':Path(notes_file).read_text(encoding='utf-8')}
-          Path('/tmp/studio-feed/latest.json').write_text(json.dumps(feed,ensure_ascii=False,indent=2),encoding='utf-8')
+          p=Path('/tmp/studio-feed/student-age-studio-2-update.zip');data=p.read_bytes()
+          feed={'format':1,'runtimeAbi':1,'version':os.environ['RELEASE_TAG'],'asset':'student-age-studio-2-update.zip','commit':os.environ['PAYLOAD_COMMIT'],'sha256':hashlib.sha256(data).hexdigest(),'size':len(data),'notes':Path(notes_file).read_text(encoding='utf-8')}
+          Path('/tmp/studio-feed/latest-2.json').write_text(json.dumps(feed,ensure_ascii=False,indent=2),encoding='utf-8')
           PYFEED
-          git -C /tmp/studio-feed add latest.json
+          git -C /tmp/studio-feed add latest-2.json
           git -C /tmp/studio-feed diff --cached --quiet || git -C /tmp/studio-feed commit -m "Update channel $RELEASE_TAG"
           git -C /tmp/studio-feed push origin HEAD:updates
       - name: Restore beta-1.3.1 update compatibility

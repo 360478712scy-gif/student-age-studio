@@ -72,6 +72,7 @@ def write(game, talks, options):
 
 
 def _ids(value):
+    if not value: return []
     if isinstance(value, list):
         return [int(v) for v in value if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v).is_integer() and v > 0]
     if isinstance(value, (int, float)) and not isinstance(value, bool) and float(value).is_integer() and value > 0:
@@ -153,6 +154,20 @@ class OriginalDialogue:
         return self._open() is not None
 
     @serialized
+    def numbers(self, table):
+        """All ids of one table. They change only with the game, so they are read once for each state of the file."""
+        connection, name = self._open(), TABLES.get(table)
+        if connection is None or not name:
+            return set()
+        if getattr(self, '_numbers', (None,))[0] != (self._stamp, name):
+            try:
+                self._numbers = ((self._stamp, name), {int(key) for key, in connection.execute(f'SELECT id FROM {name}') if str(key).isdecimal()})
+            except sqlite3.Error:
+                self.close()
+                return set()
+        return self._numbers[1]
+
+    @serialized
     def rows(self, table, ids):
         """Rows for the given ids (missing ids are simply absent)."""
         connection = self._open()
@@ -175,6 +190,25 @@ class OriginalDialogue:
             except sqlite3.Error:
                 self.close()
                 return result
+        return result
+
+    @serialized
+    def search(self, table, text, limit=200):
+        """Rows whose visible text contains the words; an exact ID also matches."""
+        connection, name = self._open(), TABLES.get(table)
+        if connection is None or not name or not text or limit < 1:
+            return {}
+        needle = json.dumps(text, ensure_ascii=False)[1:-1].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+        result = {}
+        try:
+            for key, body in connection.execute(f"SELECT id, body FROM {name} WHERE id = ? OR body LIKE ? ESCAPE '\\' LIMIT ?", (text, '%' + needle + '%', limit * 4)):
+                row = json.loads(body)
+                if isinstance(row, dict) and (key == text or text in str(row.get('content') or '').lower()):
+                    result[key] = row
+                    if len(result) >= limit:
+                        break
+        except (sqlite3.Error, ValueError):
+            self.close()
         return result
 
     def reachable(self, talk_seeds, option_seeds, local_talks, local_options, limit=MAX_ROWS):

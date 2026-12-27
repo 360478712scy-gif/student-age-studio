@@ -11,7 +11,7 @@ def image_file(game,resource):
     rules=native_rules(game)
     allowed={r['url'] for r in rules['GuideCfg'].values() if r.get('url')}
     allowed.update('puzzle/'+r['url'] for r in rules['PuzzleMinigameCfg'].values() if r.get('url'))
-    if resource not in allowed: raise FileNotFoundError('找不到这个原版小游戏配图。')
+    if resource not in allowed: raise FileNotFoundError('未找到该原版小游戏配图。')
     game=Path(game);folder=game/'StudentAge_Data/StreamingAssets/aa/StandaloneWindows64'
     group=resource.split('/')[0]
     paths=list(folder.glob('textures_assets_'+group+'_*.bundle'))

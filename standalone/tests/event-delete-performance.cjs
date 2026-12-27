@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{performance}=require('node:perf_hooks');
 const R=require('../remote-talks.js'),I=require('../indexed-talks.js'),Timeline=require('../timeline.js'),Branches=require('../branches.js'),Ownership=require('../event-ownership.js');
-const source=fs.readFileSync(path.join(__dirname,'../app.js'),'utf8'),take=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b));
+const {app}=require('./app-parts.cjs');
 const ids=value=>Array.isArray(value)?value.map(Number).filter(Number.isFinite):[],copy=value=>JSON.parse(JSON.stringify(value));
 globalThis.StudentAgeRemoteTalks=R;
 const makeRemote=rows=>R.create(copy({version:1,generation:'delete-event',ids:Object.keys(rows),summaries:Object.fromEntries(Object.entries(rows).map(([id,{content,...record}])=>[id,{record,fields:Object.keys(rows[id]),excerpt:content,hasText:!!content}]))}),()=>{throw Error('deleting an event requested dialogue bodies');},'r');
@@ -20,7 +20,7 @@ const link=(table,id,key)=>ids(table[id][key]);
 function studio(doc,state={}){
  const notes=[],S={doc,branchFolders:{},catalogTalkIds:new Set(),premises:{},deleted:[],replacements:{},order:Object.keys(doc.talks).map(Number),event:1,selected:1001,activeFolder:null,...state};
  const box={S,ids,values:value=>Object.values(value||{}),Timeline,Branches,StudentAgeEventOwnership:Ownership,StudentAgeEventBindings:{clearSocialBindings(){}},editable:()=>true,toast:text=>notes.push(text),removePremises:()=>{},mutate:(label,change)=>{change();return true;},window:{},notes};
- vm.createContext(box);vm.runInContext(take('function deleteEvents(','function deleteEvent('),box);return box;
+ vm.createContext(box);vm.runInContext(app('deleteEvents'),box);return box;
 }
 
 const talks={

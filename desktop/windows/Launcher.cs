@@ -9,10 +9,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
-[assembly: AssemblyTitle("拾光工坊")]
-[assembly: AssemblyProduct("拾光工坊·模组编辑器")]
+[assembly: AssemblyTitle("拾光工坊 2.0")]
+[assembly: AssemblyProduct("拾光工坊 2.0 · 学生时代模组编辑器")]
 class Launcher {
  const string DownloadUrl="https://github.com/360478712scy-gif/student-age-studio/releases/latest";
  const string NetfxUrl="https://dotnet.microsoft.com/download/dotnet-framework/net48";
@@ -88,7 +86,7 @@ class Launcher {
  }
  static void Open(string target) {
   try{Process.Start(new ProcessStartInfo(target){UseShellExecute=true});}
-  catch(Exception error){MessageBox.Show("无法打开：\n"+target+"\n"+error.Message,"拾光工坊启动诊断",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+  catch(Exception error){MessageBox.Show("无法打开：\n"+target+"\n"+error.Message,"拾光工坊 2.0 · 启动诊断",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
  }
  static string SaveLog(Exception error) {
   try {
@@ -108,14 +106,14 @@ class Launcher {
   if(check.Code!="package_ok"){code=check.Code;summary=check.Summary;}
   else if(check.Marked.Count>0&&code!="netfx_missing"&&code!="netfx_too_old"&&code!="webview_missing"){code="download_marked";summary="已校验的运行库带有 Windows 下载限制标记，可解除本包标记后重试。";}
   string log=Text(report,"logPath",""),details=Text(report,"details","");
-  string instructions=code.StartsWith("package_")?"请重新完整解压官方 ZIP 到新目录，再运行顶层“拾光工坊.exe”。不要覆盖或删除自己的 Mod 和草稿。":
+  string instructions=code.StartsWith("package_")?"请重新完整解压官方 ZIP 到新目录，再运行顶层“拾光工坊.exe”。模组与草稿不在安装文件夹中，不受影响。":
    code=="download_marked"?"解除下载限制只处理本安装包中已通过校验的运行库文件，不修改系统组件或个人数据。":
    (code=="netfx_missing"||code=="netfx_too_old")?"检查结果显示 .NET Framework 缺失或版本不足，可打开微软官方安装页面。":
    code=="webview_missing"?"检查结果显示 WebView2 Runtime 不可用，可打开微软官方安装页面。":
    "此错误尚不能唯一确定原因。请从完整安装包的顶层启动器重试，并保留日志供排查。";
   bool retry=false;
   using(var form=new Form()) {
-   form.Text="拾光工坊 · 启动诊断";form.StartPosition=FormStartPosition.CenterScreen;form.ClientSize=new Size(740,500);form.MinimumSize=new Size(680,500);form.Font=new Font("Microsoft YaHei UI",9F);form.AutoScaleMode=AutoScaleMode.Dpi;
+   form.Text="拾光工坊 2.0 · 启动诊断";form.StartPosition=FormStartPosition.CenterScreen;form.ClientSize=new Size(740,500);form.MinimumSize=new Size(680,500);form.Font=new Font("Microsoft YaHei UI",9F);form.AutoScaleMode=AutoScaleMode.Dpi;
    var title=new Label{Text=summary,Location=new Point(18,18),Size=new Size(704,64),Font=new Font(form.Font,FontStyle.Bold),Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};form.Controls.Add(title);
    var hint=new Label{Text=instructions,Location=new Point(18,84),Size=new Size(704,68),Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};form.Controls.Add(hint);
    var body=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,Location=new Point(18,155),Size=new Size(704,240),Text="诊断分类："+code+"\r\n详细日志："+(log.Length>0?log:"日志写入失败")+"\r\n\r\n"+details,Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right};form.Controls.Add(body);

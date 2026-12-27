@@ -1,0 +1,229 @@
+/* 外壳：背景世界、顶栏、圆钮导航、页签、底部提示、⌘K、菜单、询问窗。
+   顶栏、导航、页签和提示都没有底板，直接浮在世界前面；只有装内容的才是玻璃窗。 */
+
+/* 三块视图共用同一个区域 */
+:root{--main-x:var(--rail-w);--main-y:calc(var(--bar-h) + var(--tab-h));--main-b:var(--hint-h)}
+#workshop,#story-events,.workspace{position:fixed;left:var(--main-x);top:var(--main-y);right:calc(var(--side) + var(--json-w,0px));bottom:var(--main-b);min-width:0}
+[data-view=home] .workspace,[data-view=page] .workspace,[data-view=none] .workspace{display:none}
+/* 正在画、还没换过去的剧本 */
+body[data-staging] .workspace{display:grid;opacity:0;transition:none}
+/* 从剧本回到页面：页面在它上面淡入，淡完再收起 */
+body[data-linger] .workspace{display:grid}
+
+/* ── 世界 ── 浮城的五处场景。单独占一层，前面怎么重画都不用再画它 */
+#desk-world{position:fixed;inset:0;z-index:-1;overflow:hidden;contain:strict;will-change:transform;background:var(--ground)}
+#desk-world img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:var(--cam,none);transform-origin:var(--cam-at,50% 50%);transition:transform 1s var(--ease)}
+/* 上下收暗，中间让场景看得见；窗里的玻璃图（tools/build_scenes.py）按同一条曲线压过 */
+#desk-world::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(7,9,12,.56),rgba(7,9,12,.22) 26% 70%,rgba(7,9,12,.50))}
+[data-theme=day] #desk-world::after{background:linear-gradient(180deg,rgba(238,245,250,.30),rgba(238,245,250,0) 22% 70%,rgba(238,245,250,.22))}
+/* 换分区：新的场景从稍远处推过来，旧的留在底下，等它盖满再撤 */
+.desk-arrive{animation:desk-arrive .9s var(--ease) both}
+@keyframes desk-arrive{from{opacity:0;transform:scale(1.05)}}
+/* 只换昼夜时画面原地渐变 */
+.desk-tone{animation:desk-tone .42s ease-in-out both}
+@keyframes desk-tone{from{opacity:0}}
+@keyframes desk-fade{from{opacity:0}}
+
+/* ── 顶栏 ── */
+.desk-bar{position:fixed;inset:0 0 auto;z-index:40;display:flex;align-items:center;gap:10px;height:var(--bar-h);padding:4px var(--side) 0 26px}
+.desk-brand{gap:12px;padding:0 12px 0 0;background:none;box-shadow:none;font:600 16px/1 var(--head);letter-spacing:.2em;text-shadow:var(--halo)}
+.desk-brand:hover{background:none;color:var(--brass)}
+.desk-brand b{margin-left:.2em;font:600 12.5px/1 var(--num,var(--head));letter-spacing:.04em;color:var(--brass)}
+.desk-logo{width:26px;height:26px;fill:none;stroke:var(--brass);stroke-width:1.7;stroke-linejoin:round}
+/* 选模组：名字前面一根细线，和品牌隔开 */
+.desk-mod{max-width:300px;min-height:36px;padding:0 10px 0 16px;gap:10px;justify-content:flex-start;background:linear-gradient(var(--edge),var(--edge)) 0 50%/1px 18px no-repeat;box-shadow:none;text-shadow:var(--halo)}
+.desk-mod:hover{background:linear-gradient(var(--fill),var(--fill)) 0 50%/1px 18px no-repeat;color:var(--brass);box-shadow:none}
+.desk-mod-name{min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:left;font-weight:560;font-size:15px}
+.desk-mod>.ico{width:11px;height:11px;stroke-width:3.2;color:var(--brass)}
+.desk-mod .tag{text-shadow:none}
+.desk-fork{min-height:32px;margin-left:8px;color:var(--on-fill);background:var(--fill);box-shadow:none;font-weight:600}
+.desk-fork:hover{color:var(--on-fill);background:var(--fill2)}
+.desk-find{flex:1;max-width:440px;min-height:36px;margin:0 auto;justify-content:flex-start;gap:11px;padding:0 9px 0 13px;color:var(--ink3);background:var(--grain),var(--glass) 50% 50%/cover no-repeat fixed,var(--win);box-shadow:inset 0 0 0 1px var(--edge),var(--lift);font-weight:400}
+.desk-find:hover{background:var(--grain),var(--glass) 50% 50%/cover no-repeat fixed,var(--win);color:var(--ink);box-shadow:inset 0 0 0 1px var(--edge),inset 0 -2px 0 var(--fill),var(--lift)}
+.desk-find{display:flex;align-items:center;cursor:text}
+.desk-find>.ico{width:17px;height:17px}
+.desk-find>input{flex:1;min-width:0;height:36px;padding:0;color:var(--ink);background:none;box-shadow:none}
+.desk-find>input::placeholder{color:var(--ink3)}
+.desk-find>input:focus{outline:0;box-shadow:none}
+.desk-find>input::-webkit-search-cancel-button{display:none}
+/* 打开以后搜索框亮起来，和下面的结果连成一体 */
+.desk-find[data-live-open],.desk-find[data-live-open]:hover{color:var(--brass);background:var(--slab);box-shadow:var(--slab-edge),inset 0 -2px 0 var(--fill),0 12px 26px -14px rgba(var(--hoop),.7)}
+.desk-steps{display:flex;gap:0}
+.desk-act{width:36px;height:36px;min-height:0;padding:0;background:none;box-shadow:none;color:var(--ink)}
+.desk-act .ico{filter:drop-shadow(0 1px 3px rgba(0,0,0,.5))}
+[data-theme=day] .desk-act .ico{filter:none}
+.desk-act:hover{background:none;color:var(--brass)}
+.desk-act:disabled{background:none;box-shadow:none;opacity:.34;color:var(--ink)}
+/* 宽度固定：换成“已保存”时搜索框不会跟着挪 */
+.desk-save{min-width:92px;min-height:36px;margin:0 4px;transition:background-color .16s,color .16s}
+.desk-save:disabled{background:none;box-shadow:none;color:var(--ink2);opacity:1;text-shadow:var(--halo)}
+
+/* ── 圆钮导航 ── 一颗一颗用短线串着，亮的那颗就是你在的地方 */
+#desk-rail{position:fixed;left:0;top:var(--bar-h);bottom:0;z-index:30;width:var(--rail-w);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(6px,calc((100vh - var(--bar-h) - 660px)/10),20px);padding:0 0 14px}
+.desk-stop{position:relative;flex-direction:column;gap:5px;min-height:0;padding:0;background:none;box-shadow:none;color:var(--ink2);font:500 13px/1.3 var(--head);letter-spacing:.08em;text-indent:.08em;text-shadow:var(--halo)}
+.desk-stop>i{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;color:var(--ink);background:var(--orb);box-shadow:var(--orb-edge),var(--orb-drop);transition:color .12s,box-shadow .16s,transform .4s var(--spring)}
+.desk-stop .ico{width:20px;height:20px}
+.desk-stop+.desk-stop::before{content:"";position:absolute;left:50%;bottom:calc(100% + 2px);width:1px;height:calc(clamp(6px,calc((100vh - var(--bar-h) - 660px)/10),20px) - 4px);background:var(--ink3);opacity:.55}
+.desk-stop:hover{background:none;color:var(--ink)}
+.desk-stop:hover>i{color:var(--brass);box-shadow:inset 0 0 0 1.5px var(--fill),0 0 0 5px rgba(var(--hoop),.14),var(--orb-drop)}
+.desk-stop.on{color:var(--ink);font-weight:600}
+.desk-stop.on>i{color:var(--on-fill);background:var(--fill);box-shadow:0 0 0 4px rgba(var(--hoop),.26),var(--orb-drop);transform:scale(1.06)}
+[data-theme=day] .desk-stop.on>i{box-shadow:0 0 0 3px rgba(255,255,255,.85),-3px 10px 22px -6px rgba(214,110,0,.6)}
+.desk-stop:disabled{background:none;box-shadow:none}
+[data-theme=day] .desk-stop,[data-theme=day] #desk-hints,[data-theme=day] #desk-hints button,[data-theme=day] #desk-tabs>button:not(.on),[data-theme=day] .desk-save:disabled{color:var(--ink)}
+[data-theme=day] #desk-hints button:hover{color:var(--brass)}
+/* 小尖角：从亮着的那颗指向窗 */
+#desk-point{position:fixed;left:calc(var(--main-x) - 9px);top:0;z-index:31;width:8px;height:16px;background:var(--fill);clip-path:polygon(100% 0,100% 100%,0 50%);transition:transform .5s var(--spring),opacity .2s;pointer-events:none}
+@media (max-height:820px){.desk-stop>i{width:36px;height:36px}.desk-stop .ico{width:18px;height:18px}.desk-stop{font-size:12px;gap:3px}#desk-rail{gap:clamp(4px,calc((100vh - var(--bar-h) - 566px)/10),14px)}.desk-stop+.desk-stop::before{height:calc(clamp(4px,calc((100vh - var(--bar-h) - 566px)/10),14px) - 3px)}}
+
+/* ── 这一区的名字和页签 ── */
+#desk-tabs{position:fixed;left:var(--main-x);right:calc(var(--side) + var(--json-w,0px));top:var(--bar-h);z-index:20;display:flex;align-items:center;gap:0;height:calc(var(--tab-h) - 6px);overflow:auto hidden;scrollbar-width:none;text-shadow:var(--halo)}
+#desk-tabs>h1{flex:none;display:flex;align-items:baseline;gap:11px;margin:0;padding:0 24px 0 6px;font-size:20px;line-height:1;letter-spacing:.16em}
+#desk-tabs>h1 b{font:300 27px/1 var(--num);letter-spacing:0;color:var(--brass)}
+#desk-tabs>button{position:relative;flex:none;min-height:38px;padding:0 13px;background:none;box-shadow:none;color:var(--ink2);font:500 14.5px/1 var(--head);letter-spacing:.06em}
+#desk-tabs>button::after{content:"";position:absolute;left:13px;right:13px;bottom:2px;height:2px;background:var(--fill);transform:scaleX(0);transition:transform .28s var(--ease)}
+#desk-tabs>button:hover{background:none;color:var(--ink)}
+#desk-tabs>button.on{color:var(--brass);font-weight:600}
+#desk-tabs>button.on::after{transform:none}
+#desk-tabs small{margin-left:-1px;color:inherit;opacity:.72}
+#desk-tabs .sp{flex:1}
+#desk-tab-tools{display:flex;gap:6px;flex:none}
+
+/* ── 底部提示 ── 压在地面上，按键居中 */
+#desk-hints{position:fixed;inset:auto var(--side) 0 var(--main-x);z-index:30;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:26px;height:var(--hint-h);font:400 13px/1 var(--sans);color:var(--ink2);text-shadow:var(--halo)}
+.hint-l,.hint-r{display:flex;align-items:center;gap:16px;min-width:0}
+.hint-r{justify-content:flex-end}
+.hint-k{display:flex;align-items:center;gap:20px}
+#studio-save-state{display:inline-flex;align-items:center;gap:9px;min-height:0;padding:0;overflow:hidden;white-space:nowrap;font:inherit;color:inherit;background:none;box-shadow:none;opacity:1}
+#studio-save-state:not(:disabled):hover{color:var(--fill)}
+#studio-save-state::before{content:"";flex:none;width:7px;height:7px;background:var(--teal)}
+#studio-save-state.hot{color:var(--brass)}
+#studio-save-state.hot::before{background:var(--fill);transform:rotate(45deg)}
+#desk-hints button{min-height:30px;padding:0 6px;font-size:13px;font-weight:400;background:none;box-shadow:none;color:var(--ink2);min-width:0}
+#desk-hints button:hover{background:none;color:var(--brass)}
+#desk-hints button .ico{width:14px;height:14px}
+#desk-hints button>span{overflow:hidden;text-overflow:ellipsis}
+#desk-hints progress{width:90px}
+.desk-key{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+#desk-hints kbd{height:21px;line-height:21px;min-width:22px;font-size:12px;color:var(--ink);text-shadow:none;background:var(--glass) 50% 50%/cover no-repeat fixed,var(--win)}
+
+/* ── 换分区 ── 旧窗先隐去，碎片画在它上面；新窗等晶片拼得差不多了再透出来 */
+@keyframes desk-dim{from{opacity:0}}
+#workshop,.workspace{transition:opacity .3s ease-out .16s}
+[data-passing=out] #workshop,[data-passing=out] .workspace{opacity:0;transition:opacity .1s}
+.desk-sheet{position:fixed;inset:0;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:none;overflow:hidden;pointer-events:none}
+/* 弹窗：晶片拼满的那一刻内容淡出来；关的时候窗停在原处，等碎片盖上来再收走 */
+dialog[data-form]{animation:none;transform:none;transition:none}
+dialog[data-form=on]{animation:desk-dim .24s ease-out .2s both}
+dialog[data-burst]{opacity:1;transform:none;animation:none;transition:none}
+/* 换画面期间碎片自己接着动，不和旧画面交叉淡入 */
+.desk-sheet.shards:popover-open{view-transition-name:desk-shards}
+.desk-sheet.formcanvas:popover-open{view-transition-name:desk-glass}
+::view-transition-group(desk-shards),::view-transition-group(desk-glass){animation:none;z-index:9}
+::view-transition-old(desk-shards),::view-transition-old(desk-glass){display:none}
+::view-transition-new(desk-shards),::view-transition-new(desk-glass){animation:none}
+
+/* ── 弹层、菜单、小签 ── */
+/* 从按钮底下垂下来的一块玻璃：上沿先到，像合页一样翻平 */
+.desk-pop{position:fixed;z-index:3000;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;color:var(--ink);background:var(--slab);box-shadow:var(--slab-edge),var(--slab-deep);transform-origin:50% 0;animation:desk-hinge .26s var(--ease)}
+.desk-pop[data-side=top]{transform-origin:50% 100%;animation-name:desk-hinge-up}
+.desk-pop.out{opacity:0;transform:translateY(5px);transition:opacity .1s ease-in,transform .1s ease-in}
+.desk-pop.menu{overflow:visible}
+.desk-pop.menu.long{overflow:hidden auto}
+@keyframes desk-hinge{from{opacity:0;transform:perspective(900px) rotateX(-16deg) translateY(-8px)}}
+@keyframes desk-hinge-up{from{opacity:0;transform:perspective(900px) rotateX(16deg) translateY(8px)}}
+[data-theme=day] .desk-pop{background:linear-gradient(90deg,rgba(255,255,255,0),#fff 6%,#ffe3b0 22%,#ffc9c0 36%,#d9c8ff 52%,#b4dcff 68%,#b9f1ea 82%,#fff 94%,rgba(255,255,255,0)) 0 0/100% 2px no-repeat,var(--slab)}
+.desk-menu{position:relative;isolation:isolate;display:grid;min-width:232px;padding:9px 0}
+/* 有图标的菜单：一根细线串着圆钮。先落下线，圆钮顺着线一枚一枚到位，名字再从旁边伸出来 */
+.desk-menu.beads{min-width:250px;padding:12px 0}
+.desk-menu.beads::before{content:"";position:absolute;z-index:-1;left:35px;top:10px;bottom:10px;width:1px;background:linear-gradient(180deg,transparent,rgba(var(--hoop),.85) 30px,rgba(var(--hoop),.30) calc(100% - 34px),transparent);transform-origin:50% 0;animation:desk-thread .26s cubic-bezier(.3,0,.2,1)}
+.desk-menu.beads>button{gap:0;min-height:40px;padding:0 22px 0 20px}
+.desk-menu.beads>button>span{padding-left:14px}
+.desk-menu.beads hr{margin:5px 20px 5px 58px}
+.desk-menu.beads>.cursor{left:35px}
+.bead{display:grid;place-items:center;flex:none;width:31px;height:31px;border-radius:50%;color:var(--brass);background:var(--orb);box-shadow:inset 0 0 0 1.3px var(--edge);transition:background-color .12s,color .1s,box-shadow .16s,transform .34s var(--spring)}
+.bead:empty{width:7px;height:7px;margin:0 12px;background:var(--fill);box-shadow:0 0 0 4px var(--pop)}
+.desk-menu>button>.bead>.ico{width:16px;height:16px;color:inherit}
+.desk-menu>[data-live-at]>.bead{color:var(--on-fill);background:var(--fill2);box-shadow:0 0 0 5px rgba(var(--hoop),.26);transform:scale(1.08)}
+.desk-menu>.danger[data-live-at]>.bead{color:var(--on-halt);background:var(--halt);box-shadow:0 0 0 5px var(--rose-wash)}
+.desk-menu>button.on>.bead{box-shadow:inset 0 0 0 1.5px var(--fill)}
+@media (prefers-reduced-motion:no-preference){
+:root:not([data-still]) .beads>button>.bead{animation:desk-bead .34s var(--spring) calc(var(--n)*15ms) backwards}
+:root:not([data-still]) .beads>button>span,:root:not([data-still]) .beads>button>small{animation:desk-draw .24s var(--ease) calc(var(--n)*15ms + .06s) backwards}
+}
+@keyframes desk-thread{from{transform:scaleY(0)}}
+@keyframes desk-bead{from{opacity:0;transform:translateY(calc(var(--n)*-4px - 16px)) scale(.6)}}
+@keyframes desk-draw{from{opacity:0;clip-path:inset(0 100% 0 0)}}
+.desk-menu>button,.desk-find-list>button,.desk-mods-list>button{justify-content:flex-start;gap:13px;width:100%;min-height:38px;padding:0 20px 0 17px;box-shadow:none;background-color:transparent;font-weight:400;text-align:left}
+.desk-mods-list>button:hover{background-size:100% 100%,auto}
+/* 菜单里亮起来的是那条滑动的光标，行本身不铺底 */
+.desk-menu>button,.desk-menu>button:hover{background:none}
+.desk-menu>button:hover:not([data-live-at]){color:var(--ink)}
+.desk-menu>[data-live-at],.desk-menu>[data-live-at]:hover{color:var(--on-fill);font-weight:560}
+.desk-menu>.danger[data-live-at],.desk-menu>.danger[data-live-at]:hover{color:var(--on-halt)}
+.desk-menu>button .ico,.desk-find-list>button .ico{width:17px;height:17px;color:var(--brass)}
+.desk-find-list>button.on .ico{color:inherit}
+.desk-menu>button>span:not(.ico){flex:1}
+.desk-menu>button.on{color:var(--brass);font-weight:560}
+.desk-menu em{flex:none;min-width:74px;padding:1px 7px;font-style:normal;font-size:11.5px;font-weight:400;text-align:center;color:var(--brass);background:var(--brass-wash)}
+.desk-menu>[data-live-at] em{color:inherit;background:none}
+.desk-menu>button.danger{color:var(--rose);--fill:var(--halt);--on-fill:var(--on-halt)}
+.desk-menu>button.danger .ico{color:inherit}
+.desk-menu small,.desk-find-list small{color:inherit;opacity:.72}
+.desk-menu hr{width:auto;margin:7px 20px 7px 17px}
+.desk-menu-head{display:flex;align-items:center;gap:11px;padding:12px 18px 5px;font:560 12.5px/1.5 var(--head);letter-spacing:.08em;color:var(--ink3)}
+.desk-menu-head::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--edge),transparent)}
+.desk-tip{position:fixed;z-index:4000;max-width:340px;padding:6px 12px;font-size:13px;line-height:1.6;color:var(--ink);background:var(--pop);box-shadow:inset 0 0 0 1px var(--edge),var(--drop);pointer-events:none;animation:desk-fade .12s}
+.desk-mods{display:flex;flex-direction:column;max-height:min(640px,calc(100vh - 90px))}
+.desk-mods>label{display:flex;align-items:center;gap:11px;padding:0 18px;border-bottom:1px solid var(--edge2);background:var(--strip)}
+.desk-mods>label .ico{width:16px;height:16px;color:var(--brass)}
+.desk-mods>label input{flex:1;height:48px;padding:0;background:none;box-shadow:none;font-size:15px}
+.desk-mods-list{flex:1;min-height:80px;overflow:auto;padding:4px 0 10px}
+.desk-mods-list .sec{margin:12px 18px 4px}
+.desk-mods-list>button strong{flex:1;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.desk-mods-list>button.on{color:var(--brass)}
+.desk-mods-list>button.on:hover{color:var(--on-fill)}
+.desk-mods>footer{display:flex;gap:6px;padding:12px 18px;border-top:1px solid var(--edge2);background:var(--foot)}
+
+/* ── 询问窗 ── 切掉两个角的一块玻璃，底下两枚圆钮：圈是确定，叉是取消 */
+.desk-ask{width:min(540px,calc(100vw - 40px));max-width:none;overflow:visible;background:none;box-shadow:none;filter:drop-shadow(0 26px 34px rgba(0,0,0,.5))}
+[data-theme=day] .desk-ask{filter:drop-shadow(-8px 24px 30px rgba(24,72,116,.34))}
+.desk-ask form{--cut:polygon(20px 0,100% 0,100% calc(100% - 20px),calc(100% - 20px) 100%,0 100%,0 20px);position:relative;isolation:isolate;padding:0 0 28px;background:linear-gradient(180deg,var(--shine),var(--ink3) 30%,var(--ink3));clip-path:var(--cut)}
+.desk-ask form::before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--sheen),var(--pop);clip-path:var(--cut)}
+.desk-ask h2{display:grid;place-items:center;min-height:56px;margin:0 1px;padding:12px 33px;text-align:center;font-size:18px;letter-spacing:.1em;border-bottom:1px solid var(--edge2);background:var(--strip)}
+.desk-ask p{margin:24px 40px 0;color:var(--ink2);font-size:14.5px;line-height:1.85;text-align:center;white-space:pre-line}
+.ask-list{display:grid;gap:12px;max-height:38vh;overflow:auto;margin:22px 40px 0;padding:0;list-style:none}
+.ask-list strong{display:block;font-weight:560}
+.ask-list small{display:block;margin-top:2px;color:var(--ink3);line-height:1.7}
+.desk-ask input{display:block;width:calc(100% - 80px);margin:22px 40px 0}
+.desk-ask .use{margin:18px 40px 0}
+.desk-ask footer{display:flex;justify-content:center;gap:44px;margin-top:28px}
+.ask-b{flex-direction:column;gap:9px;min-height:0;padding:0;background:none;box-shadow:none;font:560 14px/1.4 var(--head);letter-spacing:.05em}
+.ask-b:hover{background:none;color:var(--ink)}
+.ask-b>i{display:grid;place-items:center;width:52px;height:52px;border-radius:50%;color:var(--ink);background:var(--orb);box-shadow:var(--orb-edge),var(--orb-drop);transition:background-color .16s,color .12s,box-shadow .16s,transform .4s var(--spring)}
+.ask-b .ico{width:20px;height:20px;stroke-width:2.4}
+.ask-b[data-v=yes]>i{color:var(--brass);box-shadow:inset 0 0 0 1.6px var(--fill),0 0 0 4px rgba(var(--hoop),.20),var(--orb-drop)}
+.ask-b.danger-button{color:var(--ink);background:none;box-shadow:none}
+.ask-b.danger-button>i{color:var(--rose);box-shadow:inset 0 0 0 1.6px var(--rose),0 0 0 4px var(--rose-wash),var(--orb-drop)}
+.ask-b:hover>i{color:var(--on-fill);background:var(--fill);box-shadow:0 0 0 5px rgba(var(--hoop),.22);transform:scale(1.05)}
+.ask-b.danger-button:hover>i{color:var(--on-halt);background:var(--halt);box-shadow:0 0 0 5px var(--rose-wash)}
+.ask-b:focus-visible{outline:none}
+.ask-b:focus-visible>i{outline:2px solid var(--brass);outline-offset:4px}
+
+/* ── 搜索结果 ── 从顶栏的搜索框下面垂下来 */
+.desk-drop{display:flex;flex-direction:column;max-height:min(680px,calc(100vh - 110px));overflow:hidden}
+.desk-find-list{flex:1;min-height:0;overflow:auto;padding:4px 0 10px}
+.desk-find-list>button{min-height:42px;padding:0 24px;background-size:0 0,auto}
+.desk-find-list>button.on,.desk-find-list>button.on:hover{color:var(--on-fill);font-weight:560;background:linear-gradient(90deg,var(--fill2),var(--fill) 40%)}
+.desk-find-list>button:hover{color:var(--ink);background:none}
+.desk-find-list>button>span{flex:1;overflow:hidden;text-overflow:ellipsis}
+.desk-find-list .desk-menu-head{padding:13px 24px 5px}
+.desk-find-list>.note{margin:8px 24px 2px}
+.desk-drop>footer{flex:none;display:flex;gap:22px;padding:10px 24px;font-size:13px;color:var(--ink3);border-top:1px solid var(--edge2);background:var(--foot)}
+
+/* 保存中、离开前询问 */
+#studio-saving{position:fixed;inset:0;z-index:5000;display:grid;place-items:center;background:var(--veil)}
+#studio-saving>div{padding:14px 26px;background:var(--pop);box-shadow:inset 0 0 0 1px var(--edge),var(--drop)}
+#studio-navigation-notice{position:fixed;left:50%;top:calc(var(--bar-h) + 10px);z-index:900;padding:10px 18px;transform:translateX(-50%);background:var(--pop);box-shadow:inset 0 0 0 1px var(--rose)}
+#project-load-status{animation:desk-fade .2s .5s both;position:fixed;left:50%;bottom:44px;z-index:1500;display:flex;align-items:center;gap:12px;padding:10px 18px;transform:translateX(-50%);background:var(--pop);box-shadow:inset 0 0 0 1px var(--edge),var(--drop)}
+#project-load-status[data-state=error]{box-shadow:inset 0 0 0 1px var(--rose),var(--drop)}

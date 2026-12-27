@@ -1,0 +1,5 @@
+/* 动态立绘的画布，位置由 live-portrait.js 按模型坐标写入 */
+.scene-live{position:absolute;display:block;opacity:0;pointer-events:none}
+.scene-actor-art.moving>img{opacity:0}
+/* 图片的像素取整后，宽高比与人物框差不到千分之二。按比例留边会让头部偏出一两个像素，换成动态画面时就看得出来 */
+.scene-actor.live .scene-actor-art>img[src*="portrait-cache"]{object-fit:fill}

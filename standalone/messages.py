@@ -1,28 +1,12 @@
 import save_review
 """Native PhoneMsgCfg graph authoring. Preview timing stays outside game data."""
-import copy
+from plain import clone
 import math
 
 TABLE='PhoneMsgCfg'
 STATE='StudentAgeStudio/message-state.json'
 DEFAULT={'id':0,'role':0,'content':'','next':[],'option':'','cond':[],'effect':[]}
 
-def load(store, project_id, token, api):
-    with store.lock, store.catalog_scope():
-        project=store.project(project_id)
-        commands=store.workshop_info(project_id)['commands']
-        names={'PersonCfg',TABLE,'ConditionTypeCfg','EffectTypeCfg'}
-        for templates in commands.values():
-            if isinstance(templates,list):
-                names.update(p['range']['table'] for t in templates for p in t.get('parameters',[]) if p.get('range',{}).get('table'))
-        refs={};local_ids={}
-        for name in names:
-            table=store.table(project_id,name);refs[name]=table['rows'];local_ids[name]=table['localIds']
-        hidden=api.read_json(project.path/'StudentAgeStudio/goal-images.json',{})
-        accounts=[r for r in store.social.accounts(project,token) if str(r['id']) not in hidden]
-        return {'table':store.table(project_id,TABLE),'accounts':accounts,'refs':refs,'localIds':local_ids,
-                'commands':commands,'editor':api.read_json(project.path/STATE,{'titles':{},'previewDelays':{}}),
-                'revision':store.revision(project),'defaults':DEFAULT}
 
 def save(store,payload,api):
     with store.lock,store.catalog_scope():
@@ -62,7 +46,7 @@ def save(store,payload,api):
                     if int(key)%1000!=1 or rows[key]['role']==0:raise api.ApiError('首条短信必须由联系人发送，编号以 001 结尾。')
                 if key not in incoming and rows[key].get('next') and all_rows[str(rows[key]['next'][0])].get('role')!=0 and rows[key].get('next')!=previous.get(key,{}).get('next'):
                     raise api.ApiError('原版首条来信后需要白雨回复；连续开场内容请写在首条来信中。')
-        editor=copy.deepcopy(payload.get('editor',{}));old_editor=api.read_json(project.path/STATE,{})
+        editor=clone(payload.get('editor',{}));old_editor=api.read_json(project.path/STATE,{})
         if not isinstance(editor,dict):raise api.ApiError('短信编辑记录无效。')
         for field in ('titles','previewDelays'):
             entries=editor.setdefault(field,{})

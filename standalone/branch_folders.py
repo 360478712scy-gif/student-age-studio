@@ -3,7 +3,7 @@
 Never repair Cfg edges or delete Cfg content here: another editor's current graph
 is authoritative. Only the Studio folder record is released when it goes stale.
 """
-import copy
+from plain import clone
 
 
 def number(value):
@@ -71,7 +71,7 @@ def reconcile_branch_folders(talks, folders):
     kept, dropped = {}, []
     for key, folder in folders.items():
         if not isinstance(folder, dict) or (folder.get('kind') == 'condition' and key not in conditions): dropped.append(key)
-        else: kept[key] = copy.deepcopy(folder)
+        else: kept[key] = clone(folder)
     return kept, dropped
 
 

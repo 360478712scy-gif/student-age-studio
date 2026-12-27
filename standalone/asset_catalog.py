@@ -21,7 +21,6 @@ import urllib.parse
 import warnings
 from collections import OrderedDict
 from contextlib import nullcontext, contextmanager
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from asset_labels import asset_name, asset_name_index
@@ -93,6 +92,7 @@ class AssetCatalog:
         self.cache = OrderedDict()
         # Bounded LRU: evicted entries recompute byte-identical results.
         self.validation = OrderedDict()
+        self.checked = {}
         self._validation_cap = 5000
         self._validation_guard = threading.RLock()
         self.image_hashes = {}
@@ -211,6 +211,11 @@ class AssetCatalog:
             if key in self.validation:
                 self.validation.move_to_end(key)
                 return self.validation[key]
+        known = self.checked.get(str(path))  # already examined by the background pass, in this run or an earlier one
+        if known and known.get('validation') and known['stamp'][:2] == [fingerprint[1], fingerprint[0]]:
+            info = {**known['validation'], '_fingerprint': fingerprint}
+            self._remember_validation(key, info)
+            return info
         if fingerprint[1] <= 0 or fingerprint[1] > (48 if kind == 'audio' else 24) * 1024 * 1024:
             self.error('素材为空或超过大小限制（图片 24 MB、音频 48 MB）。', 413)
         if kind == 'audio':
@@ -647,6 +652,7 @@ class AssetCatalog:
         return tuple(result)
 
     def _entries(self, query, refresh_media=True):
+        if query.get('library') is True: query = {**query, 'library': '1'}  # posted as a flag, asked as text
         project, revision, source, source_project, source_revision, kind, grade, cloth = self._context(query)
         all_mods = source == 'mod' and query.get('sourceProjectId') in (None, '', 'all')
         sources = sorted(self.store.projects(), key=lambda p: (p.id != project.id, p.name)) if all_mods else []
@@ -864,7 +870,7 @@ class AssetCatalog:
             if not catalog or catalog['projectId'] != project.id or catalog['revision'] != query.get('revision'):
                 self.error('素材预览已过期，请重新打开素材目录。', 404)
             item = catalog['_itemById'].get(query.get('assetId'))
-            if not item: self.error('找不到此素材。', 404)
+            if not item: self.error('未找到该素材。', 404)
             if query.get('mediaRevision') and query['mediaRevision'] != item['mediaRevision']:
                 self.error('素材预览已更新，请刷新目录。', 409, 'conflict')
             source = item.get('_sourceProject')
@@ -1105,7 +1111,8 @@ class AssetCatalog:
                 if row in folder_items: continue
                 if not row.get('canImport'): errors.append({'assetId': row['assetId'], 'name': row['name'], 'error': row.get('message') or '此素材无法导入。'}); continue
                 try:
-                    single = self.import_asset({**payload, 'assetId': row['assetId'], 'assetRevision': row.get('mediaRevision'), 'revision': revision}, nested=True)
+                    own = {'sourceProjectId': row['sourceProjectId'], 'sourceRevision': row.get('sourceRevision')} if row.get('rawAssetId') else {}
+                    single = self.import_asset({**payload, **own, 'assetId': row.get('rawAssetId') or row['assetId'], 'assetRevision': row.get('mediaRevision'), 'revision': revision}, nested=True)
                     revision = single.get('revision', revision); results.append({'assetId': row['assetId'], 'id': single.get('id'), 'name': single.get('name', row['name']), 'imported': single.get('imported', True)})
                 except self.api.ApiError as error:
                     errors.append({'assetId': row['assetId'], 'name': row['name'], 'error': error.message})
@@ -1163,10 +1170,7 @@ class AssetCatalog:
         audio_index_path = 'StudentAgeStudio/audio-imports.json'
         audio_index = None
         if kind == 'audio':
-            audio_index = self.api.read_json(self.api.safe_path(target.path, audio_index_path), {'version': 1, 'previews': {}})
-            if (not isinstance(audio_index, dict) or not isinstance(audio_index.get('previews'), dict)
-                    or any(not isinstance(value, dict) for value in audio_index['previews'].values())):
-                self.error('音频导入记录无法读取，请先修复 audio-imports.json。', 422)
+            audio_index = self.api.read_json(self.api.safe_path(target.path, audio_index_path), {'version': 1, 'previews': {}}, self.api.sound_index)
         changes, results, total, skipped, backup = {}, [], 0, 0, None
         # Large batches are written in slices: converted bytes never accumulate
         # beyond one slice in memory, and finished slices stay imported if a

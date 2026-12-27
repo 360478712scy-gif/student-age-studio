@@ -106,7 +106,8 @@ def _select_web(base, root=None):
         version_file=base/'error_logs.py'
         if version_file.is_file():
             installed=next(ast.literal_eval(n.value) for n in ast.parse(version_file.read_text('utf-8')).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='APP_VERSION' for t in n.targets))
-            if version_key(installed)>=version_key(manifest.get('version')):
+            # `chosen`: the author went back to an older version while this client was installed.
+            if state.get('chosen')!=installed and version_key(installed)>=version_key(manifest.get('version')):
                 write_json(root/'active.json',{'notice':'已使用较新的内置版本。'});return base
         if manifest.get('runtimeAbi')!=RUNTIME_ABI or not (folder/'standalone/server.py').is_file():raise ValueError('不兼容的更新')
         if state.get('pending'):

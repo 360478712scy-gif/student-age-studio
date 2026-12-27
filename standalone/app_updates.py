@@ -22,6 +22,9 @@ from update_bootstrap import RUNTIME_ABI, updates_root, read_state, write_json, 
 MAX_ARCHIVE=64*1024*1024
 MAX_EXPANDED=128*1024*1024
 NOTICE_FILES={'LICENSE','THIRD_PARTY_NOTICES.md'}
+# 1.x keeps reading latest.json, which stays at its last version, so nobody is moved to 2.x without being asked.
+FEED='latest-2.json'
+OLD_FEED='latest.json'
 CODE_EXTENSIONS={'.py','.js','.json','.html','.css','.png','.svg'}
 
 
@@ -156,29 +159,59 @@ class AppUpdates:
             with self.lock:self.state.update(status='error',message=self.error_text(error))
             return self.status()
 
-    def check_source_feed(self):
+    def read_feed(self,name):
+        """(version, asset, notes) of one list on the update branch; None when that list does not exist."""
         prefix='https://raw.githubusercontent.com/'+self.config['repository']+'/'
         try:
-            data=self.transfer(prefix+'updates/latest.json',lambda response:response.read(32769))
+            data=self.transfer(prefix+'updates/'+name,lambda response:response.read(65537))
         except urllib.error.HTTPError as error:
             if error.code==404:return None
             raise
-        if len(data)>32768:raise ValueError('更新清单超过限制。')
+        if len(data)>65536:raise ValueError('更新清单超过限制。')
         feed=json.loads(data)
         if not isinstance(feed,dict) or feed.get('format')!=1:raise ValueError('更新清单格式错误。')
-        version=feed.get('version');key=version_key(version)
-        if self.config.get('channel')!='beta' and '-' in version:return None
+        version=feed.get('version');version_key(version)
         if feed.get('runtimeAbi')!=RUNTIME_ABI:raise ValueError('此版本需要升级完整客户端运行环境。')
-        commit=feed.get('commit','');digest=feed.get('sha256','');size=feed.get('size')
+        commit=feed.get('commit','');digest=feed.get('sha256','');size=feed.get('size');asset=feed.get('asset') or self.config['asset']
         if not re.fullmatch(r'[0-9a-f]{40}',commit) or not re.fullmatch(r'[0-9a-f]{64}',digest) or type(size)!=int or not 0<size<=MAX_ARCHIVE:raise ValueError('更新清单校验信息无效。')
+        if not isinstance(asset,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.zip',asset):raise ValueError('更新清单中的文件名无效。')
+        return version,{'size':size,'digest':'sha256:'+digest,'browser_download_url':prefix+commit+'/'+asset},str(feed.get('notes') or '')[:12000]
+
+    def check_source_feed(self):
+        found=self.read_feed(FEED)
+        if found is None:return None
+        version,asset,notes=found;key=version_key(version)
+        if self.config.get('channel')!='beta' and '-' in version:return None
         with self.lock:
             self.asset=None;self.release=None;self.staged=None
             if key<=version_key(self.current):self.state={'status':'current','message':'当前已经是最新版本。','progress':0}
             else:
-                self.release={'tag_name':version}
-                self.asset={'size':size,'digest':'sha256:'+digest,'browser_download_url':prefix+commit+'/'+self.config['asset']}
-                self.state={'status':'available','version':version,'notes':str(feed.get('notes') or '')[:12000],'message':'发现新版本，可以下载。','progress':0}
+                self.release={'tag_name':version};self.asset=asset
+                self.state={'status':'available','version':version,'notes':notes,'message':'发现新版本，可以下载。','progress':0}
         return self.status()
+
+    def back_to_old(self):
+        """Fetch the last 1.x version; it is started instead of this one after a restart."""
+        with self.lock:
+            if not self.managed:raise ValueError('源码运行时无法更换版本，请使用桌面客户端。')
+            if self.state['status'] in ('checking','downloading','activating'):raise ValueError('正在处理更新，请稍后再试。')
+            self.state={'status':'checking','message':'正在获取 1.x 的最后一版…','progress':0}
+        try:
+            found=self.read_feed(OLD_FEED)
+            if found is None or version_key(found[0])[0]!=1:raise ValueError('未找到可回退的 1.x 版本。')
+        except Exception as error:
+            with self.lock:self.state.update(status='error',message=self.error_text(error))
+            return self.status()
+        version,asset,_=found
+        with self.lock:
+            self.release={'tag_name':version};self.asset=asset;self.staged=None
+            self.state={'status':'available','version':version,'older':True,'message':'','progress':0}
+        return self.download()
+
+    def installed(self):
+        """The version of the client itself, below any online update."""
+        try:return next(ast.literal_eval(n.value) for n in ast.parse((self.base/'error_logs.py').read_text('utf-8')).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='APP_VERSION' for t in n.targets))
+        except (OSError,ValueError,SyntaxError,StopIteration):return ''
 
     @staticmethod
     def error_text(error):
@@ -245,6 +278,8 @@ class AppUpdates:
                 write_json(self.root/'active.json',{'active':state.get('previous'),'notice':'已手动恢复上一版本。'})
             else:
                 if self.state['status']!='ready' or not self.staged:raise ValueError('请先下载更新。')
-                write_json(self.root/'active.json',{'active':self.staged,'previous':state.get('active'),'pending':True,'attempted':False})
+                # An older version on purpose: kept until a newer client is installed over it.
+                chosen={'chosen':self.installed()} if self.state.get('older') else {}
+                write_json(self.root/'active.json',{'active':self.staged,'previous':state.get('active'),'pending':True,'attempted':False,**chosen})
             self.state.update(status='activating',message='正在重启…')
             return self.status()

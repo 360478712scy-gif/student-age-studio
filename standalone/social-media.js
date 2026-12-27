@@ -5,52 +5,5 @@ const glyphs=[[0,1152,72,72,"1f3a1"],[72,1152,72,72,"1f3a8"],[144,1152,72,72,"1f
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function emoji(index,url){const g=glyphs[index];if(!g)return '';const [x,y,w,h,name]=g;let symbol='☺';try{symbol=name.split('-').map(c=>String.fromCodePoint(parseInt(c,16))).join('');}catch{}return `<span class="social-emoji" role="img" aria-label="表情 ${index}" data-emoji-index="${index}"><span class="social-emoji-fallback">${esc(symbol)}</span><img alt="" src="${esc(url)}" style="width:${504/w*100}%;height:${1224/h*100}%;left:${-x/w*100}%;top:${-(1224-y-h)/h*100}%"></span>`;}
 function renderText(value,url){const text=String(value??'').replace(/\\n/g,'\n');let out='',cursor=0;const re=/<sprite\s*(?:=\s*|index\s*=\s*)["']?(\d+)["']?\s*>/gi;for(const m of text.matchAll(re)){out+=esc(text.slice(cursor,m.index))+(emoji(Number(m[1]),url)||esc(m[0]));cursor=m.index+m[0].length;}return out+esc(text.slice(cursor));}
-// A linked reply's clock starts when its owner appears, as in KZoneData.Refresh.
-function timeline(rows,onChange,{setTimer=setTimeout,clearTimer=clearTimeout}={}){const visible=[],likes=[],seen=new Set(),timers=new Set();let stopped=false;
- const publish=id=>{id=Number(id);if(stopped||seen.has(id)||!rows[id])return;seen.add(id);visible.push(id);for(const pair of rows[id].comments||[])schedule(pair);onChange?.();};
- const schedule=(pair,show=publish)=>{const delay=Math.max(0,Number(Array.isArray(pair)?pair[1]:0)||0),id=Array.isArray(pair)?pair[0]:pair;if(!delay){show(id);return;}let remaining=delay*1000;const next=()=>{if(stopped)return;const chunk=Math.min(remaining,2147483647);const timer=setTimer(()=>{timers.delete(timer);remaining-=chunk;remaining>0?next():show(id);},chunk);timers.add(timer);};next();};
- return {visible,likes,publish,start:post=>{for(const pair of post?.thumbs||[])schedule(pair,id=>{if(!stopped&&!likes.includes(Number(id))){likes.push(Number(id));onChange?.();}});for(const pair of post?.comments||[])schedule(pair);},stop(){stopped=true;for(const timer of timers)clearTimer(timer);timers.clear();},get pending(){return timers.size;}};
-}
-function create({api,token,project,revision,onSelect,onUpload,onBusy}){
- const atlas='/api/social-emojis?'+new URLSearchParams({token:token||''});
- const owned=new Set();let destroyed=false;
- const make=className=>{const d=document.createElement('dialog');d.className=className;document.body.append(d);owned.add(d);d.addEventListener('error',e=>{if(e.target.matches?.('.social-emoji img'))e.target.closest('.social-emoji').classList.add('missing');},true);return d;};
- function pickEmoji(input){if(!input||input.readOnly||input.disabled)return;const start=input.selectionStart??input.value.length,end=input.selectionEnd??start;const d=make('social-dialog social-emoji-dialog');
-  const close=()=>{d.close();d.remove();owned.delete(d);};d.innerHTML=`<header><h2>选择表情</h2><button data-emoji-close aria-label="关闭表情选择">×</button></header><div class="social-emoji-grid">${glyphs.map((g,i)=>`<button data-emoji-pick="${i}" title="表情 ${i}">${emoji(i,atlas)}</button>`).join('')}</div>`;
-  d.onclick=e=>{const b=e.target.closest('[data-emoji-pick]');if(b){const value='<sprite='+b.dataset.emojiPick+'>';close();if(input.isConnected){input.focus();input.setRangeText(value,start,end,'end');input.dispatchEvent(new Event('input',{bubbles:true}));}}else if(e.target.closest('[data-emoji-close]'))close();};d.oncancel=e=>{e.preventDefault();close();};d.showModal();
- }
- async function photos(){if(destroyed)return;const d=make('social-dialog social-photo-dialog');let source='original',sourceProjectId='',person='',query='',page=0,sequence=0,timer,items=[],data=null,busy=false,projects=[],folderData=null;
-  const $=s=>d.querySelector(s),message=(v,error=false)=>{if(!destroyed&&d.isConnected){$('[data-photo-message]').textContent=v;$('[data-photo-message]').classList.toggle('error',error);}};
-  const close=()=>{if(busy)return;sequence++;clearTimeout(timer);d.close();d.remove();owned.delete(d);};
-  d.innerHTML='<header><h2>动态配图素材库</h2><button data-photo-close aria-label="关闭配图素材库">×</button></header><nav class="social-source-tabs" data-photo-sources></nav><div data-photo-controls></div><nav class="social-photo-people" data-photo-people aria-label="配图人物分类"></nav><input type="search" data-photo-search placeholder="搜索图片、动态内容或人物" aria-label="搜索动态配图"><p data-photo-message role="status"></p><div class="social-photo-grid"></div><footer><button data-photo-page="-1">上一页</button><span data-photo-count></span><button data-photo-page="1">下一页</button></footer>';
-  const controls=()=>{$('[data-photo-sources]').innerHTML=[['original','原版'],['mod','模组'],['custom','自定义']].map(([id,name])=>`<button data-photo-source="${id}" class="${source===id?'active':''}">${name}</button>`).join('');$('[data-photo-controls]').innerHTML=source==='mod'?`<label>选择模组<select data-photo-project><option value="">全部模组</option>${projects.map(p=>`<option value="${esc(p.id)}" ${p.id===sourceProjectId?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>`:source==='custom'?`<div class="social-photo-folder"><input data-photo-folder value="${esc(folderData?.folders?.social?.path||'')}" placeholder="动态配图文件夹路径" aria-label="动态配图文件夹路径"><button data-photo-browse>选择文件夹</button><button data-photo-folder-save>读取文件夹</button><button data-photo-upload>上传图片</button></div>`:'';};
-  const request=()=>'/api/asset-catalog?'+new URLSearchParams({projectId:project.id,revision:revision(),kind:'social',source,sourceProjectId,q:query,personName:source==='custom'?'':person,page:String(page),pageSize:'36'});
-  async function reload(){const seq=++sequence;items=[];$('[data-photo-people]').innerHTML='';$('.social-photo-grid').innerHTML='<p>正在读取图片…</p>';message('');try{const result=await api(request());if(seq!==sequence||!d.open||destroyed)return;data=result;items=result.items||[];page=result.page;
-   $('[data-photo-people]').innerHTML=source==='custom'?'':[{name:'',count:result.total},...(result.personFilters||[])].map(p=>`<button data-photo-person="${esc(p.name)}" class="${person===p.name?'active':''}">${esc(p.name||'全部角色')}</button>`).join('');
-   $('.social-photo-grid').innerHTML=items.map((item,i)=>`<button data-photo-item="${i}" ${!item.canImport?'disabled':''}><div>${item.available?`<img src="${esc(item.previewUrl+'&token='+encodeURIComponent(token||''))}" alt="${esc(item.name)}" loading="lazy">`:'<span>暂无图片预览</span>'}</div><strong>${esc(item.name)}</strong>${item.sourceProjectName?`<small>${esc(item.sourceProjectName)}</small>`:''}</button>`).join('')||'<p>没有匹配的图片</p>';
-   $('[data-photo-count]').textContent=`${result.total} 张 · ${page+1} / ${Math.max(1,Math.ceil(result.total/36))}`;$('[data-photo-page="-1"]').disabled=page<=0;$('[data-photo-page="1"]').disabled=(page+1)*36>=result.total;
-   if(result.warnings?.length)message(result.warnings.join('；'),true);
-  }catch(e){if(seq===sequence&&d.open){$('.social-photo-grid').innerHTML='';message(e.message,true);}}}
-  const work=async fn=>{busy=true;onBusy?.(true);d.classList.add('busy');try{await fn();}catch(e){message(e.message,true);}finally{busy=false;onBusy?.(false);d.classList.remove('busy');}};
-  async function setFolder(path){await work(async()=>{folderData=await api('/api/asset-folders',{kind:'social',path,settingsRevision:folderData.revision});controls();page=0;await reload();});}
-  d.onclick=async e=>{const b=e.target.closest('button');if(!b||busy)return;try{
-   if(b.hasAttribute('data-photo-close'))return close();if(b.dataset.photoSource){source=b.dataset.photoSource;person='';page=0;controls();return reload();}
-   if(b.hasAttribute('data-photo-person')){person=b.dataset.photoPerson;page=0;return reload();}
-   if(b.dataset.photoPage){page+=Number(b.dataset.photoPage);return reload();}
-   if(b.hasAttribute('data-photo-upload')){close();return onUpload();}
-   if(b.hasAttribute('data-photo-folder-save'))return setFolder($('[data-photo-folder]').value.trim());
-   if(b.hasAttribute('data-photo-browse')){const path=await window.STUDIO_CHOOSE_ASSET_FOLDER?.('social');if(path)return setFolder(path);$('[data-photo-folder]')?.focus();return;}
-   if(b.hasAttribute('data-photo-item')){const item=items[Number(b.dataset.photoItem)];if(!item)return;let selected=false;await work(async()=>{const result=await api('/api/asset-catalog-import',{projectId:project.id,revision:revision(),kind:'social',source,sourceProjectId:item.sourceProjectId||sourceProjectId,sourceRevision:item.sourceRevision||data.sourceRevision,assetId:item.rawAssetId||item.assetId,assetRevision:item.mediaRevision});await onSelect(result);selected=true;});if(selected)close();}
-  }catch(e){message(e.message,true);}};
-  d.oncontextmenu=e=>{const card=e.target.closest('[data-photo-item]'),item=card&&items[Number(card.dataset.photoItem)];if(source==='custom'&&item&&!busy)window.StudentAgeContextMenu(e,'删除自定义素材',async()=>{if(await window.STUDIO_DELETE_CUSTOM_ASSET(item,{projectId:project.id,source:'custom',kind:'social'}))await reload();});};
-  d.oninput=e=>{if(e.target.matches('[data-photo-search]')){query=e.target.value;page=0;clearTimeout(timer);sequence++;items=[];$('.social-photo-grid').innerHTML='<p>正在搜索…</p>';if(!e.isComposing)timer=setTimeout(reload,180);}};
-  d.addEventListener('compositionend',()=>{clearTimeout(timer);timer=setTimeout(reload,0);});
-  d.onchange=e=>{if(e.target.matches('[data-photo-project]')){sourceProjectId=e.target.value;person='';page=0;reload();}};d.oncancel=e=>{e.preventDefault();close();};controls();d.showModal();
-  const results=await Promise.allSettled([api('/api/projects'),api('/api/asset-folders')]);if(!d.open||destroyed)return;
-  if(results[0].status==='fulfilled'){const p=results[0].value;projects=Array.isArray(p)?p:p.projects||[];}else message(results[0].reason.message,true);
-  if(results[1].status==='fulfilled')folderData=results[1].value;else message(results[1].reason.message,true);controls();await reload();
- }
- return {render:value=>renderText(value,atlas),emoji:pickEmoji,photos,destroy(){destroyed=true;for(const d of owned){d.close();d.remove();}owned.clear();}};
-}
-const exported={create,renderText,timeline,glyphs};if(typeof window!=='undefined')window.StudentAgeSocialMedia=exported;if(typeof module!=='undefined')module.exports=exported;
+const exported={renderText,glyphs,emoji};if(typeof window!=='undefined')window.StudentAgeSocialMedia=exported;if(typeof module!=='undefined')module.exports=exported;
 })();

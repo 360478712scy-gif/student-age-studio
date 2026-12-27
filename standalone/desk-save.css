@@ -1,0 +1,14 @@
+/* 保存明细里的另一版 */
+.sv-pop section{max-height:min(46vh,420px);overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--edge2)}
+.sv-pop section:first-child{border-top:0}
+.sv-pop h3 .sp{flex:1}
+.sv-pop section h3 button{min-height:28px;padding:0 8px;font:400 13px/1 var(--sans)}
+.sv-pop section>.note{padding-bottom:6px}
+.sv-pop article{padding:8px 10px 12px 18px}
+.sv-pop article+article{border-top:1px solid var(--edge2)}
+.sv-pop article header{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;align-items:center;gap:10px;min-height:32px}
+.sv-pop article>div{display:grid;grid-template-columns:52px minmax(0,1fr) auto;align-items:start;gap:10px;padding:4px 0}
+.sv-pop article em{justify-self:start;white-space:nowrap}
+.sv-pop article p{max-height:9.6em;margin:0;overflow:auto;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.6;color:var(--ink)}
+.sv-pop article p i{display:inline;font-style:normal}
+.sv-pop article>div button{min-height:28px;padding:0 10px;font-size:13px}

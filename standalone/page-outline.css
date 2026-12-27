@@ -1,0 +1,112 @@
+/* 剧情大纲：左边一列编号连成一条线，每章一张卡片；页面和助手对话里用的是同一套（.small 是对话里的窄版） */
+.ol{position:relative;display:grid;gap:14px}
+.ol-c{position:relative;display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding:0 22px 17px 64px;background:var(--win2);box-shadow:inset 0 0 0 1px var(--edge2);cursor:pointer}
+.ol-c::before{content:"";position:absolute;left:23px;top:46px;bottom:-14px;width:1px;background:var(--edge)}
+.ol-c:hover{background:var(--win3)}
+.ol-c.open{gap:0;padding-bottom:20px;background:var(--win2);box-shadow:inset 0 0 0 1px var(--fill);cursor:default}
+.ol-h{display:flex;align-items:center;gap:10px;min-height:46px;margin-left:-64px}
+.ol-h h3{overflow:hidden;font:600 16px/1.5 var(--head);letter-spacing:.04em;text-overflow:ellipsis}
+.ol-h .sp{flex:1}
+.ol-h .b-name{flex:1 1 60%;height:46px;font-size:17px}
+.ol-n{flex:none;display:grid;place-items:center;align-self:stretch;width:47px;margin-right:7px;font:600 16px/1 var(--num);color:var(--brass);background:var(--brass-wash);cursor:grab;touch-action:none}
+.ol-n:not([data-grip]){cursor:inherit}
+.ol-n[data-grip]:hover{color:var(--on-fill);background:var(--fill)}
+.ol-c.made .ol-n{color:var(--teal);background:var(--teal-wash)}
+.ol-c.made .ol-n[data-grip]:hover{color:var(--on-fill);background:var(--fill)}
+.ol-c.org .ol-n{background:var(--hatch),var(--win3)}
+.ol-go{min-height:28px;padding:0 8px;font-size:12.5px;font-weight:500;color:var(--teal);background:none;box-shadow:none}
+.ol-go:hover{color:var(--ink);background:none}
+.ol-go .ico{width:12px;height:12px}
+.ol-do .ico{width:10px;height:10px;stroke-width:3}
+/* 触发 */
+.ol-w{display:flex;flex-wrap:wrap;align-items:center;gap:4px 0;color:var(--ink2)}
+.ol-w b{font-weight:560;color:var(--ink)}
+.ol-w em{margin-right:10px;padding:1px 8px;font-size:12px;color:var(--brass);background:var(--brass-wash)}
+.ol-w span::before{content:"";display:inline-block;width:4px;height:4px;margin:0 10px 3px;background:var(--ink3);transform:rotate(45deg)}
+.ol-w time{margin-left:auto;padding-left:16px;font-size:13px;color:var(--ink2)}
+.ol-face{flex:none;width:26px;height:26px;margin-right:9px;object-fit:cover;object-position:top;border-radius:50%}
+.ol-r{gap:5px}
+.chip.ol-k{min-height:26px;padding:0 9px;font-size:12.5px;font-weight:400;color:var(--ink2);background:none}
+.ol-k .ico{flex:none;width:12px;height:12px;color:var(--ink3)}
+button.ol-k:hover{color:var(--on-fill);background:var(--fill)}
+button.ol-k:hover .ico{color:inherit}
+.chip.ol-k.bad{color:var(--rose);box-shadow:inset 0 0 0 1px var(--rose-wash)}
+.ol-p{line-height:1.85;overflow-wrap:anywhere;white-space:pre-line}
+.ol-p.none{color:var(--ink3)}
+.ol-chg{padding:8px 13px;background:var(--pit);box-shadow:inset 2px 0 0 var(--fill)}
+.ol-o{display:grid;gap:1px;margin:2px 0 0;padding:0;list-style:none}
+.ol-o li{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 14px;padding:7px 12px 7px 32px;position:relative;background:var(--pit)}
+.ol-o li::before{content:"";position:absolute;left:14px;top:15px;width:7px;height:7px;background:var(--fill);transform:rotate(45deg)}
+.ol-o b{flex:0 1 auto;min-width:118px;font-weight:560}
+.ol-o span{flex:1 1 160px;color:var(--ink2)}
+.ol-o button{align-self:center;min-height:24px;padding:0 6px;font-size:12.5px;font-weight:500;color:var(--brass);background:none;box-shadow:none}
+.ol-o button:hover{color:var(--ink);background:none}
+.ol-o .ico{width:11px;height:11px}
+.ol-x{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 14px;font-size:13px;color:var(--ink2)}
+.ol-x dt{color:var(--ink3)}
+.ol-bad{display:flex;gap:9px;padding:6px 12px;font-size:13px;line-height:1.7;color:var(--rose);background:var(--rose-wash);cursor:default}
+.ol-c.open .ol-bad{margin-bottom:8px}
+.ol-bad .ico{flex:none;width:14px;height:14px;margin-top:4px}
+/* 展开后的设置 */
+.ol-f{padding-top:4px}
+.ol-f textarea{overflow:hidden;resize:none}
+.ol-t{display:flex;align-items:center;gap:8px;min-height:30px;margin-top:2px;font-size:13px;color:var(--ink2)}
+.ol-t .text-button{min-height:26px;font-size:13px}
+.ol-more{margin-top:6px}
+.ol-f .chip>button{margin-left:2px}
+.ol-add{justify-content:flex-start;gap:12px;min-height:46px;padding:0 0 0 16px;font-weight:500;color:var(--ink2);background-color:transparent;box-shadow:inset 0 0 0 1px var(--edge2)}
+.ol-add .ico{width:14px;height:14px;margin-right:18px;stroke-width:3}
+.ol-none{padding:26px 0 10px;text-align:center;color:var(--ink3)}
+.ol-gone{padding:4px 0 0 64px;color:var(--rose)}
+/* 拖动 */
+.ol.moving{cursor:grabbing;user-select:none}
+.ol.moving>.ol-c{transition:transform .18s var(--ease)}
+.ol.moving>.ol-c.lift{z-index:3;background:var(--pop);box-shadow:inset 0 0 0 1px var(--fill),var(--drop);transition:none}
+.ol.moving .ol-n{cursor:grabbing}
+.ol-c.flash::after{content:"";position:absolute;z-index:1;inset:0;box-shadow:inset 0 0 0 2px var(--fill);animation:ol-flash 1.3s ease-out both;pointer-events:none}
+@keyframes ol-flash{0%,55%{opacity:1}100%{opacity:0}}
+/* 等待采用的修改 */
+.ol-next{margin-bottom:16px;padding:0 18px 14px;background:var(--brass-wash);box-shadow:inset 2px 0 0 var(--fill)}
+.ol-next header{display:flex;align-items:center;gap:10px;min-height:48px}
+.ol-next header .ico{width:16px;height:16px;color:var(--brass)}
+.ol-next .sp{flex:1}
+.ol-next ul{display:grid;gap:3px;margin:0 0 12px;padding:0 0 0 20px;line-height:1.7;color:var(--ink2)}
+.ol-next li::marker{color:var(--brass)}
+.ol-next footer{display:flex;gap:8px}
+.ol-c.mk-new,.ol-c.mk-edit{box-shadow:inset 0 0 0 1px var(--fill)}
+/* 右侧：各章在游戏日历上的位置 */
+.ol-cal{margin-bottom:14px}
+.ol-cal-h{position:relative;height:20px;margin-left:26px;font-size:11.5px;color:var(--ink3)}
+.ol-cal-h span{position:absolute;padding-left:5px;box-shadow:inset 1px 0 0 var(--edge)}
+.ol-cal button{display:flex;gap:0;width:100%;min-height:22px;padding:0;background:none;box-shadow:none}
+.ol-cal button:hover{background:var(--win3)}
+.ol-cal b{flex:none;width:26px;font-size:12px;font-weight:500;text-align:left;color:var(--ink3)}
+.ol-cal button:hover b{color:var(--ink)}
+.ol-cal i{position:relative;flex:1;height:22px;box-shadow:inset 0 -1px 0 var(--edge2)}
+.ol-cal s{position:absolute;top:6px;height:10px;background:var(--fill)}
+.ol-cal .any s{background:var(--win3);box-shadow:inset 0 0 0 1px var(--edge2)}
+.ol-who{align-items:flex-start!important}
+.ol-who .pk-b{padding-right:8px}
+.ol-g{width:100%;min-height:34px;padding:6px 11px;overflow:hidden;resize:none;line-height:1.6}
+.b-hd button.tag{min-height:26px;height:26px;padding:0 10px;font-size:12.5px;cursor:pointer}
+.b-hd button.tag:hover{color:var(--on-fill);background:var(--fill)}
+.b-hd button.tag .ico{width:12px;height:12px}
+/* 对话里的窄版 */
+.ol.small{gap:8px}
+.small .ol-c{gap:6px;padding:0 13px 12px 44px}
+.small .ol-c::before{left:16px;top:38px;bottom:-8px}
+.small .ol-h{gap:6px;min-height:38px;margin-left:-44px}
+.small .ol-h h3{font-size:14.5px}
+.small .ol-h .b-name{height:38px;font-size:15px}
+.small .ol-n{width:33px;margin-right:5px;font-size:14px}
+.small .ol-w,.small .ol-p{font-size:13.5px}
+.small .ol-w time{margin-left:0;padding-left:0}
+.small .ol-w time::before{content:"";display:inline-block;width:4px;height:4px;margin:0 10px 3px;background:var(--ink3);transform:rotate(45deg)}
+.small .ol-p{line-height:1.75}
+.small .ol-o li{padding:5px 9px 5px 26px}
+.small .ol-o li::before{left:10px;top:13px}
+.small .ol-o b{min-width:0}
+.small .ol-add{min-height:38px;padding-left:10px}
+.small .ol-add .ico{margin-right:9px}
+.small .ol-gone{padding-left:44px}
+@media (prefers-reduced-motion:reduce){.ol.moving>.ol-c{transition:none}}

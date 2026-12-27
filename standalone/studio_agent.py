@@ -1,25 +1,24 @@
-"""Programmatic access to the editor for scripts and AI agents.
+"""The story of a mod for AI tools: names instead of numbers, lines with everything they carry, one way of saving.
 
-The CLI (studio_cli.py) and the MCP server (studio_mcp.py) are thin layers over this module. It drives the
-editor's own StudioStore in-process, so reads, id rules, ownership, revision checks, save warnings and
-pre-save backups are exactly the editor's: nothing here writes a configuration file directly.
-
-Every write loads the mod at its current revision, applies the change to the same document the editor
-edits, and saves through the editor's save pipeline with that revision. If the mod changed in between
-(another window, the game, a person in the editor), the save is refused rather than overwriting.
-Validation warnings are returned to the caller; they are only accepted when passed back explicitly.
+The assistant inside the editor, other AI programs (studio_mcp.py) and the command line (studio_cli.py) all work through
+studio_author.Author, which stands on this. It drives the editor's own StudioStore, so rules, checks and backups are the
+editor's. A call collects its changes in a Draft and saves them in one step. Only rows it has really changed go out, and
+when the mod was changed in the meantime the call is refused and has to be made again on what is there now.
 """
 from __future__ import annotations
 
-import copy
+from plain import clone
+import difflib
 import random
 import re
+import subprocess
 import uuid
 from pathlib import Path
 
+import save_all
 import server
-import save_review
 from game_locator import GameLocations
+from scoring import RESTORE
 
 NARRATOR, PROTAGONIST = -1, 0
 MAX_ID = 2147483647
@@ -30,10 +29,16 @@ AXIS_NAMES = {1: '左', 2: '右', 3: '中'}
 # Standard expression slots, as the editor names them. Mods may name their own in ModFaceCfg.
 FACES = ['默认', '高兴', '生气', '伤心', '害羞', '喜欢', '认真', '疑惑', '惊讶', '得意', '微笑', '坏笑', '担心', '害怕', '难过', '咆哮', '窘迫', '不满', '冷笑', '无语', '苦笑']
 ENTRY, EXIT = (1001, 1002, 1003), (2001, 2002)
+CLOSING = {1, 10, 11, 12, -11}  # the game's own closing buttons, shared by every event: not a choice
 ACTION_NAMES = {1001: '直接登场', 1002: '渐显登场', 1003: '从下方登场', 2001: '滑动退场', 2002: '渐隐退场', 3000: '切换表情', 3001: '跳跃',
                 3002: '摇晃', 3003: '调整大小', 3004: '水平移动', 3005: '转身', 3006: '更换服装', 3007: '翻转', 3008: '垂直移动', 3009: '气泡表情', 3012: '黑影', 3013: '取消黑影'}
-EVENT_FIELDS = {'title', 'type', 'npc', 'mapId', 'rate', 'maxcount', 'condition', 'effect', 'displayType', 'content', 'desc'}
-TALK_FIELDS = {'content', 'roleIds', 'roleName', 'bg', 'audio', 'effect', 'effect2', 'check', 'screenEffect', 'roles', 'nextTalk', 'nextTalk2', 'option', 'showTxt'}
+SCREEN = {'抖动': [4001, .15], '模糊': [4002], '清除背景效果': [4003], '展示物品': [4004], '旧照片': [4009], '反色': [4010], '闭眼': [4011, 1], '睁眼': [4011, 0], '闪白': [4012, 0], '彩纸': [4013], '展示图片': [4018], '挂电话': [4008], '稍后转场': [4006]}
+SHOW = {v[0]: k for k, v in SCREEN.items() if k != '睁眼'} | {4007: '打电话', 4015: 'CG', 4017: '结束 CG'}
+LINE_KEYS = {'speaker', 'text', 'displayName', 'enter', 'expression', 'expressions', 'exit', 'background', 'sound', 'actions', 'music', 'options', 'rejoin', 'cast', 'screen', 'effect', 'cg', 'outfit', 'time_limit', 'max_options'}
+CHOICE_LIMITS = (('time_limit', 'time', 99), ('max_options', 'maxoptions', 20))  # seconds to choose in, and how many options are drawn
+OPTION_KEYS = {'text', 'lines', 'condition', 'effect', 'check', 'fail_lines', 'fail_effect', 'next_event', 'key', 'rejoin'}
+NOTHING = (None, '', 0, 'none', '无')
+SEVERAL = '、'.join
 
 
 class AgentError(Exception):
@@ -42,18 +47,115 @@ class AgentError(Exception):
         self.message, self.warnings, self.code = message, warnings or [], code
 
 
-def _int(value, label):
+def number(value, label, low=0, high=MAX_ID):
     try:
-        number = int(value)
-    except (TypeError, ValueError):
+        found = None if isinstance(value, bool) or isinstance(value, float) and value != int(value) else int(value)
+    except (TypeError, ValueError, OverflowError):
+        found = None
+    if found is None:
         raise AgentError(f'{label} 应为整数：{value!r}')
-    if not 0 <= number <= MAX_ID:
-        raise AgentError(f'{label} 超出范围：{number}')
-    return number
+    if not low <= found <= high:
+        raise AgentError(f'{label} 超出范围：{found}')
+    return found
 
 
-def _ids(value):
+def ids(value):
     return [int(v) for v in value if isinstance(v, int) or isinstance(v, str) and v.isdigit()] if isinstance(value, list) else []
+
+
+def choices(row):
+    """The choices a player really has on a line, without the shared closing button."""
+    return [o for o in ids((row or {}).get('option')) if o not in CLOSING]
+
+
+def acts(row):
+    """The movements of a line: [person, action, …]."""
+    return [a for a in (row or {}).get('roles') or [] if isinstance(a, list) and len(a) > 1]
+
+
+def speaker_of(row):
+    return next(iter(ids((row or {}).get('roleIds'))), NARRATOR)
+
+
+def is_number(value):
+    return isinstance(value, int) and not isinstance(value, bool) or isinstance(value, str) and re.fullmatch(r'-?\d+', value.strip()) is not None
+
+
+def near(word, words, count=3, close=.4):
+    found = difflib.get_close_matches(str(word), [w for w in dict.fromkeys(words) if w], count, close)
+    return f'相近的有：{SEVERAL(found)}。' if found else ''
+
+
+class Draft:
+    """What one call changes in the story, beside the story as it was read. Nothing else is saved."""
+
+    def __init__(self, project, doc):
+        self.project, self.doc, self.was, self.redirect, self.outside = project, doc, {}, {}, {}
+        self.numbers = {}  # {id(option as it was given): its number}
+        self.order = [int(v) for v in doc.get('order') or []]
+        self.order_was, self.cues_were, self.folders_were = list(self.order), None, clone(doc.get('branchFolders') or {})
+        doc['branchFolders'] = clone(self.folders_were)
+
+    @property
+    def id(self):
+        return self.project['id']
+
+    def row(self, key, ident):
+        """A row that is going to be changed."""
+        rows, ident = self.doc.setdefault(key, {}), str(ident)
+        if (key, ident) not in self.was:
+            self.was[key, ident], rows[ident] = rows[ident], clone(rows[ident])
+        return rows[ident]
+
+    def put(self, key, ident, row):
+        rows, ident = self.doc.setdefault(key, {}), str(ident)
+        self.was.setdefault((key, ident), rows.get(ident))
+        rows[ident] = row
+        return row
+
+    def drop(self, key, ident):
+        self.was.setdefault((key, str(ident)), self.doc.get(key, {}).get(str(ident)))
+        self.doc.get(key, {}).pop(str(ident), None)
+
+    def cues(self):
+        if self.cues_were is None:
+            self.cues_were = self.doc.get('audioCues') or {}
+            self.doc['audioCues'] = clone({'version': 1, 'sfx': {}, 'bgm': [], **self.cues_were})
+        return self.doc['audioCues']
+
+    def after(self, line, new):
+        """Put new lines into the reading order, behind this one or at the end."""
+        at = self.order.index(line) + 1 if line in self.order else len(self.order)
+        self.order[at:at] = new
+
+    def changes(self):
+        """The changes in the form in which the editor window saves its own."""
+        delta = lambda now, old: {'set': {k: v for k, v in now.items() if old.get(k) != v}, 'remove': [k for k in old if k not in now], 'base': {k: old[k] for k in now if k in old and old[k] != now[k]}}
+        rows, out = {}, {'revision': self.doc['revision']}
+        for key in {key for key, _ in self.was}:
+            mine = {ident for k, ident in self.was if k == key}
+            part = delta({i: self.doc[key][i] for i in mine if i in self.doc[key]}, {i: self.was[key, i] for i in mine if self.was[key, i] is not None})
+            if part['set'] or part['remove']:
+                rows[key] = part
+        gone = {i for i in (rows.get('talks') or {}).get('remove', [])}
+        if rows:
+            out['rows'] = rows
+        if any(i in gone for i in self.redirect):
+            out['replacements'] = {i: v for i, v in self.redirect.items() if i in gone}
+        order = [i for i in dict.fromkeys(self.order) if str(i) not in gone]
+        if order != self.order_was:
+            out['order'] = order
+        maps = {'branchFolders': (self.doc['branchFolders'], self.folders_were), **({'externalDialogueFolders': (self.outside, {})} if self.outside else {})}
+        maps = {name: delta(now, old) for name, (now, old) in maps.items() if now != old}
+        if maps:
+            out['maps'] = maps
+        if self.outside:
+            out['external'] = {'add': [t for folder in self.outside.values() for t in folder['talkIds']], 'remove': []}
+        if self.cues_were is not None and self.doc['audioCues'] != self.cues_were:
+            now, old = self.doc['audioCues'], self.cues_were
+            music = lambda cues: {str(g['id']): g for g in cues.get('bgm') or [] if isinstance(g, dict) and g.get('id')}
+            out['cues'] = {**{k: delta(now.get(k) or {}, old.get(k) or {}) for k in save_all.CUES if now.get(k) != old.get(k)}, **({'bgm': delta(music(now), music(old))} if music(now) != music(old) else {})}
+        return out if len(out) > 1 else None
 
 
 class Studio:
@@ -70,50 +172,119 @@ class Studio:
         extra = active.get('extraMods', []) if active and str(Path(mods)) == str(Path(active.get('mods', ''))) else ()
         self.store = server.StudioStore(mods, workshop, game, extra, migrate_cache=False)
 
-    # ---------- helpers ----------
+    @classmethod
+    def around(cls, store):
+        """Work on a store that is already open (the assistant inside the editor)."""
+        self = cls.__new__(cls)
+        self.store = store
+        return self
+
+    def prepare(self):
+        """The editor reads the original's tables when it starts. After an update of the game an AI tool may be the first to
+        need them; without them every original person, event and place would look as if it did not exist."""
+        if self.store.catalog_prepared():
+            return
+        try:
+            command = server.worker_command(Path(server.__file__).with_name('extract_catalog.py'), self.store.game)
+            subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=180, **server.process_options())
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if not self.store.catalog_prepared():
+            raise AgentError('尚未读取原版游戏的内容，暂时无法使用这项工具。请作者打开一次拾光工坊，准备完成后再试。', code='not_configured')
+
+    # ── mods ──
     def _call(self, fn, *args):
         try:
             return fn(*args)
         except server.ApiError as error:
             raise AgentError(error.message, warnings=getattr(error, 'warnings', None), code=error.code) from None
 
+    def _projects(self):
+        return [project.public() for project in self._call(self.store.project_list)]
+
     def _project(self, mod):
-        rows = self._project_rows()
-        text = str(mod or '').strip()
+        rows, text = self._projects(), str(mod or '').strip()
         if not text:
-            raise AgentError('请指定模组（编号或名称）。可先用 mods 查看列表。')
+            raise AgentError('请指定模组（编号或名称）。可先用 list_mods 查看列表。')
         for row in rows:
-            if row.get('id') == text or row.get('packageId') == text:
+            if text in (row.get('id'), row.get('packageId')):
                 return row
-        exact = [row for row in rows if row.get('name') == text]
-        if len(exact) == 1:
-            return exact[0]
-        partial = [row for row in rows if text.casefold() in str(row.get('name', '')).casefold()]
-        if len(partial) == 1:
-            return partial[0]
-        candidates = exact or partial
-        if candidates:
-            raise AgentError('模组名称不唯一，请用编号指定：' + '；'.join(f"{r['id']} {r.get('name')}" for r in candidates[:10]))
-        raise AgentError(f'找不到模组：{text}。可先用 mods 查看列表。')
+        found = [r for r in rows if r.get('name') == text] or [r for r in rows if text.casefold() in str(r.get('name') or '').casefold()]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise AgentError('模组名称不唯一，请用编号指定：' + '；'.join(f"{r['id']} {r.get('name')}" for r in found[:10]))
+        raise AgentError(f'找不到模组：{text}。可先用 list_mods 查看列表。')
 
     def _load(self, mod):
+        """(the mod, its story as it is on disk). What the author has typed but not saved yet is noted beside it."""
         project = self._project(mod)
-        return project, self._call(self.store.load, project['id'])
+        doc = self._call(self.store.load, project['id'])
+        self.unsaved = save_all.live_tables(self.store.project(project['id']), server) if not project.get('readOnly') else {}
+        doc['_busy'] = {key: {int(k) for k in (self.unsaved.get(table) or {}).get('set', {}) if str(k).isdigit()} for table, key in (('TalkCfg', 'talks'), ('OptionCfg', 'options'), ('EvtCfg', 'events'))}
+        doc['_own'] = {key: {str(v) for v in found} for key, found in doc.get('localIds', {}).items()}
+        return project, doc
 
+    def _writable(self, mod):
+        project, doc = self._load(mod)
+        if project.get('readOnly'):
+            raise AgentError('订阅模组只读，不能修改。可先用 create_mod 的 copy_from 创建副本。', code='read_only')
+        return project, doc
+
+    def _draft(self, mod):
+        return Draft(*self._writable(mod))
+
+    @staticmethod
+    def _own(doc, key, ident):
+        return str(ident) in doc['_own'].get(key, ())
+
+    def _rows(self, pid, table):
+        """All records of a table as the game would see them: the original's with the mod's on top."""
+        return {k: r for k, r in {**self.store.catalog_rows(table), **self.store.editing_rows(self.store.project(pid), table)}.items() if isinstance(r, dict)}
+
+    # ── saving ──
+    def _save(self, draft, summary, tables=None):
+        """Everything this call has changed, in one step. Nothing is reported as saved that the files do not show."""
+        story, tables = draft.changes(), {k: v for k, v in (tables or {}).items() if v and (v.get('set') or v.get('remove'))}
+        if not story and not tables:
+            return {'saved': True, **summary, 'note': '内容与原来相同，没有需要保存的修改。'}
+        result = save_all.run(self.store, {'projectId': draft.id, **({'story': story} if story else {}), **({'tables': tables} if tables else {})}, server)
+        if (result.get('story') or {}).get('rebase'):
+            raise AgentError('模组刚被编辑器或其他程序修改，请重新读取后再试一次。', code='conflict')
+        if result['failed']:
+            raise AgentError('未能写入：' + '；'.join(f['message'] for f in result['failed'][:3]), code='not_saved')
+        wanted = ((story or {}).get('rows') or {}).get('talks', {}).get('set') or {}
+        if wanted:
+            there = self.store.editing_rows(self.store.project(draft.id), 'TalkCfg')
+            lost = [k for k in wanted if k not in there]
+            if lost:
+                raise AgentError(f'写入未完成：{len(lost)} 句对话没有保存到模组。', code='not_saved')
+        notes = [n['message'] for n in result['notes']]
+        return {'saved': True, **summary, **({'problems': notes[:12]} if notes else {})}
+
+    def _save_tables(self, pid, tables, summary, notes=()):
+        result = save_all.run(self.store, {'projectId': pid, 'tables': tables}, server)
+        if result['failed']:
+            raise AgentError('未能写入：' + '；'.join(f"{f['table']}：{f['message']}" for f in result['failed'][:4]), code='not_saved')
+        problems = [*notes, *[n['message'] for n in result['notes']]]
+        return {'saved': True, **summary, **({'problems': problems[:12]} if problems else {})}
+
+    # ── names ──
     def _person_name(self, doc, ident):
         if ident == NARRATOR:
             return '旁白'
+        ident = int(ident) if isinstance(ident, float) else ident  # the original's movements hold 102.0
         row = doc.get('persons', {}).get(str(ident))
         return (row or {}).get('name') or f'人物 {ident}'
 
     def _speaker(self, doc, value):
-        """Resolve a speaker given as an id, 旁白/narrator, 主角/protagonist, or a person name."""
+        """A person given as a number, 旁白/narrator, 主角/protagonist, or a name."""
         if value is None or value == '':
             return NARRATOR
-        if isinstance(value, int) or isinstance(value, str) and re.fullmatch(r'-?\d+', value.strip()):
+        if is_number(value):
             ident = int(value)
             if ident != NARRATOR and str(ident) not in doc.get('persons', {}):
-                raise AgentError(f'找不到人物编号 {ident}。可用 persons 查看。')
+                raise AgentError(f'找不到人物编号 {ident}。可用 list_persons 查看。')
             return ident
         text = str(value).strip()
         if text.casefold() in ('旁白', 'narrator', 'narration'):
@@ -123,260 +294,324 @@ class Studio:
         matches = [int(k) for k, row in doc.get('persons', {}).items() if row.get('name') == text]
         if len(matches) == 1:
             return matches[0]
-        if len(matches) > 1:
-            raise AgentError(f'名为「{text}」的人物有多个，请用编号：' + '、'.join(map(str, matches)))
-        raise AgentError(f'找不到名为「{text}」的人物。可用 persons 查看，或直接写人物编号。')
-
-    # ---------- staging: positions, expressions, backgrounds, sound ----------
-    def _axis(self, value):
-        if isinstance(value, str) and value.strip().casefold() in AXES:
-            return AXES[value.strip().casefold()]
-        try:
-            number = int(value)
-        except (TypeError, ValueError):
-            number = None
-        if number not in (1, 2, 3):
-            raise AgentError(f'登场位置无效：{value!r}。请写 "左"、"中"、"右"（或原版编号 1 左 / 2 右 / 3 中）。')
-        return number
-
-    def _expression(self, doc, person, value):
-        """An expression by number (0–99) or by name: the standard names, or ones this person's faces define."""
-        if isinstance(value, int) or isinstance(value, str) and value.strip().isdigit():
-            number = int(value)
-            if not 0 <= number <= 99:
-                raise AgentError(f'表情编号应在 0–99：{number}')
-            return number
-        text = str(value or '').strip()
-        own = sorted({int(k) % 100 for k, row in doc.get('faces', {}).items()
-                      if str(k).isdigit() and int(k) // 1000 == person and (row or {}).get('name') == text})
-        if own:
-            return own[0]
-        if text in FACES:
-            return FACES.index(text)
-        raise AgentError(f'找不到表情「{text}」。可用 list_assets(kind="expressions", person=…) 查看，或直接写表情编号。')
-
-    def _audio_rows(self, project_id):
-        project = self._call(self.store.project, project_id)
-        local = server.read_json(server.safe_path(project.path, 'Cfgs/zh-cn/AudioCfg.json'), {})
-        rows = {**self.store.catalog_rows('AudioCfg'), **(local if isinstance(local, dict) else {})}
-        return {str(k): r for k, r in rows.items() if isinstance(r, dict) and str(k).isdigit()}
-
-    def _audio(self, rows, value, kind):
-        """Music (AudioCfg type 1) or a sound effect (type 2/3), by id or name."""
-        wanted = (1,) if kind == 'music' else (2, 3)
-        label = '背景音乐' if kind == 'music' else '音效'
-        if isinstance(value, int) or isinstance(value, str) and value.strip().isdigit():
-            key = str(int(value))
-            if key not in rows:
-                raise AgentError(f'找不到{label} {key}。可用 list_assets 查看。')
-            return int(key)
-        import asset_labels
-        text = str(value or '').strip()
-        matches = [k for k, r in rows.items() if r.get('type', 1) in wanted and text in (r.get('name'), asset_labels.asset_name(r, 'audio'))]
-        if not matches:
-            matches = [k for k, r in rows.items() if r.get('type', 1) in wanted and text and text.casefold() in str(r.get('url') or '').casefold()]
-        if len(matches) == 1 or matches and all(rows[m].get('url') == rows[matches[0]].get('url') for m in matches):
-            return int(matches[0])
         if matches:
-            raise AgentError(f'名为「{text}」的{label}有多个，请用编号：' + '、'.join(matches[:10]))
-        raise AgentError(f'找不到{label}「{text}」。可用 list_assets(kind="{kind}") 查看。')
+            told = [f'{m} 为{doc["persons"][str(m)]["note"]}' for m in matches if doc['persons'][str(m)].get('note')]
+            raise AgentError(f'名为“{text}”的人物有多个，请用编号：' + SEVERAL(map(str, matches)) + ''.join(f'。{t}' for t in told[:3]))
+        raise AgentError(f'找不到名为“{text}”的人物。' + near(text, (r.get('name') for r in doc.get('persons', {}).values())) + '可用 list_persons 查看，或直接写人物编号。')
 
-    def _background(self, doc, value):
-        """A background by id or name/file name. 0 keeps the current one."""
-        if isinstance(value, int) or isinstance(value, str) and re.fullmatch(r'-?\d+', value.strip()):
-            number = int(value)
-            if number in (0, -2) or str(number) in doc.get('backgrounds', {}):
-                return number
-            raise AgentError(f'找不到背景 {number}。可用 list_assets(kind="backgrounds") 查看。')
-        import asset_labels
-        text = str(value or '').strip().casefold()
-        rows = doc.get('backgrounds', {})
-        named = [k for k, r in rows.items() if text == asset_labels.asset_name(r, 'background').casefold()]
-        files = [k for k, r in rows.items() if text and text in str((r or {}).get('url') or '').casefold()]
-        matches = named or files
-        if len(matches) == 1:
-            return int(matches[0])
-        if matches:
-            raise AgentError(f'背景「{value}」匹配多个，请用编号：' + '、'.join(matches[:10]))
-        raise AgentError(f'找不到背景「{value}」。可用 list_assets(kind="backgrounds") 查看。')
-
-    def _stage_row(self, doc, row, present, background):
-        """Follow one line the way the game's NewTalkView does: background changes clear the cast
-        (except -2), a line without actions brings its speakers in, entries/exits change the cast."""
-        if not str(row.get('content') or '').strip():
-            return background  # the game skips empty lines entirely
-        bg = int(row.get('bg') or 0) if str(row.get('bg') or 0).lstrip('-').isdigit() else 0
-        if bg in (-1, -2) or bg > 0 and bg != background and str(bg) in doc.get('backgrounds', {}):
-            if bg != -2:
-                present.clear()
-            if bg > 0:
-                background = bg
-        actions = [a for a in row.get('roles') or [] if isinstance(a, list) and a]
-        if not actions:
-            for speaker in _ids(row.get('roleIds')):
-                if speaker >= 0:
-                    present.setdefault(speaker, None)
-        for action in actions:
-            try:
-                person, code = int(action[0]), int(action[1]) if len(action) > 1 else 0
-            except (TypeError, ValueError):
-                continue
-            if code in ENTRY:
-                present[person] = int(action[3]) if len(action) > 3 and str(action[3]).isdigit() else present.get(person)
-            elif code in EXIT:
-                present.pop(person, None)
-            elif code >= 3000:
-                present.setdefault(person, None)
-        return background
-
-    def _stage_before(self, doc, event_id, anchor, include_anchor=True):
-        """Who is on stage (and where) when the line after `anchor` starts, along a path from the event start."""
-        present, background = {}, 0
-        if anchor is None:
-            return present, background
-        row = doc.get('events', {}).get(str(event_id), {})
-        starts = [*_ids(row.get('talkId'))]
-        parent, queue = {t: None for t in starts}, list(starts)
-        while queue and anchor not in parent:
-            tid = queue.pop(0)
-            talk = doc['talks'].get(str(tid))
-            if not talk:
-                continue
-            nxt = [*_ids(talk.get('nextTalk')), *_ids(talk.get('nextTalk2'))]
-            for oid in _ids(talk.get('option')):
-                nxt += _ids(doc.get('options', {}).get(str(oid), {}).get('talkId'))
-            for target in nxt:
-                if target not in parent:
-                    parent[target] = tid
-                    queue.append(target)
-        path, cursor = [], anchor if anchor in parent else None
-        while cursor is not None:
-            path.append(cursor)
-            cursor = parent[cursor]
-        path = list(reversed(path or [anchor]))
-        for tid in path if include_anchor else path[:-1]:
-            background = self._stage_row(doc, doc['talks'].get(str(tid), {}), present, background)
-        return present, background
-
-    def _persons(self, doc, value, speaker):
+    def _people(self, doc, value, speaker):
         if value is True:
             return [speaker] if speaker >= 0 else []
-        values = value if isinstance(value, list) else [value]
-        return [self._speaker(doc, v) for v in values if v not in (None, False, '')]
+        return [self._speaker(doc, v) for v in (value if isinstance(value, list) else [value]) if v not in (None, False, '')]
 
-    def _raw_actions(self, doc, value):
-        if not isinstance(value, list) or not all(isinstance(a, list) and len(a) >= 2 for a in value):
-            raise AgentError('actions 应为动作数组的列表，如 [["小雅", 3001, 1, 0, 1]]（人物, 动作编号, 参数…）。')
-        out = []
-        for action in value:
-            person = self._speaker(doc, action[0])
-            try:
-                numbers = [float(v) if isinstance(v, float) else int(v) for v in action[1:]]
-            except (TypeError, ValueError):
-                raise AgentError(f'动作参数应为数字：{action!r}')
-            out.append([person, *numbers])
-        return out
+    def _by_name(self, value, what, label):
+        """"{"罗晓": …}" with people as keys; anything else is explained."""
+        if not isinstance(value, dict):
+            raise AgentError(f'{what} 应为对象，例如 {{"人物": {label}}}：{value!r}。')
+        return value.items()
 
-    def _staging(self, doc, spec, speaker, present, background, *, audio_rows=None, project_id=None):
-        """Actions and background for one line, given who is on stage. Returns (roles, bg, background, sound)."""
-        actions, bg = [], 0
-        if spec.get('background') not in (None, ''):
-            bg = self._background(doc, spec['background'])
-            if bg == -2 or bg > 0 and bg != background:
-                if bg != -2:
-                    present.clear()  # a new background clears the cast, as in the game
-                background = bg if bg > 0 else background
-        exits = self._persons(doc, spec['exit'], speaker) if spec.get('exit') else []
-        enter = spec.get('enter')
-        if enter not in (None, False, '', 0) and speaker >= 0:
-            axis = self._axis(enter)
-            # Someone already standing there stays put: re-entering would restart their entrance.
-            if present.get(speaker, 0) != axis or speaker not in present:
-                actions.append([speaker, 1002, 1, axis, 0])
-            present[speaker] = axis
-        if spec.get('expression') not in (None, '') and speaker >= 0:
-            actions.append([speaker, 3000, self._expression(doc, speaker, spec['expression'])])
-        for person, value in (spec.get('expressions') or {}).items() if isinstance(spec.get('expressions'), dict) else ():
-            actions.append([self._speaker(doc, person), 3000, self._expression(doc, self._speaker(doc, person), value)])
-        if spec.get('actions'):
-            actions += self._raw_actions(doc, spec['actions'])
-        for person in exits:
-            if person in present or any(a[0] == person for a in actions):
-                actions.append([person, 2002, 0])
-        # Lines with actions only run those: the game no longer brings the speaker in by itself.
-        if actions and speaker >= 0 and speaker not in present and not any(a[0] == speaker for a in actions):
-            actions.insert(0, [speaker, 1001])
-        row = {'content': spec.get('text') or ' ', 'roleIds': [speaker], 'roles': actions, 'bg': bg}
-        self._stage_row(doc, {**row, 'bg': 0}, present, background)
-        sound = None
-        if spec.get('sound') not in (None, '', [], 0):
-            rows = audio_rows if audio_rows is not None else self._audio_rows(project_id)
-            sound = [self._audio(rows, v, 'sound') for v in (spec['sound'] if isinstance(spec['sound'], list) else [spec['sound']])]
-        return actions, bg, background, sound
+    def _named(self, pid, table, value, label):
+        """A record by its number or its name."""
+        import bench_api
+        rows, text = self._rows(pid, table), str(value).strip()
+        if is_number(value) and str(int(value)) in rows:
+            return int(value)
+        hits = [k for k, r in rows.items() if bench_api.label(r) == text]
+        if len(hits) == 1:
+            return int(hits[0])
+        if hits:
+            raise AgentError(f'{label}“{value}”有多个同名内容，请写编号：{SEVERAL(hits[:6])}。')
+        raise AgentError(f'{label}“{value}”不存在。' + (near(text, map(bench_api.label, rows.values()), 4) or '请写编号。'))
+
+    def _place(self, pid, value):
+        return 0 if value in NOTHING or value == '0' else self._named(pid, 'MapCfg', value, '地点')
+
+    def _event_id(self, doc, value, label='事件'):
+        """An event of the mod or of the original by number or title."""
+        text, native = str(value).strip(), self.store.catalog_rows('EvtCfg')
+        if is_number(value) and (str(int(value)) in doc['events'] or str(int(value)) in native):
+            return int(value)
+        for rows in (doc['events'], native):
+            hits = [k for k, r in rows.items() if isinstance(r, dict) and (r.get('title') or '') == text]
+            if len(hits) == 1:
+                return int(hits[0])
+            if hits:
+                raise AgentError(f'名为“{text}”的事件有多个，请用编号：{SEVERAL(hits[:10])}。')
+        raise AgentError(f'找不到{label}“{value}”。' + (near(text, (r.get('title') for r in doc['events'].values()), 4) or '可用 find 查找。'))
+
+    def _event_row(self, doc, ident):
+        row = doc['events'].get(str(ident))
+        if not row:
+            raise AgentError(f'事件 {ident} 是原版事件，模组中没有它的副本。请先用 adopt_original 放进模组。' if str(ident) in self.store.catalog_rows('EvtCfg') else f'找不到事件 {ident}。可用 find 查找。')
+        return row
+
+    def _line(self, doc, value):
+        ident = number(value, '对话编号')
+        if str(ident) not in doc['talks']:
+            raise AgentError(f'找不到对话 {ident}。编号可能已经变化，请用 get_event 重新读取。')
+        return ident
+
+    # ── pictures and sounds by name ──
+    def _axis(self, value):
+        found = AXES.get(str(value).strip().casefold()) or (int(value) if is_number(value) else None)
+        if found not in (1, 2, 3):
+            raise AgentError(f'登场位置无效：{value!r}。可写“左”“中”“右”。')
+        return found
+
+    def _drawn(self, person):
+        """The expressions the game's own figure of a person has. Known once the editor has read it from the game files."""
+        from storage_paths import game_cache
+        found, folder = None, game_cache(Path(self.store.game)) / 'native-portrait-status'
+        for path in [p for name in (str(person), *(['0-female'] if person == PROTAGONIST else [])) for p in folder.glob(name + '-[01]-?.json')]:
+            status = server.read_json(path, {})
+            if isinstance(status.get('faces'), list):
+                found = (found or {0}) | set(status['faces']) - set(status.get('sameAsDefault') or [])
+        return found
+
+    def _faces(self, doc, person):
+        """{number: name} of the expressions this person has, and whether that is known for certain."""
+        cache = doc.setdefault('_faces', {})
+        if person not in cache:
+            own, row = {}, doc.get('persons', {}).get(str(person)) or {}
+            for key, face in doc.get('faces', {}).items():
+                if str(key).isdigit() and int(key) // 1000 == person and isinstance(face, dict):
+                    own[int(key) % 100] = own.get(int(key) % 100) or face.get('name') or ''
+            name = lambda n: own.get(n) or (FACES[n] if n < len(FACES) else f'表情 {n}')
+            drawn = self._drawn(person) if any(row.get(k) for k in ('l2d', 'l2d2')) or str(person) in self.store.catalog_rows('PersonCfg') else set()
+            cache[person] = ({n: name(n) for n in sorted({0, *own, *(range(len(FACES)) if drawn is None else drawn)})}, drawn is not None)
+        return cache[person]
+
+    def _expression(self, doc, person, value):
+        has, certain = self._faces(doc, person)
+        if is_number(value):
+            found = number(value, '表情编号', 0, 99)
+        else:
+            text = str(value or '').strip()
+            found = next((n for n, name in sorted(has.items()) if name == text), None)
+            if found is None and text in FACES:
+                found = FACES.index(text)
+            if found is None:
+                raise AgentError(f'找不到表情“{text}”。' + near(text, has.values()) + '可用 list_assets(kind="expressions", person=…) 查看。')
+        if certain and found not in has:
+            raise AgentError(f'{self._person_name(doc, person)}没有表情“{value}”。已有：{SEVERAL(has[n] for n in sorted(has))}。')
+        return found
+
+    def _sounds(self, pid):
+        return {k: r for k, r in self._rows(pid, 'AudioCfg').items() if k.isdigit()}
+
+    def _audio(self, rows, value, kind):
+        """Music (AudioCfg type 1) or a sound effect (type 2), by number or name. The game plays nothing else on a line."""
+        wanted, label = (1, '背景音乐') if kind == 'music' else (2, '音效')
+        help_text = f'可用 list_assets(kind="{"music" if kind == "music" else "sounds"}") 查看。'
+        if is_number(value):
+            row = rows.get(str(int(value)))
+            if row is None:
+                raise AgentError(f'找不到{label} {value}。{help_text}')
+            if row.get('type', 1) != wanted:
+                raise AgentError(f'声音 {value} 不是{label}，不能用在这里。{help_text}')
+            return int(value)
+        import asset_labels
+        text = str(value or '').strip()
+        found = [k for k, r in rows.items() if r.get('type', 1) == wanted and text in (r.get('name'), asset_labels.asset_name(r, 'audio'))]
+        found = found or [k for k, r in rows.items() if r.get('type', 1) == wanted and text and text.casefold() in str(r.get('url') or '').casefold()]
+        if len(found) == 1 or found and all(rows[m].get('url') == rows[found[0]].get('url') for m in found):
+            return int(found[0])
+        if found:
+            raise AgentError(f'名为“{text}”的{label}有多个，请用编号：' + SEVERAL(found[:10]))
+        raise AgentError(f'找不到{label}“{text}”。{help_text}')
 
     def _music(self, rows, value):
-        """{"name"|"id", "loop", "volume"} or a bare name/id."""
+        """{"name"|"id", "loop", "volume"} or a bare name or number."""
         spec = value if isinstance(value, dict) else {'id': value}
-        target = spec.get('id', spec.get('name'))
         volume = spec.get('volume', 1)
         if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0 <= volume <= 1:
             raise AgentError('音量应在 0 到 1 之间。')
-        return {'audioId': self._audio(rows, target, 'music'), 'loop': bool(spec.get('loop', True)), 'volume': volume}
+        return {'audioId': self._audio(rows, spec.get('id', spec.get('name')), 'music'), 'loop': bool(spec.get('loop', True)), 'volume': volume}
 
-    def _line_view(self, doc, tid):
-        row = doc['talks'].get(str(tid), {})
-        speaker = (_ids(row.get('roleIds')) or [NARRATOR])[0]
-        view = {'id': int(tid), 'speaker': self._person_name(doc, speaker), 'speakerId': speaker, 'text': row.get('content') or ''}
-        if row.get('roleName'):
-            view['displayName'] = row['roleName']
-        options = []
-        for oid in _ids(row.get('option')):
-            option = doc.get('options', {}).get(str(oid), {})
-            options.append({'id': oid, 'text': option.get('content') or '', 'goto': _ids(option.get('talkId')),
-                            **({'condition': option['precondition']} if option.get('precondition') else {}),
-                            **({'effect': option['effect']} if option.get('effect') else {})})
-        if options:
-            view['options'] = options
-        nxt = _ids(row.get('nextTalk'))
-        if nxt:
-            view['next'] = nxt
-        if row.get('check'):
-            view['check'] = row['check']
-            view['nextIfFailed'] = _ids(row.get('nextTalk2'))
-        if row.get('effect'):
-            view['effect'] = row['effect']
-        bg = row.get('bg') or 0
-        if bg:
-            import asset_labels
-            view['background'] = {'id': bg, 'name': asset_labels.asset_name(doc.get('backgrounds', {}).get(str(bg), {}), 'background') if bg > 0 else '保留人物的黑场' if bg == -2 else '黑场'}
-        if row.get('roles'):
-            view['stage'] = self._describe_actions(doc, row['roles'])
-        screen = row.get('screenEffect') or []
-        if screen and int(screen[0]) == 4015 and len(screen) > 1:
-            view['cg'] = {'id': screen[1], 'name': (doc.get('cgs', {}).get(str(screen[1])) or {}).get('name')}
-        elif screen and int(screen[0]) == 4017:
-            view['cg'] = 'end'
-        cues = doc.get('audioCues') or {}
-        if cues.get('sfx', {}).get(str(tid)):
-            view['sound'] = [c.get('audioId') for c in cues['sfx'][str(tid)]]
-        music = next((g for g in cues.get('bgm', []) if int(tid) in [int(i) for i in g.get('talkIds', [])]), None)
-        if music and int(music['talkIds'][0]) == int(tid):
-            view['musicStarts'] = music.get('audioId')
-        return view
+    def _background(self, doc, value):
+        """A background by number, name or file name; 0 keeps the present one, -1 is black, -2 black with everybody staying."""
+        import asset_labels
+        text, rows = str(value or 0).strip(), doc.get('backgrounds', {})
+        if text in ('黑屏', '-1', '黑屏保留人物', '-2', '0'):
+            return {'黑屏': -1, '黑屏保留人物': -2}.get(text) or int(text)
+        if is_number(value):
+            if str(int(value)) in rows:
+                return int(value)
+            raise AgentError(f'找不到背景 {value}。可用 list_assets(kind="backgrounds") 查看。')
+        word = text.casefold()
+        found = [k for k, r in rows.items() if word == asset_labels.asset_name(r, 'background').casefold()] or [k for k, r in rows.items() if word in str((r or {}).get('url') or '').casefold()]
+        if len(found) == 1:
+            return int(found[0])
+        raise AgentError(f'背景“{value}”匹配多个，请用编号：' + SEVERAL(found[:10]) if found else f'找不到背景“{value}”。可用 list_assets(kind="backgrounds") 查看。')
 
-    def _describe_actions(self, doc, actions):
-        out = []
-        for action in actions or []:
-            if not isinstance(action, list) or len(action) < 2:
-                continue
-            person, code = action[0], int(action[1])
-            text = f'{self._person_name(doc, person)} {ACTION_NAMES.get(code, "动作 " + str(code))}'
-            if code in ENTRY and len(action) > 3:
-                text += f'（{AXIS_NAMES.get(int(action[3]), action[3])}）'
-            elif code == 3000 and len(action) > 2:
-                face = int(action[2])
-                text += f'：{FACES[face] if 0 <= face < len(FACES) else face}'
-            out.append({'text': text, 'raw': action})
+    def _cg(self, doc, value):
+        """A CG shown from this line on (4015), 'end' to close it (4017), or nothing."""
+        if value in ('end', '结束', '关闭'):
+            return [4017]
+        if value in NOTHING:
+            return []
+        rows = doc.get('cgs', {})
+        found = [str(int(value))] if is_number(value) and str(int(value)) in rows else [k for k, r in rows.items() if (r or {}).get('name') == str(value).strip()]
+        if len(found) != 1:
+            raise AgentError(f'名为“{value}”的 CG 有多个，请用编号：{SEVERAL(found[:10])}。' if found else f'找不到 CG“{value}”。可用 list_assets(kind="cgs") 查看。')
+        return [4015, int(found[0])]
+
+    def _screen(self, doc, pid, given):
+        given = given if isinstance(given, dict) else {'effect': given}
+        base = SCREEN.get(str(given.get('effect')))
+        if not base:
+            raise AgentError(f'screen 可写：{SEVERAL(SCREEN)}。')
+        value = given.get('value')
+        if value is None:
+            return list(base)
+        return [base[0], self._named(pid, 'ItemCfg', value, '物品') if base[0] == 4004 else self._background(doc, value) if base[0] == 4018 else value]
+
+    def _side(self, pid, name):
+        import bench_api
+        return bench_api._side(self.store, self.store.project(pid), name, server)
+
+    def _outfit(self, pid, person, value):
+        if is_number(value):
+            return int(value)
+        slots = (self._side(pid, 'PersonOutfitCfg').get(str(person)) or {}).get('slots') or {}
+        found = next((int(k) for k, v in slots.items() if (v or {}).get('name') == value), None)
+        if found is None:
+            raise AgentError(f'该人物没有名为“{value}”的服装。已有：{SEVERAL((v or {}).get("name", k) for k, v in slots.items()) or "默认服装"}。')
+        return found
+
+    # ── who stands on the stage ──
+    def _stage_row(self, doc, row, present, background):
+        """Follow one line the way the game's NewTalkView does: another background clears the cast (except -2), a line
+        without movements brings its speakers in, entrances and exits change the cast."""
+        if not str(row.get('content') or '').strip():
+            return background  # the game skips empty lines entirely
+        bg = int(row['bg']) if is_number(row.get('bg')) else 0
+        if bg in (-1, -2) or bg > 0 and bg != background and str(bg) in doc.get('backgrounds', {}):
+            if bg != -2:
+                present.clear()
+            background = bg if bg > 0 else background
+        actions = acts(row)
+        if not actions:
+            for person in ids(row.get('roleIds')):
+                if person >= 0:
+                    present.setdefault(person, None)
+        for action in actions:
+            person, code = action[0], action[1]
+            if code in ENTRY:
+                present[person] = int(action[3]) if len(action) > 3 and is_number(action[3]) else present.get(person)
+            elif code in EXIT:
+                present.pop(person, None)
+            elif isinstance(code, (int, float)) and code >= 3000:
+                present.setdefault(person, None)
+        return background
+
+    def _stage_before(self, doc, event, line, including=False):
+        """(who is on stage and where, the background) when this line starts, on a way from the beginning of the event."""
+        present, background = {}, 0
+        starts = ids((doc['events'].get(str(event)) or {}).get('talkId')) if event else []
+        if line is None or not starts:
+            return present, background
+        parent, queue = dict.fromkeys(starts), list(starts)
+        while queue and line not in parent:
+            at = queue.pop(0)
+            for target in self._following(doc, at):
+                if target not in parent:
+                    parent[target] = at
+                    queue.append(target)
+        path, at = [], line if line in parent else None
+        while at is not None:
+            path.append(at)
+            at = parent[at]
+        for tid in reversed(path if including else path[1:]):
+            background = self._stage_row(doc, doc['talks'].get(str(tid), {}), present, background)
+        return present, background
+
+    def _stand(self, doc, first, wanted, stage=None):
+        """Bring people on stage where the lines leave it open: whoever speaks, the protagonist beside them, people on the
+        left looking to the right, and whoever the narrator describes in the light. Only the lines in `wanted` change."""
+        speaks = any(speaker_of(doc['talks'][str(t)]) == PROTAGONIST for t in wanted)
+        nicknames = {int(k): [n for n in [r.get('name'), *(r.get('nicknames') or [])] if n] for k, r in doc['persons'].items() if str(k).isdigit()}
+        waiting, seen = [(first, *(stage or ({}, 0)))], set()
+        while waiting:
+            tid, here, background = waiting.pop()
+            here = dict(here)
+            while tid in wanted and tid not in seen:
+                seen.add(tid)
+                row = doc['talks'][str(tid)]
+                roles, who, bg = [list(a) for a in acts(row)], speaker_of(row), row.get('bg') or 0
+                if bg == -1 or bg > 0 and bg != background:
+                    here = {}
+                background = bg if bg > 0 else background
+                here.update({a[0]: (a[3] if len(a) > 3 else 1) for a in roles if a[1] in ENTRY})
+                missing = [who] if who >= 0 and who not in here else []
+                if speaks and PROTAGONIST not in here and PROTAGONIST not in missing and (here or missing):
+                    missing.append(PROTAGONIST)
+                for person in sorted(missing, key=lambda p: p != PROTAGONIST):
+                    free = [axis for axis in ((1, 3, 2) if person == PROTAGONIST else (2, 3, 1)) if axis not in here.values()]
+                    here[person] = (free or [3])[0]
+                    roles.insert(0, [person, 1002, 1, here[person], 0])
+                turned = {a[0] for a in roles if a[1] in (3005, 3007)}
+                for a in [a for a in roles if a[1] in ENTRY and (a[3] if len(a) > 3 else 1) == 1 and a[0] not in turned]:
+                    roles.insert(roles.index(a) + 1, [a[0], 3007, 0])
+                if roles != (row.get('roles') or []):
+                    row['roles'] = roles
+                if who < 0 and not row.get('highlights'):
+                    text = str(row.get('content') or '')
+                    row['highlights'] = [p for p in here if any(n in text for n in nicknames.get(p, [])) or p == PROTAGONIST and '你' in text]
+                for a in roles:
+                    if a[1] in EXIT:
+                        here.pop(a[0], None)
+                on = next(iter(ids(row.get('nextTalk'))), None)
+                waiting += [(t, here, background) for t in self._following(doc, tid) if t != on]
+                tid = on
+
+    def _movements(self, doc, pid, spec, who, present, background):
+        """(movements, background of this line, background from here on) of one line, given who is on stage."""
+        roles, bg = [], 0
+        if spec.get('background') not in (None, ''):
+            bg = self._background(doc, spec['background'])
+            if bg in (-1, -2) or bg > 0 and bg != background:
+                if bg != -2:
+                    present.clear()
+                background = bg if bg > 0 else background
+        for person, side in [(self._speaker(doc, p), side) for p, side in (self._by_name(spec['cast'], 'cast', '"左"') if spec.get('cast') else ())] + ([(who, spec['enter'])] if spec.get('enter') not in (None, False, '', 0) and who >= 0 else []):
+            axis = self._axis(side)
+            if present.get(person) != axis:  # someone who already stands there stays: entering again would restart the entrance
+                roles = [a for a in roles if a[0] != person] + [[person, 1002, 1, axis, 0]]
+            present[person] = axis
+        if spec.get('expression') not in (None, '') and who >= 0:
+            roles.append([who, 3000, self._expression(doc, who, spec['expression'])])
+        for name, value in self._by_name(spec['expressions'], 'expressions', '"高兴"') if spec.get('expressions') else ():
+            person = self._speaker(doc, name)
+            roles.append([person, 3000, self._expression(doc, person, value)])
+        for name, value in self._by_name(spec['outfit'], 'outfit', '"校服"') if spec.get('outfit') else ():
+            person = self._speaker(doc, name)
+            roles.append([person, 3006, self._outfit(pid, person, value)])
+        if spec.get('actions'):
+            roles += self._raw_actions(doc, spec['actions'])
+        for person in self._people(doc, spec['exit'], who) if spec.get('exit') else []:
+            if person in present or person == who or any(a[0] == person for a in roles):
+                roles.append([person, 2002, 0])
+        self._stage_row(doc, {'content': ' .', 'roleIds': [who], 'roles': roles}, present, background)
+        return roles, bg, background
+
+    def _raw_actions(self, doc, value):
+        if not isinstance(value, list) or not all(isinstance(a, list) and len(a) >= 2 for a in value):
+            raise AgentError('actions 应为动作数组的列表，如 [["小雅", 3001, 1, 0, 1]]（人物、动作编号、参数）。')
+        for action in value:
+            if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in action[1:]):
+                raise AgentError(f'动作参数应为数字：{action!r}')
+        return [[self._speaker(doc, a[0]), *a[1:]] for a in value]
+
+    # ── the way through an event ──
+    @staticmethod
+    def _following(doc, tid):
+        """Where a line can lead: on, to its failed side, through its options."""
+        row, out = doc['talks'].get(str(tid)) or {}, []
+        out += [*ids(row.get('nextTalk')), *ids(row.get('nextTalk2'))]
+        for option in choices(row):
+            found = doc.get('options', {}).get(str(option)) or {}
+            out += [*ids(found.get('talkId')), *ids(found.get('talkId2'))]
         return out
 
     def _walk(self, doc, starts):
@@ -387,861 +622,164 @@ class Studio:
                 continue
             seen.add(tid)
             order.append(tid)
-            row = doc['talks'][str(tid)]
-            nxt = [*_ids(row.get('nextTalk')), *_ids(row.get('nextTalk2'))]
-            for oid in _ids(row.get('option')):
-                option = doc.get('options', {}).get(str(oid), {})
-                nxt += [*_ids(option.get('talkId')), *_ids(option.get('talkId2'))]
-            stack.extend(reversed(nxt))
+            stack.extend(reversed(self._following(doc, tid)))
         return order
 
-    def _event_row(self, doc, event_id):
-        row = doc.get('events', {}).get(str(event_id))
-        if not row:
-            raise AgentError(f'找不到事件 {event_id}。可用 events 查看。')
-        return row
+    def _chain(self, doc, event):
+        row = self._event_row(doc, event)
+        starts = [*ids(row.get('talkId')), *[t for o in ids(row.get('options')) for t in ids((doc['options'].get(str(o)) or {}).get('talkId'))]]
+        return self._walk(doc, starts)
 
-    def _is_local(self, doc, key, ident):
-        return str(ident) in {str(v) for v in doc.get('localIds', {}).get(key, [])}
+    # ── new numbers ──
+    def _new_event_id(self, draft):
+        registry, doc = self._call(self.store.record_ids.public, draft.id), draft.doc
+        used = {int(v) for values in registry.get('tables', {}).values() for v in values if str(v).isdigit()} | {int(v) for v in registry.get('reservedIds', []) if str(v).isdigit()}
+        used |= {int(k) for k in doc['events'] if str(k).isdigit()} | doc['_busy']['events'] | {int(k) // 1000 for k in doc['talks'] if str(k).isdigit()}
+        while True:
+            found = random.randint(1000000, 1999999)
+            if found not in used:
+                return found
 
-    # ---------- reads ----------
-    def _project_rows(self):
-        return [project.public() for project in self._call(self.store.project_list)]
+    def _free(self, doc, key, block, count):
+        """Numbers for new lines (block*1000+n) or options (block*100+n), clear of everything written, deleted or being typed."""
+        factor = {'talks': 1000, 'options': 100}[key]
+        taken = {int(k) for k in doc.get(key, {}) if str(k).isdigit()} | {int(v) for v in doc.get('catalogIds', {}).get(key, []) if str(v).isdigit()} | {int(v) for v in doc.get('deletedIds', [])} | doc['_busy'].get(key, set())
+        free = [block * factor + n for n in range(1, factor) if block * factor + n not in taken]
+        if len(free) < count:
+            raise AgentError(f'事件 {block} 下的{"对话" if key == "talks" else "选项"}编号不足（每个事件最多 {factor - 1} 个），请拆成多个事件。')
+        return free[:count]
 
-    def mods(self):
-        return [{'id': r.get('id'), 'name': r.get('name'), 'readOnly': bool(r.get('readOnly')), 'source': r.get('source')}
-                for r in self._project_rows()]
+    # ── writing lines ──
+    def _check_lines(self, lines, where='lines'):
+        """Unknown words are refused before anything is built: skipping them would lose what somebody has written."""
+        if not isinstance(lines, list) or not lines:
+            raise AgentError(f'{where} 应为数组，至少包含一句对话，例如 [{{"speaker": "旁白", "text": "……"}}]。')
+        for n, spec in enumerate(lines, 1):
+            if not isinstance(spec, dict):
+                raise AgentError(f'{where} 第 {n} 句应为对象，例如 {{"speaker": "旁白", "text": "……"}}。')
+            if 'display_name' in spec:
+                spec.setdefault('displayName', spec.pop('display_name'))
+            wrong = sorted(set(spec) - LINE_KEYS)
+            if wrong:
+                hint = {'check': '句子上的成功判定在写入后用 edit_line 的 check 与 next_if_failed 设置。', 'condition': '条件写在选项上，或在写入后用 edit_line 的 check 设置。'}.get(wrong[0])
+                raise AgentError(f'{where} 第 {n} 句有无法识别的内容“{SEVERAL(wrong)}”。' + (hint or near(wrong[0], LINE_KEYS, 1, .3)) + f'可用：{SEVERAL(sorted(LINE_KEYS))}。')
+            if not isinstance(spec.get('text', ''), str):
+                raise AgentError(f'{where} 第 {n} 句的 text 应为文字：{spec["text"]!r}。')
+            if not spec.get('text', '').strip() and not any(spec.get(k) for k in ('cg', 'screen', 'options')):
+                raise AgentError(f'{where} 第 {n} 句没有文字。')
+            if spec.get('options') is not None and not isinstance(spec['options'], list):
+                raise AgentError(f'{where} 第 {n} 句的 options 应为数组，例如 [{{"text": "好"}}]。')
+            for option in spec.get('options') or []:
+                self._check_option(option)
 
-    def summary(self, mod):
-        project, doc = self._load(mod)
-        local = doc.get('localIds', {})
-        return {'mod': {'id': project['id'], 'name': project.get('name'), 'readOnly': bool(project.get('readOnly'))},
-                'revision': doc.get('revision'),
-                'ownCounts': {key: len(value) for key, value in local.items() if value},
-                'warnings': doc.get('warnings', [])}
+    def _check_option(self, option, keys=OPTION_KEYS):
+        if not isinstance(option, dict) or not str(option.get('text') or '').strip():
+            raise AgentError('每个选项应为对象，并写明 text（选项文字）。')
+        wrong = sorted(set(option) - keys)
+        if wrong:
+            raise AgentError(f'选项有无法识别的内容“{SEVERAL(wrong)}”。可用：{SEVERAL(sorted(keys))}。')
+        if option.get('fail_lines') and not option.get('check'):
+            raise AgentError(f'选项“{option["text"][:12]}”写了 fail_lines，但没有写 check（成功判定）。')
+        for part in ('lines', 'fail_lines'):
+            if option.get(part):
+                self._check_lines(option[part], f'选项“{option["text"][:12]}”的 {part}')
 
-    def events(self, mod, query=None, include_original=False, limit=50, offset=0):
-        _project, doc = self._load(mod)
-        rows = []
-        for key, row in doc.get('events', {}).items():
-            local = self._is_local(doc, 'events', key)
-            if not include_original and not local:
-                continue
-            first = next(iter(_ids(row.get('talkId'))), None)
-            first_text = (doc['talks'].get(str(first), {}).get('content') or '') if first else ''
-            item = {'id': int(key), 'title': row.get('title') or '', 'type': row.get('type'), 'npc': row.get('npc'),
-                    'mapId': row.get('mapId'), 'firstLine': first_text[:60], 'own': local}
-            if query and not any(str(query).casefold() in str(v).casefold() for v in (key, item['title'], first_text)):
-                continue
-            rows.append(item)
-        rows.sort(key=lambda r: r['id'])
-        return {'total': len(rows), 'offset': offset, 'events': rows[offset:offset + limit]}
-
-    def event(self, mod, event_id):
-        _project, doc = self._load(mod)
-        event_id = _int(event_id, '事件编号')
-        row = self._event_row(doc, event_id)
-        starts = [*_ids(row.get('talkId'))]
-        for oid in _ids(row.get('options')):
-            option = doc.get('options', {}).get(str(oid), {})
-            starts += _ids(option.get('talkId'))
-        lines = [self._line_view(doc, tid) for tid in self._walk(doc, starts)]
-        fields = {k: row.get(k) for k in ('title', 'type', 'npc', 'mapId', 'rate', 'maxcount', 'condition', 'effect') if k in row}
-        return {'id': event_id, **fields, 'own': self._is_local(doc, 'events', event_id),
-                'npcName': self._person_name(doc, row['npc']) if row.get('npc') else None, 'lines': lines}
-
-    def line(self, mod, talk_id):
-        _project, doc = self._load(mod)
-        talk_id = _int(talk_id, '对话编号')
-        if str(talk_id) not in doc['talks']:
-            raise AgentError(f'找不到对话 {talk_id}。')
-        owners = doc.get('talkOwners', {}).get(str(talk_id), [])
-        return {**self._line_view(doc, talk_id), 'events': owners, 'own': self._is_local(doc, 'talks', talk_id),
-                'raw': doc['talks'][str(talk_id)]}
-
-    def search(self, mod, text, include_original=False, limit=50):
-        _project, doc = self._load(mod)
-        needle = str(text or '').casefold()
-        if not needle:
-            raise AgentError('请提供要搜索的文字。')
-        found = []
-        for key, row in doc['talks'].items():
-            if not include_original and not self._is_local(doc, 'talks', key):
-                continue
-            if needle in str(row.get('content') or '').casefold():
-                found.append({**self._line_view(doc, key), 'events': doc.get('talkOwners', {}).get(key, [])})
-                if len(found) >= limit:
-                    break
-        return {'count': len(found), 'lines': found}
-
-    def persons(self, mod, query=None, limit=100):
-        _project, doc = self._load(mod)
-        rows = [{'id': int(k), 'name': r.get('name') or '', 'own': self._is_local(doc, 'persons', k)}
-                for k, r in doc.get('persons', {}).items() if str(k).lstrip('-').isdigit()]
-        if query:
-            rows = [r for r in rows if str(query).casefold() in r['name'].casefold() or str(query) == str(r['id'])]
-        rows.sort(key=lambda r: r['id'])
-        return {'total': len(rows), 'persons': rows[:limit], 'special': {'旁白': NARRATOR, '主角': PROTAGONIST}}
-
-    def commands(self, mod, kind='condition', query=None, limit=60):
-        """Condition/effect templates the editor knows, to compose event conditions and effects."""
-        project = self._project(mod)
-        if kind not in ('condition', 'effect'):
-            raise AgentError('kind 只能是 condition 或 effect。')
-        catalog = self._call(self.store.command_catalog, project['id'])
-        catalog = catalog.get('commands', catalog)
-        rows = []
-        for row in catalog.get(kind, []):
-            if not isinstance(row, dict):
-                continue
-            item = {'label': row.get('label'), 'template': row.get('template'), 'category': row.get('category'),
-                    'description': row.get('description'),
-                    'parameters': [{k: p.get(k) for k in ('index', 'label', 'type', 'range', 'min', 'max', 'options') if k in p} for p in row.get('parameters', []) if isinstance(p, dict)]}
-            if query and not any(str(query).casefold() in str(v or '').casefold() for v in (item['label'], item['category'], item['description'])):
-                continue
-            rows.append(item)
-        return {'kind': kind, 'total': len(rows), 'commands': rows[:limit]}
-
-    def table(self, mod, name, ids=None, query=None, own_only=True, limit=50):
-        project = self._project(mod)
-        data = self._call(self.store.table, project['id'], name)
-        rows = data.get('rows', {})
-        local = {str(v) for v in data.get('localIds', [])}
-        keys = [str(i) for i in ids] if ids else [k for k in rows if not own_only or k in local]
-        out = []
-        for key in keys:
-            row = rows.get(key)
-            if row is None:
-                continue
-            if query and str(query).casefold() not in str(row).casefold():
-                continue
-            out.append(row)
-            if len(out) >= limit:
-                break
-        return {'table': data.get('name', name), 'revision': data.get('revision'), 'total': len(keys), 'rows': out,
-                'fields': [f.get('name') for f in data.get('schema', {}).get('fields', []) if isinstance(f, dict)]}
-
-    # ---------- writes ----------
-    def _new_event_id(self, project, doc):
-        registry = self._call(self.store.record_ids.public, project['id'])
-        used = {int(v) for values in registry.get('tables', {}).values() for v in values if str(v).isdigit()}
-        used |= {int(v) for v in registry.get('reservedIds', []) if str(v).isdigit()}
-        used |= {int(k) for k in doc.get('events', {}) if str(k).isdigit()}
-        rng = random.Random()
-        for _ in range(20000):
-            candidate = rng.randint(1000000, 1999999)
-            if candidate not in used:
-                return candidate
-        raise AgentError('找不到可用的事件编号。')
-
-    def _free_ids(self, doc, table, block, factor, count):
-        taken = {int(k) for k in doc.get(table, {}) if str(k).isdigit()}
-        taken |= {int(v) for v in doc.get('catalogIds', {}).get(table, []) if str(v).isdigit()}
-        taken |= {int(v) for v in doc.get('deletedIds', []) if str(v).isdigit()}
-        found, n = [], 0
-        while len(found) < count:
-            n += 1
-            if n >= factor:
-                raise AgentError(f'事件 {block} 下的{"对话" if table == "talks" else "选项"}编号已用尽（每个事件最多 {factor - 1} 个）。')
-            ident = block * factor + n
-            if ident not in taken:
-                found.append(ident)
-        return found
-
-    def _build_lines(self, doc, event_id, specs, then=None, stage=None, project_id=None):
-        """Turn line specs into talk (and option) rows chained in order.
-
-        Returns (first id, rows, options, order, cues): cues holds the lines' sound effects and music starts."""
-        if not isinstance(specs, list) or not specs:
-            raise AgentError('lines 需要至少一句对话。')
-        flat = self._flatten(specs)
-        # Numbers follow reading order (a line, then its branches, then the next line), as the editor numbers them.
-        numbers = dict(zip(map(id, flat), self._free_ids(doc, 'talks', event_id, 1000, len(flat))))
-        options_needed = sum(len(s.get('options') or []) for s in flat if isinstance(s, dict))
-        option_ids = self._free_ids(doc, 'options', event_id, 100, options_needed) if options_needed else []
-        talks, options, cues = {}, {}, {'sfx': {}, 'music': {}}
-        order = [numbers[id(spec)] for spec in flat]
-        needs_audio = any(isinstance(s, dict) and (s.get('sound') or s.get('music')) for s in flat)
-        audio_rows = self._audio_rows(project_id) if needs_audio and project_id else {}
-
-        def chain(items, continuation, present, background):
-            ids_here = [numbers[id(spec)] for spec in items]
-            for index, (spec, tid) in enumerate(zip(items, ids_here)):
-                if not isinstance(spec, dict) or not isinstance(spec.get('text', ''), str):
-                    raise AgentError('每句对话应为 {"speaker": 人物, "text": 文字}。')
-                after = ids_here[index + 1] if index + 1 < len(ids_here) else continuation
-                row = server.inert_talk(tid, [after] if after else [])
-                speaker = self._speaker(doc, spec.get('speaker'))
-                row.update(content=spec.get('text', ''), roleIds=[speaker])
-                if spec.get('displayName'):
-                    row['roleName'] = str(spec['displayName'])
-                actions, bg, background, sound = self._staging(doc, spec, speaker, present, background, audio_rows=audio_rows)
-                row['roles'] = actions
-                if bg:
-                    row['bg'] = bg
-                if sound:
-                    cues['sfx'][str(tid)] = [{'audioId': a, 'volume': 1} for a in sound]
-                if spec.get('music') not in (None, ''):
-                    cues['music'][tid] = self._music(audio_rows, spec['music'])
-                talks[str(tid)] = row
-                branches = spec.get('options') or []
-                if branches:
-                    row['nextTalk'] = []
-                    rejoin = after if spec.get('rejoin', True) else None
-                    for option in branches:
-                        if not isinstance(option, dict) or not str(option.get('text', '')).strip():
-                            raise AgentError('每个选项需要 text（选项文字），可选 lines（选择后的对话）。')
-                        oid = option_ids.pop(0)
-                        target = chain(option['lines'], rejoin, dict(present), background) if option.get('lines') else rejoin
-                        options[str(oid)] = {'id': oid, 'content': option['text'], 'talkId': [target] if target else [],
-                                             'talkId2': [], 'effect': option.get('effect', []), 'effect2': [], 'check': [],
-                                             'precondition': option.get('condition', [])}
-                        row['option'].append(oid)
-            return ids_here[0] if ids_here else continuation
-
-        present, background = stage if stage else ({}, 0)
-        first = chain(specs, then, dict(present), background)
-        return first, talks, options, order, cues
-
-    def _apply_cues(self, doc, order, cues):
-        """Record sound effects, and music ranges running from each music line to the next one."""
-        audio = doc.setdefault('audioCues', {'version': 1, 'sfx': {}, 'bgm': []})
-        audio.setdefault('sfx', {}); audio.setdefault('bgm', [])
-        audio['sfx'].update(cues['sfx'])
-        starts = [i for i, tid in enumerate(order) if tid in cues['music']]
-        for n, index in enumerate(starts):
-            stop = starts[n + 1] if n + 1 < len(starts) else len(order)
-            music = cues['music'][order[index]]
-            audio['bgm'].append({'id': 'ai-' + uuid.uuid4().hex[:16], **music, 'talkIds': order[index:stop]})
-
-    def _flatten(self, specs):
+    def _flat(self, specs):
+        """Every line in reading order: a line, then what its options lead to, then the next one."""
         out = []
         for spec in specs or []:
             out.append(spec)
-            for option in (spec.get('options') or []) if isinstance(spec, dict) else []:
-                out += self._flatten(option.get('lines') if isinstance(option, dict) else [])
+            for option in spec.get('options') or []:
+                out += [*self._flat(option.get('lines')), *self._flat(option.get('fail_lines'))]
         return out
 
-    def _snapshot(self, doc):
-        return copy.deepcopy({**{k: doc.get(k) for k in server.TABLES if k != 'talks'}, 'audioCues': doc.get('audioCues')})
+    def _write(self, draft, block, specs, names, *, then=None, stage=None, keys=None):
+        """Lines with everything they carry, chained in order, each option with its own numbers. Returns (first, all)."""
+        doc, pid, flat = draft.doc, draft.id, self._flat(specs)
+        numbers = dict(zip(map(id, flat), self._free(doc, 'talks', block, len(flat))))
+        options = [o for s in flat for o in s.get('options') or []]
+        marks = dict(zip(map(id, options), self._free(doc, 'options', block, len(options)) if options else ()))
+        order, starts = [numbers[id(s)] for s in flat], {}
+        sounds = self._sounds(pid) if any(s.get('sound') or s.get('music') for s in flat) else {}
 
-    def _save(self, project, doc, before, *, order=None, talk_rows=None, deleted_talks=None, confirm=None, dry_run=False, summary=None):
-        payload = {'projectId': project['id'], 'revision': doc['revision']}
-        for key in server.TABLES:
-            if key == 'talks':
-                continue
-            if doc.get(key) != before.get(key):
-                payload[key] = doc[key]
-        if doc.get('audioCues') != before.get('audioCues'):
-            payload['audioCues'] = doc['audioCues']
-        if talk_rows or deleted_talks:
-            payload['talkPatch'] = {'version': 1, 'upsert': talk_rows or {}, 'deleted': list(deleted_talks or [])}
-        if order is not None:
-            payload['order'] = order
-        if confirm:
-            payload['_confirmedSaveWarnings'] = list(confirm)
-        changed = sorted(k for k in payload if k not in ('projectId', 'revision', '_confirmedSaveWarnings'))
-        if dry_run:
-            return {'dryRun': True, 'wouldChange': changed, **(summary or {})}
-        try:
-            result = save_review.perform(self.store.save, payload, server.ApiError)
-        except server.ApiError as error:
-            if error.code == 'save_warnings':
-                raise AgentError('保存前需要确认以下警告；确认无误后，把 warnings 原样传回 confirm 再执行一次。',
-                                 warnings=getattr(error, 'warnings', []), code='save_warnings') from None
-            raise AgentError(error.message, code=error.code) from None
-        return {'saved': True, 'revision': result.get('revision'), 'changed': changed,
-                'warnings': result.get('warnings', []), **(summary or {})}
+        def chain(items, onward, present, background):
+            mine = [numbers[id(s)] for s in items]
+            for n, (spec, tid) in enumerate(zip(items, mine)):
+                after = mine[n + 1] if n + 1 < len(mine) else onward
+                row, who, said = server.inert_talk(tid, [after] if after else []), self._speaker(doc, spec.get('speaker')), f'“{spec.get("text", "")[:12]}”'
+                row.update(content=spec.get('text', ''), roleIds=[who])
+                if spec.get('displayName'):
+                    row['roleName'] = str(spec['displayName'])
+                row['roles'], bg, background = self._movements(doc, pid, spec, who, present, background)
+                if bg:
+                    row['bg'] = bg
+                if spec.get('effect'):
+                    row['effect'] = self._checked('effect', spec['effect'], names, f'{said}的 effect ')
+                if spec.get('cg') not in NOTHING:
+                    row['screenEffect'] = self._cg(doc, spec['cg'])
+                row.update({field: number(spec[key], key, 0, most) for key, field, most in CHOICE_LIMITS if spec.get(key) not in NOTHING})
+                if spec.get('screen'):
+                    row['screenEffect'] = self._screen(doc, pid, spec['screen'])
+                if spec.get('sound') not in (*NOTHING, []):
+                    draft.cues()['sfx'][str(tid)] = [{'audioId': self._audio(sounds, v, 'sound'), 'volume': 1} for v in (spec['sound'] if isinstance(spec['sound'], list) else [spec['sound']])]
+                if spec.get('music') == RESTORE:  # not a piece: the season's music comes back when the story closes
+                    row['audio'] = -1
+                elif spec.get('music') not in NOTHING:
+                    starts[tid] = self._music(sounds, spec['music'])
+                draft.put('talks', tid, row)
+                if spec.get('options'):
+                    row['nextTalk'], back = [], after if spec.get('rejoin', True) else None
+                    for option in spec['options']:
+                        on = back if option.get('rejoin', True) else None
+                        row['option'].append(self._option(draft, marks[id(option)], option, on, names, lambda lines, on=on: chain(lines, on, dict(present), background), keys))
+                        self._fold(draft, tid, marks[id(option)], [numbers[id(s)] for part in ('lines', 'fail_lines') for s in option.get(part) or []], on)
+            return mine[0] if mine else onward
+        present, background = stage or ({}, 0)
+        first = chain(specs, then, dict(present), background)
+        if starts:  # music runs until the next piece begins, along the branch it was written in
+            import scoring
+            marks = {tid: n for n, tid in enumerate(starts, 1)}
+            heard, cues = scoring.spread(order, scoring.graph(doc['talks'], doc['options'], order), marks), draft.cues()
+            for tid, n in marks.items():
+                cues['bgm'].append({'id': 'ai-' + uuid.uuid4().hex[:16], **starts[tid], 'talkIds': [t for t in order if heard.get(t) == n]})
+        return first, order
 
-    def create_event(self, mod, title, lines, type=1, npc=0, map_id=0, rate=1, maxcount=1, condition=None, effect=None,
-                     event_id=None, confirm=None, dry_run=False):
-        project, doc = self._load(mod)
-        if project.get('readOnly'):
-            raise AgentError('订阅模组只读，不能修改。可先在编辑器中创建副本。')
-        before = self._snapshot(doc)
-        ident = _int(event_id, '事件编号') if event_id else self._new_event_id(project, doc)
-        if str(ident) in doc['events']:
-            raise AgentError(f'事件编号 {ident} 已存在。')
-        if ident * 1000 + 999 > MAX_ID:
-            raise AgentError('事件编号过大，对话编号（事件号×1000+序号）会超出范围。')
-        npc_id = self._speaker(doc, npc) if npc not in (None, 0, '0', '') else 0
-        first, talks, options, order, cues = self._build_lines(doc, ident, lines, project_id=project['id'])
-        self._apply_cues(doc, order, cues)
-        doc['events'][str(ident)] = {'id': ident, 'title': title, 'type': _int(type, '事件类型'), 'talkId': [first],
-                                     'rate': float(rate) if float(rate) != int(float(rate)) else int(float(rate)), 'npc': npc_id,
-                                     'maxcount': _int(maxcount, '最多发生次数'), 'mapId': _int(map_id, '地点'),
-                                     'effect': list(effect or []), 'condition': list(condition or []), 'displayType': 0,
-                                     'content': None, 'desc': None, 'maxoptions': 0, 'miniGame': [], 'options': [],
-                                     'probability': [], 'replace': [], 'weight': 0}
-        doc['options'].update(options)
-        current_order = [int(v) for v in doc.get('order', [])]
-        return self._save(project, doc, before, order=current_order + order, talk_rows=talks, confirm=confirm, dry_run=dry_run,
-                          summary={'eventId': ident, 'lineIds': order, 'optionIds': [int(k) for k in options]})
-
-    def add_lines(self, mod, event_id, lines, after=None, confirm=None, dry_run=False):
-        """Insert lines after a given line (default: the end of the event's main chain)."""
-        project, doc = self._load(mod)
-        event_id = _int(event_id, '事件编号')
-        row = self._event_row(doc, event_id)
-        before = self._snapshot(doc)
-        chain = self._walk(doc, _ids(row.get('talkId')))
-        if after is None:
-            tail = [t for t in chain if not _ids(doc['talks'][str(t)].get('nextTalk')) and not _ids(doc['talks'][str(t)].get('option'))]
-            after = tail[-1] if tail else None
-        changed = {}
-        if after is None:
-            first, talks, options, order, cues = self._build_lines(doc, event_id, lines, project_id=project['id'])
-            row['talkId'] = [first]
-        else:
-            after = _int(after, '插入位置')
-            if str(after) not in doc['talks']:
-                raise AgentError(f'找不到对话 {after}。')
-            anchor = copy.deepcopy(doc['talks'][str(after)])
-            if _ids(anchor.get('option')):
-                raise AgentError(f'对话 {after} 后面是选项分支，请在分支内的某句之后插入。')
-            following = _ids(anchor.get('nextTalk'))
-            # New lines start from the stage as it stands after the anchor: characters already there keep their place.
-            first, talks, options, order, cues = self._build_lines(doc, event_id, lines, then=following[0] if following else None,
-                                                                   stage=self._stage_before(doc, event_id, after), project_id=project['id'])
-            anchor['nextTalk'] = [first]
-            changed[str(after)] = anchor
-        self._apply_cues(doc, order, cues)
-        doc['options'].update(options)
-        current = [int(v) for v in doc.get('order', [])]
-        position = current.index(after) + 1 if after in current else len(current)
-        new_order = current[:position] + order + current[position:]
-        return self._save(project, doc, before, order=new_order, talk_rows={**changed, **talks}, confirm=confirm, dry_run=dry_run,
-                          summary={'eventId': event_id, 'lineIds': order})
-
-    def edit_line(self, mod, talk_id, text=None, speaker=None, display_name=None, confirm=None, dry_run=False, *,
-                  background=None, enter=None, expression=None, exit=None, sound=None, actions=None,
-                  goto=None, effect=None, cg=None, check=None, next_if_failed=None):
-        """Change a line's words, speaker, staging (background, entry, expression, exits, sound, CG),
-        where it leads (goto / a check with next_if_failed) and the effect it runs."""
-        project, doc = self._load(mod)
-        talk_id = _int(talk_id, '对话编号')
-        if str(talk_id) not in doc['talks']:
-            raise AgentError(f'找不到对话 {talk_id}。')
-        before = self._snapshot(doc)
-        row = copy.deepcopy(doc['talks'][str(talk_id)])
-        if text is not None:
-            row['content'] = str(text)
-        if speaker is not None:
-            row['roleIds'] = [self._speaker(doc, speaker)]
-        if display_name is not None:
-            row['roleName'] = str(display_name) or None
-        who = (_ids(row.get('roleIds')) or [NARRATOR])[0]
-        staged = any(v is not None for v in (background, enter, expression, exit, actions))
-        if staged:
-            owner = next(iter(doc.get('talkOwners', {}).get(str(talk_id), [])), None)
-            present, _background = self._stage_before(doc, owner, talk_id, include_anchor=False) if owner else ({}, 0)
-            roles = self._raw_actions(doc, actions) if actions is not None else [list(a) for a in row.get('roles') or [] if isinstance(a, list)]
-            if background is not None:
-                row['bg'] = self._background(doc, background)
-            if enter is not None and who >= 0:
-                roles = [a for a in roles if not (a and a[0] == who and len(a) > 1 and a[1] in ENTRY)]
-                if enter not in (0, False, '', 'none', '无'):
-                    roles.insert(0, [who, 1002, 1, self._axis(enter), 0])
-            if expression is not None and who >= 0:
-                roles = [a for a in roles if not (a and a[0] == who and len(a) > 1 and a[1] == 3000)]
-                if expression != '':
-                    roles.append([who, 3000, self._expression(doc, who, expression)])
-            for person in self._persons(doc, exit, who) if exit else []:
-                if not any(a[0] == person and len(a) > 1 and a[1] in EXIT for a in roles):
-                    roles.append([person, 2002, 0])
-            if roles and who >= 0 and who not in present and not any(a[0] == who for a in roles):
-                roles.insert(0, [who, 1001])
-            row['roles'] = roles
-        if cg is not None:
-            row['screenEffect'] = self._cg(doc, cg)
-        if effect is not None:
-            row['effect'] = self._commands(effect, '效果')
-        if goto is not None:
-            if _ids(row.get('option')):
-                raise AgentError('这句后面是玩家选项，跳转由选项决定；请用 set_options 修改。')
-            row['nextTalk'] = self._targets(doc, goto)
-        if check is not None:
-            row['check'] = self._commands(check, '判定条件')
-        if next_if_failed is not None:
-            row['nextTalk2'] = self._targets(doc, next_if_failed)
-        if row.get('check') and not _ids(row.get('nextTalk2')):
-            raise AgentError('设置了判定条件时，请同时用 next_if_failed 指定判定失败后跳到哪句。')
-        if sound is not None:
-            cues = doc.setdefault('audioCues', {'version': 1, 'sfx': {}, 'bgm': []})
-            cues.setdefault('sfx', {})
-            values = sound if isinstance(sound, list) else [] if sound in (0, '', 'none', '无') else [sound]
-            if values:
-                rows = self._audio_rows(project['id'])
-                cues['sfx'][str(talk_id)] = [{'audioId': self._audio(rows, v, 'sound'), 'volume': 1} for v in values]
-            else:
-                cues['sfx'].pop(str(talk_id), None)
-        return self._save(project, doc, before, talk_rows={str(talk_id): row}, confirm=confirm, dry_run=dry_run,
-                          summary={'lineId': talk_id, **({'stage': self._describe_actions(doc, row.get('roles'))} if staged else {})})
-
-    def _targets(self, doc, value):
-        values = value if isinstance(value, list) else [] if value in (0, None, '', 'none', '无', 'end', '结束') else [value]
-        out = [_int(v, '跳转对话') for v in values]
-        for ident in out:
-            if str(ident) not in doc['talks']:
-                raise AgentError(f'跳转目标对话 {ident} 不存在。')
-        return out[:1]
-
-    def _commands(self, value, label):
-        if not isinstance(value, list) or not all(isinstance(r, list) and r and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in r) for r in value):
-            raise AgentError(f'{label}应为数字数组的列表，如 [[4, 1, 520, 30]]。可用 list_commands 查模板。')
-        return [list(r) for r in value]
-
-    def _cg(self, doc, value):
-        """A CG shown from this line (screen effect 4015), 'end' to close it (4017), or 'none'."""
-        if value in ('end', '结束', '关闭'):
-            return [4017]
-        if value in (0, '', 'none', '无'):
-            return []
-        cgs = doc.get('cgs', {})
-        if isinstance(value, int) or isinstance(value, str) and value.strip().isdigit():
-            if str(int(value)) not in cgs:
-                raise AgentError(f'找不到 CG {value}。可用 list_assets(kind="cgs") 查看。')
-            return [4015, int(value)]
-        matches = [k for k, r in cgs.items() if (r or {}).get('name') == str(value).strip()]
-        if len(matches) != 1:
-            raise AgentError(f'找不到唯一名为「{value}」的 CG，请用编号。')
-        return [4015, int(matches[0])]
-
-    def set_options(self, mod, talk_id, options, rejoin_to=None, confirm=None, dry_run=False):
-        """Replace the player options after a line. Each option keeps its id when given, and leads to
-        an existing line (goto) or to new lines (lines) that continue at rejoin_to."""
-        project, doc = self._load(mod)
-        talk_id = _int(talk_id, '对话编号')
-        if str(talk_id) not in doc['talks']:
-            raise AgentError(f'找不到对话 {talk_id}。')
-        if not isinstance(options, list):
-            raise AgentError('options 应为选项数组；传空数组表示去掉选项。')
-        before = self._snapshot(doc)
-        row = copy.deepcopy(doc['talks'][str(talk_id)])
-        owner = next(iter(doc.get('talkOwners', {}).get(str(talk_id), [])), None)
-        old_ids = _ids(row.get('option'))
-        continuation = rejoin_to if rejoin_to is not None else (_ids(row.get('nextTalk')) or [None])[0]
-        continuation = self._targets(doc, continuation)[0] if continuation not in (None, '', 0) else None
-        talks, order_new, kept = {}, [], []
-        block = owner or self._new_event_id(project, doc)
-        fresh = [o for o in options if isinstance(o, dict) and not o.get('id')]
-        new_ids = self._free_ids(doc, 'options', block, 100, len(fresh)) if fresh else []
-        for option in options:
-            if not isinstance(option, dict) or not str(option.get('text', '')).strip():
-                raise AgentError('每个选项需要 text（选项文字），以及 goto（跳到已有对话）或 lines（新写的对话）。')
-            oid = _int(option['id'], '选项编号') if option.get('id') else new_ids.pop(0)
-            if option.get('id') and oid not in old_ids:
-                raise AgentError(f'选项 {oid} 不属于这句对话。')
-            current = copy.deepcopy(doc.get('options', {}).get(str(oid), {}))
-            if option.get('lines'):
-                first, rows, sub_options, order, cues = self._build_lines(doc, block, option['lines'], then=continuation,
-                                                                       stage=self._stage_before(doc, owner, talk_id) if owner else None, project_id=project['id'])
-                doc['options'].update(sub_options)
-                self._apply_cues(doc, order, cues)
-                talks.update(rows); order_new += order
-                target = [first]
-            elif option.get('goto') not in (None, ''):
-                target = self._targets(doc, option['goto'])
-            elif current:
-                target = _ids(current.get('talkId'))
-            else:
-                target = [continuation] if continuation else []
-            current.update(id=oid, content=str(option['text']).strip(), talkId=target)
-            for key, field, label in (('condition', 'precondition', '选项出现条件'), ('effect', 'effect', '选项效果')):
-                if key in option:
-                    current[field] = self._commands(option[key] or [], label)
-            for field, default in (('talkId2', []), ('effect', []), ('effect2', []), ('check', []), ('precondition', [])):
-                current.setdefault(field, default)
-            doc['options'][str(oid)] = current
-            kept.append(oid)
-        for oid in old_ids:
-            if oid not in kept and not any(oid in _ids(t.get('option')) for k, t in doc['talks'].items() if k != str(talk_id)):
-                doc['options'].pop(str(oid), None)
-        row['option'] = kept
-        row['nextTalk'] = [] if kept else ([continuation] if continuation else [])
-        current_order = [int(v) for v in doc.get('order', [])]
-        at = current_order.index(talk_id) + 1 if talk_id in current_order else len(current_order)
-        return self._save(project, doc, before, order=current_order[:at] + order_new + current_order[at:], talk_rows={str(talk_id): row, **talks},
-                          confirm=confirm, dry_run=dry_run, summary={'lineId': talk_id, 'optionIds': kept, 'newLineIds': order_new})
-
-    def set_music(self, mod, line_ids, music=None, confirm=None, dry_run=False):
-        """Play background music over these lines (replacing their current range), or clear it with music=None."""
-        project, doc = self._load(mod)
-        chosen = [_int(t, '对话编号') for t in (line_ids or [])]
-        if not chosen:
-            raise AgentError('请指定要设置背景音乐的对话编号。')
-        for tid in chosen:
-            if str(tid) not in doc['talks']:
-                raise AgentError(f'找不到对话 {tid}。')
-        before = self._snapshot(doc)
-        cues = doc.setdefault('audioCues', {'version': 1, 'sfx': {}, 'bgm': []})
-        cues.setdefault('bgm', [])
-        wanted = set(chosen)
-        for group in cues['bgm']:
-            group['talkIds'] = [t for t in group.get('talkIds', []) if int(t) not in wanted]
-        cues['bgm'] = [g for g in cues['bgm'] if g.get('talkIds')]
-        if music not in (None, '', 0, 'none', '无'):
-            cue = self._music(self._audio_rows(project['id']), music)
-            cues['bgm'].append({'id': 'ai-' + uuid.uuid4().hex[:16], **cue, 'talkIds': list(dict.fromkeys(chosen))})
-        return self._save(project, doc, before, confirm=confirm, dry_run=dry_run, summary={'lines': chosen})
-
-    def assets(self, mod, kind, query=None, person=None, limit=40):
-        """Backgrounds, music, sound effects or a character's expressions, with the ids lines refer to."""
-        project, doc = self._load(mod)
-        import asset_labels
-        needle = str(query or '').strip().casefold()
-        match = lambda *values: not needle or any(needle in str(v or '').casefold() for v in values)
-        if kind == 'backgrounds':
-            rows = []
-            for key, row in doc.get('backgrounds', {}).items():
-                if not str(key).isdigit() or not isinstance(row, dict):
-                    continue
-                name, file = asset_labels.asset_name(row, 'background'), str(row.get('url') or '').rsplit('/', 1)[-1]
-                if match(key, name, file):
-                    rows.append({'id': int(key), 'name': name, 'file': file, 'own': self._is_local(doc, 'backgrounds', key)})
-            rows.sort(key=lambda r: (r['name'] == f"场景 {r['id']}", r['id']))  # named backgrounds first
-            for item in rows[:limit]:  # an image path lets agents that read images look at the place
-                try:
-                    item['image'] = str(self.store.asset(project['id'], doc['backgrounds'][str(item['id'])].get('url')))
-                except Exception:
-                    pass
-            return {'kind': kind, 'total': len(rows), 'items': rows[:limit],
-                    'note': '背景名称多为「场景 编号」时，可从 file（拼音文件名，如 tiantai 天台、jiaoshi 教室）判断地点；有 image 时可直接查看图片。'}
-        if kind in ('music', 'sounds'):
-            wanted = (1,) if kind == 'music' else (2, 3)
-            rows = [{'id': int(k), 'name': asset_labels.asset_name(r, 'audio'), 'file': str(r.get('url') or '').rsplit('/', 1)[-1]}
-                    for k, r in self._audio_rows(project['id']).items() if r.get('type', 1) in wanted]
-            rows = [r for r in rows if match(r['id'], r['name'], r['file'])]
-            rows.sort(key=lambda r: r['id'])
-            return {'kind': kind, 'total': len(rows), 'items': rows[:limit]}
-        if kind == 'expressions':
-            if person in (None, ''):
-                raise AgentError('查看表情需要 person（人物名称或编号）。')
-            ident = self._speaker(doc, person)
-            own = {}
-            for key, row in doc.get('faces', {}).items():
-                if str(key).isdigit() and int(key) // 1000 == ident and (row or {}).get('name'):
-                    own.setdefault(int(key) % 100, row['name'])
-            items = [{'id': n, 'name': own.get(n, name)} for n, name in enumerate(FACES)]
-            items += [{'id': n, 'name': name} for n, name in sorted(own.items()) if n >= len(FACES)]
-            return {'kind': kind, 'person': ident, 'items': [i for i in items if match(i['id'], i['name'])],
-                    'note': '表情编号对应人物模型里的表情槽，不同人物实际拥有的表情不同；不确定时优先用 0–10 的常用表情，并在编辑器预览中确认。'}
-        if kind == 'cgs':
-            rows = [{'id': int(k), 'name': asset_labels.asset_name(r, 'cg')} for k, r in doc.get('cgs', {}).items() if str(k).isdigit() and isinstance(r, dict)]
-            rows = [r for r in rows if match(r['id'], r['name'])]
-            rows.sort(key=lambda r: r['id'])
-            return {'kind': kind, 'total': len(rows), 'items': rows[:limit], 'note': '在对话上用 edit_line(cg=编号) 显示，cg="end" 结束。'}
-        if kind == 'maps':
-            maps = self._call(self.store.table, project['id'], 'MapCfg').get('rows', {})
-            rows = [{'id': int(k), 'name': (r or {}).get('name') or ''} for k, r in maps.items() if str(k).isdigit()]
-            rows = [r for r in rows if match(r['id'], r['name'])]
-            rows.sort(key=lambda r: r['id'])
-            return {'kind': kind, 'total': len(rows), 'items': rows[:limit], 'note': '事件的 map_id / mapId 填这里的编号，0 为不限地点。'}
-        if kind == 'event_types':
-            import json as _json
-            text = (Path(__file__).with_name('event-types.js')).read_text(encoding='utf-8')
-            types, _end = _json.JSONDecoder().raw_decode(text, text.index('{'))
-            rows = [{'id': int(k), 'name': v.get('name')} for k, v in types.items() if match(k, v.get('name'))]
-            return {'kind': kind, 'items': rows, 'note': '常用：1 可跳过的普通事件、2 社交触发、20 关系任务、22 恋爱话题、110 送礼、520 表白、522 恋爱社交。'}
-        if kind == 'dialogue_uses':
-            return {'kind': kind, 'items': self.dialogue_uses()}
-        raise AgentError('kind 只能是 backgrounds、music、sounds、expressions、cgs、maps、event_types 或 dialogue_uses。')
-
-    def delete_lines(self, mod, talk_ids, confirm=None, dry_run=False):
-        """Delete lines and reconnect the chain around them, so the event keeps playing."""
-        project, doc = self._load(mod)
-        doomed = [_int(t, '对话编号') for t in (talk_ids or [])]
-        if not doomed:
-            raise AgentError('请指定要删除的对话编号。')
-        for tid in doomed:
-            if str(tid) not in doc['talks']:
-                raise AgentError(f'找不到对话 {tid}。')
-        before = self._snapshot(doc)
-        doomed_set = set(doomed)
-
-        def resolve(target, seen=()):
-            while target in doomed_set and target not in seen:
-                seen = (*seen, target)
-                nxt = _ids(doc['talks'][str(target)].get('nextTalk'))
-                target = nxt[0] if nxt else None
-            return target
-        changed = {}
-        for key, row in doc['talks'].items():
-            if int(key) in doomed_set:
-                continue
-            for field in ('nextTalk', 'nextTalk2'):
-                values = _ids(row.get(field))
-                if any(v in doomed_set for v in values):
-                    fixed = [r for r in (resolve(v) for v in values) if r]
-                    changed.setdefault(key, copy.deepcopy(row))[field] = fixed
-        for oid, option in doc.get('options', {}).items():
-            for field in ('talkId', 'talkId2'):
-                values = _ids(option.get(field))
-                if any(v in doomed_set for v in values):
-                    option[field] = [r for r in (resolve(v) for v in values) if r]
-        for event in doc.get('events', {}).values():
-            values = _ids(event.get('talkId'))
-            if any(v in doomed_set for v in values):
-                event['talkId'] = [r for r in (resolve(v) for v in values) if r]
-        order = [int(v) for v in doc.get('order', []) if int(v) not in doomed_set]
-        return self._save(project, doc, before, order=order, talk_rows=changed, deleted_talks=doomed, confirm=confirm, dry_run=dry_run,
-                          summary={'deleted': doomed, 'relinked': sorted(int(k) for k in changed)})
-
-    def update_event(self, mod, event_id, fields, confirm=None, dry_run=False):
-        project, doc = self._load(mod)
-        event_id = _int(event_id, '事件编号')
-        row = self._event_row(doc, event_id)
-        unknown = set(fields or {}) - EVENT_FIELDS
-        if unknown:
-            raise AgentError('不支持修改的事件字段：' + '、'.join(sorted(unknown)) + '。可改：' + '、'.join(sorted(EVENT_FIELDS)))
-        before = self._snapshot(doc)
-        for key, value in (fields or {}).items():
-            row[key] = (self._speaker(doc, value) if value not in (0, '0', None, '') else 0) if key == 'npc' else value
-        return self._save(project, doc, before, confirm=confirm, dry_run=dry_run, summary={'eventId': event_id, 'fields': sorted(fields or {})})
-
-    def delete_event(self, mod, event_id, confirm=None, dry_run=False):
-        """Delete an event of this mod. The editor's save removes lines owned only by it."""
-        project, doc = self._load(mod)
-        event_id = _int(event_id, '事件编号')
-        self._event_row(doc, event_id)
-        if not self._is_local(doc, 'events', event_id):
-            raise AgentError(f'事件 {event_id} 是原版事件，不能删除。')
-        before = self._snapshot(doc)
-        del doc['events'][str(event_id)]
-        return self._save(project, doc, before, confirm=confirm, dry_run=dry_run, summary={'deletedEvent': event_id})
-
-    def update_rows(self, mod, name, rows=None, confirm=None, dry_run=False, delete=None):
-        """Upsert rows of any workshop table (items, persons' growth, shop…) through the table editor's save,
-        and delete this mod's own rows. Phone messages go through the message editor's own checks."""
-        project = self._project(mod)
-        rows = rows or {}
-        doomed = {str(_int(v, '要删除的编号')) for v in (delete or [])}
-        if not isinstance(rows, dict) or not rows and not doomed:
-            raise AgentError('rows 应为 {编号: 记录} 对象；删除请用 delete 传编号列表。')
-        data = self._call(self.store.table, project['id'], name)
-        current = data.get('rows', {})
-        local = {str(v) for v in data.get('localIds', [])}
-        missing = doomed - local
-        if missing:
-            raise AgentError('只能删除本模组自己的记录：' + '、'.join(sorted(missing)) + ' 不是本模组新增或修改的记录。')
-        merged = {k: v for k, v in current.items() if k in local and k not in doomed}
-        for key, row in rows.items():
-            if not isinstance(row, dict):
-                raise AgentError(f'记录 {key} 应为对象。')
-            base = copy.deepcopy(current.get(str(key), {}))
-            base.update(row)
-            base['id'] = int(key) if str(key).isdigit() else key
-            merged[str(key)] = base
-        table = data.get('name', name)
-        payload = {'projectId': project['id'], 'name': table, 'revision': data.get('revision'), 'rows': merged, 'scope': 'local'}
-        if confirm:
-            payload['_confirmedSaveWarnings'] = list(confirm)
-        if dry_run:
-            return {'dryRun': True, 'table': table, 'rows': sorted(rows), 'deleted': sorted(doomed)}
-        if table == 'PhoneMsgCfg':
-            import messages
-            editor = server.read_json(server.safe_path(self._call(self.store.project, project['id']).path, messages.STATE), {'titles': {}, 'previewDelays': {}})
-            payload = {'projectId': project['id'], 'revision': data.get('revision'), 'rows': merged, 'editor': editor,
-                       **({'_confirmedSaveWarnings': list(confirm)} if confirm else {})}
-            save = lambda value: messages.save(self.store, value, server)
-        else:
-            save = self.store.table_save
-        try:
-            result = save_review.perform(save, payload, server.ApiError)
-        except server.ApiError as error:
-            if error.code == 'save_warnings':
-                raise AgentError('保存前需要确认以下警告；确认无误后，把 warnings 原样传回 confirm 再执行一次。',
-                                 warnings=getattr(error, 'warnings', []), code='save_warnings') from None
-            raise AgentError(error.message, code=error.code) from None
-        return {'saved': True, 'table': table, 'rows': sorted(rows), 'deleted': sorted(doomed), 'revision': result.get('revision'),
-                'warnings': result.get('warnings', [])}
-
-    def describe_table(self, mod, name=None):
-        """Without a name: the configuration tables the game reads, with Chinese labels.
-        With a name: every field's meaning, type, default and the table its ids refer to."""
-        catalog = self.store.catalog()
-        schemas = catalog.get('schemas', {}) if isinstance(catalog.get('schemas'), dict) else {}
-        if not name:
-            rows = [{'name': k, 'label': v.get('label'), 'category': v.get('category')} for k, v in schemas.items() if isinstance(v, dict)]
-            rows.sort(key=lambda r: (str(r['category'] or ''), r['name']))
-            return {'tables': rows, 'note': '对话、选项、事件请用剧情工具；其他表用 read_table 读、update_rows 改。'}
-        project = self._project(mod)
-        data = self._call(self.store.table, project['id'], name)
-        schema = data.get('schema') or {}
-        fields = [{k: f.get(k) for k in ('name', 'label', 'type', 'description', 'default', 'required', 'range', 'choices', 'editorType') if f.get(k) not in (None, '', False)}
-                  for f in schema.get('fields', []) if isinstance(f, dict) and not f.get('hidden')]
-        return {'table': data.get('name', name), 'label': schema.get('label'), 'category': schema.get('category'), 'fields': fields,
-                'ownRows': len(data.get('localIds', [])), 'totalRows': len(data.get('rows', {})),
-                'note': 'editorType 为 Condition/Effect 的字段按 list_commands 的模板填写；range 表示该字段填另一张表的编号。'}
-
-    def create_mod(self, name, copy_from=None):
-        """A new empty local mod, or a local copy of an existing one (subscribed mods included)."""
-        if copy_from:
-            source = self._project(copy_from)
-            created = self._call(self.store.duplicate, source['id'], str(name).strip())
-        else:
-            created = self._call(self.store.create, str(name).strip())
-        return {'created': True, 'mod': {'id': created.get('id'), 'name': created.get('name')}}
-
-    def import_asset(self, mod, kind, file_path, name=None, person=None, face=0, cloth=0, grade=1):
-        """Import a local image or audio file into the mod: backgrounds, CGs, character portraits, music, sounds."""
-        import base64
-        project = self._project(mod)
-        path = Path(str(file_path or '')).expanduser()
-        if not path.is_file():
-            raise AgentError(f'找不到文件：{file_path}')
-        data = base64.b64encode(path.read_bytes()).decode('ascii')
-        revision = self._call(self.store.revision, self._call(self.store.project, project['id']))
-        label = str(name or path.stem)
-        if kind in ('music', 'sound'):
-            result = self._call(self.store.audio_import, {'projectId': project['id'], 'revision': revision, 'data': data, 'fileName': path.name,
-                                                          'name': label, 'type': 1 if kind == 'music' else 2})
-            return {'imported': True, 'kind': kind, 'id': result.get('id'), 'reused': bool(result.get('reused'))}
-        if kind not in ('background', 'cg', 'portrait'):
-            raise AgentError('kind 只能是 background、cg、portrait、music 或 sound。')
-        payload = {'projectId': project['id'], 'revision': revision, 'data': data, 'kind': kind, 'name': label}
-        if kind == 'portrait':
-            doc = self.store.load(project['id'])
-            payload.update(personId=self._speaker(doc, person) if person not in (None, '') else None, faceId=int(face or 0),
-                           cloth=int(cloth or 0), grade=int(grade or 1))
-        result = self._call(self.store.import_image, payload)
-        return {'imported': True, 'kind': kind, 'id': result.get('id'), **({'personId': result['personId']} if 'personId' in result else {}),
-                'size': [result.get('width'), result.get('height')]}
-
-    def check_mod(self, mod):
-        """JSON syntax problems, story links that lead nowhere and ending parts the game never shows."""
-        import config_doctor
-        project, doc = self._load(mod)
-        report, _changes = self._call(config_doctor.inspect, self.store, project['id'], server)
-        issues = [{'file': i.get('path'), 'problem': i.get('message')} for i in report.get('issues', [])]
-        talks, options, local = doc['talks'], doc.get('options', {}), {str(v) for v in doc.get('localIds', {}).get('talks', [])}
-        for key in local:
-            row = talks.get(key) or {}
-            for field in ('nextTalk', 'nextTalk2'):
-                for target in _ids(row.get(field)):
-                    if str(target) not in talks:
-                        issues.append({'line': int(key), 'problem': f'{field} 指向不存在的对话 {target}'})
-            for oid in _ids(row.get('option')):
-                if str(oid) not in options:
-                    issues.append({'line': int(key), 'problem': f'选项 {oid} 不存在'})
-                else:
-                    for target in _ids(options[str(oid)].get('talkId')):
-                        if str(target) not in talks:
-                            issues.append({'line': int(key), 'problem': f'选项 {oid} 跳到不存在的对话 {target}'})
-            for speaker in _ids(row.get('roleIds')):
-                if speaker > 0 and str(speaker) not in doc.get('persons', {}):
-                    issues.append({'line': int(key), 'problem': f'说话人 {speaker} 不存在'})
-        owners = doc.get('talkOwners', {})
-        try:
-            import external_dialogues
-            filed = {str(i) for f in external_dialogues.load(self.store, project['id'], server)['folders'].values() for i in f.get('talkIds', [])}
-        except server.ApiError:
-            filed = set()
-        orphans = sorted(int(k) for k in local if not owners.get(k) and k not in filed and str(k) in talks)
-        if orphans:
-            issues.append({'lines': orphans[:50], 'problem': f'{len(orphans)} 句对话不属于任何事件或事件外对话夹，游戏里不会播放（可能是删掉选项后留下的）'})
-        for key in {str(v) for v in doc.get('localIds', {}).get('events', [])}:
-            event = doc['events'].get(key) or {}
-            if not _ids(event.get('talkId')):
-                issues.append({'event': int(key), 'problem': '事件没有首句对话'})
-            for target in _ids(event.get('talkId')):
-                if str(target) not in talks:
-                    issues.append({'event': int(key), 'problem': f'首句对话 {target} 不存在'})
-        import ending_rules
-        for note in self._call(ending_rules.check, self.store, {'projectId': project['id']}, server)['notes']:
-            issues.append({'ending': note['id'], 'problem': note['problem'], **({'fix': note['fix']} if 'fix' in note else {})})
-        return {'ok': not issues and not doc.get('warnings'), 'issues': issues[:200], 'issueCount': len(issues), 'loadWarnings': doc.get('warnings', [])}
-
-    def json_file(self, mod, path=None, text=None, confirm_overwrite=False):
-        """Last resort for anything the other tools do not cover: list, read, or replace one of the mod's JSON files."""
-        project = self._project(mod)
-        if not path:
-            return self._call(self.store.json_files, project['id'])
-        if text is None:
-            source = self._call(self.store.json_source, {'projectId': project['id'], 'path': path})
-            return {'path': source['path'], 'text': source['text'], 'revision': source['revision'], 'valid': source['analysis'].get('valid')}
-        if not confirm_overwrite:
-            raise AgentError('写入会整体替换这个文件。确认内容完整无误后，传 confirm_overwrite=true 再执行。', code='confirm_required')
-        source = self._call(self.store.json_source, {'projectId': project['id'], 'path': path})
-        result = self._call(self.store.json_save, {'projectId': project['id'], 'path': path, 'text': str(text), 'revision': source['revision'], 'bom': source.get('bom')})
-        return {'saved': True, 'path': result['path'], 'valid': result['analysis'].get('valid')}
-
-    # ---------- event-less dialogue folders (gifts, idle chats, minigame openings, CG memories…) ----------
-    def external_dialogues(self, mod):
-        import external_dialogues
-        project = self._project(mod)
-        data = self._call(external_dialogues.load, self.store, project['id'], server)
-        folders = []
-        for key, folder in data['folders'].items():
-            first = next(iter(folder.get('talkIds', [])), None)
-            folders.append({'folder': key, 'name': folder.get('name'), 'lines': len(folder.get('talkIds', [])), 'firstLine': first,
-                            'firstText': (data['talks'].get(str(first)) or {}).get('content', '')[:60] if first else '',
-                            'uses': [{'kind': u.get('kind'), 'recordId': u.get('recordId'), **{k: u[k] for k in ('npc', 'item', 'level', 'answer', 'gender') if k in u}}
-                                     for u in folder.get('uses', [])]})
-        return {'folders': folders, 'unfiledLines': len(set(data['talks']) - {str(i) for f in data['folders'].values() for i in f.get('talkIds', [])})}
-
-    def dialogue_uses(self):
-        import external_usages
-        return [{'kind': d['kind'], 'label': d['label'], 'help': d.get('help'), 'needs': self._use_needs(d)}
-                for d in external_usages.DEFINITIONS if not d.get('disabled')]
+    def _option(self, draft, ident, given, back, names, chain, keys=None):
+        """One option and the lines behind it. Whatever `given` does not mention stays as it was."""
+        said = f'选项“{given["text"][:12]}”的 '
+        row = clone(draft.doc.get('options', {}).get(str(ident)) or {'id': ident, 'content': '', 'talkId': [back] if back else [], 'talkId2': [], 'effect': [], 'effect2': [], 'check': [], 'precondition': []})
+        row['content'] = given['text'].strip()
+        for key, field, kind in (('condition', 'precondition', 'condition'), ('effect', 'effect', 'effect'), ('check', 'check', 'condition'), ('fail_effect', 'effect2', 'effect')):
+            if key in given:
+                row[field] = self._checked(kind, given[key], names, said + key + ' ')
+        draft.put('options', ident, row)  # before its lines: a choice inside them must not get the same number
+        for part, field in (('lines', 'talkId'), ('fail_lines', 'talkId2')):
+            if given.get(part):
+                row[field] = [chain(given[part])]
+        if given.get('next_event') not in NOTHING:  # queued now, played by the closing button at the end of this branch
+            row['effect'] = [*[e for e in row['effect'] if e[:2] != [50, 100]], [50, 100, given['next_event']]]
+        if given.get('key') and keys is not None:
+            keys[str(given['key'])] = ident
+        draft.numbers[id(given)] = ident
+        return ident
 
     @staticmethod
-    def _use_needs(d):
-        if d['shape'] == 'gift':
-            return 'npc（收礼人）、item（礼物编号）、giftMode（0 交付礼物并播放，1 仅播放）'
-        if d['shape'] == 'mini':
-            return 'npc（已绑定小游戏的人物）、level（1–5 关）'
-        if d['shape'] == 'answer':
-            return 'recordId（输入题编号）、answer（精确匹配的答案）'
-        if d.get('create'):
-            return 'recordId（已有配置编号，不填则新建）；params 可写：' + '、'.join(d['fields'])
-        return 'recordId（已有配置编号）' + ('；params 可写：' + '、'.join(d['fields']) if d['fields'] else '')
+    def _fold(draft, line, option, lines, back):
+        """The editor shows the lines of an option folded under it; every line belongs to one option only."""
+        if lines:
+            draft.doc['branchFolders'][f'{line}:{option}'] = {'parentTalkId': int(line), 'optionId': int(option), 'talkIds': lines, 'continuation': {'kind': 'talk', 'talkId': back} if back else {'kind': 'end'}}
 
-    def create_external_dialogue(self, mod, name, lines, uses=None, confirm=None, dry_run=False):
-        """A dialogue folder outside events, optionally bound to where the game plays it (a gift, an idle chat…)."""
-        import external_dialogues, external_usages
-        project, doc = self._load(mod)
-        if project.get('readOnly'):
-            raise AgentError('订阅模组只读，不能修改。')
-        data = self._call(external_dialogues.load, self.store, project['id'], server)
-        block = self._new_event_id(project, doc)
-        first, talks, options, order, cues = self._build_lines(doc, block, lines, project_id=project['id'])
-        if options:
-            raise AgentError('事件外对话暂不支持选项分支，请写成连续对话。')
-        folder_id = 'ai-' + uuid.uuid4().hex[:12]
-        bound = []
-        for use in uses or []:
-            if not isinstance(use, dict):
-                bound.append(copy.deepcopy(use)); continue
-            item = {**copy.deepcopy(use), 'id': use.get('id') or uuid.uuid4().hex,
-                    'entryId': use.get('entryId', first), 'gender': use.get('gender', 'both')}
-            if use.get('npc') not in (None, ''):
-                try: item['npc'] = self._speaker(doc, use['npc'])
-                except AgentError: pass  # Keep the unfinished reference for the save warning.
-            bound.append(item)
-        folders = {**data['folders'], folder_id: {'name': name, 'talkIds': order, 'uses': bound, 'sequence': False}}
-        payload = {'projectId': project['id'], 'revision': data['revision'], 'talks': {**data['talks'], **talks}, 'folders': folders}
-        if confirm:
-            payload['_confirmedSaveWarnings'] = list(confirm)
-        if dry_run:
-            return {'dryRun': True, 'folder': folder_id, 'lineIds': order, 'uses': [u.get('kind') if isinstance(u, dict) else None for u in bound]}
-        try:
-            result = save_review.perform(lambda value: external_dialogues.save(self.store, value, server), payload, server.ApiError)
-        except server.ApiError as error:
-            if error.code == 'save_warnings':
-                raise AgentError('保存前需要确认以下警告；确认无误后，把 warnings 原样传回 confirm 再执行一次。',
-                                 warnings=getattr(error, 'warnings', []), code='save_warnings') from None
-            raise AgentError(error.message, code=error.code) from None
-        if cues['sfx'] or cues['music']:
-            project2, doc2 = self._load(mod)
-            before = self._snapshot(doc2)
-            self._apply_cues(doc2, order, cues)
-            self._save(project2, doc2, before)
-        saved = result['folders'].get(folder_id, {})
-        return {'saved': True, 'folder': folder_id, 'lineIds': order,
-                'uses': [{'kind': u.get('kind'), 'recordId': u.get('recordId')} if isinstance(u, dict) else copy.deepcopy(u) for u in saved.get('uses', [])], 'warnings': result.get('warnings', [])}
+    @staticmethod
+    def _close(draft, lines):
+        """Each way through an event ends on the shared 确定 button. Without it an event queued for the same round never follows."""
+        for tid in lines:
+            row = draft.doc['talks'].get(str(tid))
+            if row and not any(row.get(k) for k in ('nextTalk', 'nextTalk2', 'option', 'miniGame', 'check')):
+                draft.row('talks', tid)['option'] = [1]
 
-    def backup(self, mod):
-        project = self._project(mod)
-        result = self._call(self.store.backups.create, {'projectId': project['id'], 'kind': 'manual', 'requestId': uuid.uuid4().hex})
-        return {'backup': result.get('path'), 'createdAt': result.get('createdAt')}
+    @staticmethod
+    def _onward(draft, line, target):
+        """The line a branch goes on to is written down once more beside the branch: keep both the same."""
+        for folder in draft.doc['branchFolders'].values():
+            if ids(folder.get('talkIds'))[-1:] == [int(line)] and folder.get('kind') != 'condition':
+                folder['continuation'] = {'kind': 'talk', 'talkId': int(target)} if target else {'kind': 'end'}

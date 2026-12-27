@@ -1,5 +1,5 @@
 """Native paper sprite and TMP glyph atlas, without downloading replacement fonts."""
-from storage_paths import game_cache, auxiliary_cache
+from storage_paths import game_cache
 import json
 from pathlib import Path
 

@@ -1,3 +1,4 @@
+import isolate  # noqa: F401  never the settings of whoever runs this
 import unittest
 from unittest.mock import patch
 from test_scoped_save import ScopedSaveTests

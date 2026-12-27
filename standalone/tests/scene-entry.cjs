@@ -4,7 +4,7 @@
 // 这些检查只需要 scene.js 的状态机，不启动游戏、不读用户模组、不写盘。
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const sandbox={window:{},setTimeout,clearTimeout};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../scene.js'),'utf8'),sandbox);
+vm.runInNewContext(['scene-motion.js','scene.js'].map(f=>fs.readFileSync(path.join(__dirname,'../'+f),'utf8')).join('\n'),sandbox);
 const Scene=sandbox.window.StudentAgeScene,clone=v=>JSON.parse(JSON.stringify(v));
 function make(){
   return {persons:{3:{id:3,name:'小明',gender:1},4:{id:4,name:'小红',gender:2}},faces:{},cgs:{},papers:{},

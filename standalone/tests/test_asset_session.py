@@ -1,5 +1,6 @@
 """Cached previews stay bounded without weakening save/import conflict guards."""
-import os,time,unittest
+import isolate  # noqa: F401  never the settings of whoever runs this
+import os,threading,time,unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlparse,parse_qs
@@ -42,12 +43,15 @@ class AssetSessionTests(unittest.TestCase):
   for delta in [{'revision':'unrecognized'},{'catalogKey':'missing'}]:
    with self.assertRaises(b.ApiError):self.assets.preview({**self.preview,**delta})
  def test_picker_polls_do_not_continuously_wake_background_scan(self):
-  warmer=MediaWarmup(SimpleNamespace());warmer.thread=SimpleNamespace(is_alive=lambda:True)
-  warmer._scan_not_before=time.monotonic()+30
-  for _ in range(100):warmer.request_scan()
-  self.assertFalse(warmer.wake.is_set())
-  warmer._scan_not_before=0;warmer._scan_active=True;warmer.request_scan();self.assertFalse(warmer.wake.is_set())
-  warmer._scan_active=False;warmer.request_scan();self.assertTrue(warmer.wake.is_set())
+  warmer=MediaWarmup(SimpleNamespace());scans=[]
+  def scan():scans.append(time.monotonic());warmer.update(status='complete')
+  with patch.object(warmer,'scan',side_effect=scan):
+   warmer.thread=threading.Thread(target=warmer.loop,daemon=True);warmer.thread.start()
+   while not scans or warmer._scan_active:time.sleep(.01)
+   for _ in range(100):warmer.request_scan();time.sleep(.001)
+   time.sleep(.2);self.assertEqual(len(scans),1)  # asked for a hundred times, due again only half a minute later
+   self.assertGreater(warmer._scan_not_before,time.monotonic()+20)
+   warmer._scan_not_before=0;warmer.close();warmer.thread.join(2);self.assertFalse(warmer.thread.is_alive())
 
  def test_new_files_are_seen_when_directory_timestamp_does_not_advance(self):
   import asset_catalog as module

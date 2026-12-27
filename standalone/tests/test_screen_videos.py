@@ -1,4 +1,5 @@
 """Video libraries preserve real source files and fail closed before imports."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 import copy
 import os
 from pathlib import Path

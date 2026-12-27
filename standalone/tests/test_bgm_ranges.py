@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import server as b
+import playback_repair
 from native_audio import export, reconcile
 
 class BgmRanges(unittest.TestCase):
@@ -63,6 +64,35 @@ class BgmRanges(unittest.TestCase):
         self.save(audioCues={'sfx':{},'bgm':[self.group('a',7,[1,2]),self.group('zero',0,[3]),self.group('a2',7,[5,6]),self.group('b',8,[7,8])]})
         self.assertEqual(self.native(),{'1':7,'2':0,'3':0,'4':0,'5':0,'6':0,'7':8,'8':0})
 
+    def test_the_return_of_the_season_stays_on_its_line_inside_and_outside_a_range(self):
+        # audio -1: the piece plays on to the end of the story, then the season's music is back at once.
+        cues={'sfx':{},'bgm':[self.group('a',7,list(range(1,9)))]};last={**self.rows['8'],'audio':-1}
+        self.save(audioCues=cues);self.save(talkPatch={'version':1,'upsert':{'8':last},'deleted':[]})
+        there={'1':7,**{str(i):0 for i in range(2,8)},'8':-1}
+        for n in range(3):
+            self.assertEqual(self.native(),there);loaded=self.store.load(self.id)
+            self.assertEqual(loaded['audioCues']['bgm'][0]['talkIds'],list(range(1,9)));self.assertEqual(loaded['talks']['8']['audio'],-1)
+            self.assertFalse(playback_repair.repair(self.store,self.id),'opening the mod changes nothing');self.save(talks=loaded['talks'],audioCues=loaded['audioCues'])
+        # The range ends earlier, then goes: neither is a reason to forget the ending.
+        self.save(audioCues={'sfx':{},'bgm':[self.group('a',7,[1,2,3])]});self.assertEqual(self.native()['8'],-1)
+        self.save(audioCues={'sfx':{},'bgm':[]});self.save(talkPatch={'version':1,'upsert':{'2':{**self.rows['2'],'content':'x'}},'deleted':[]});self.assertEqual(self.native(),{**{str(i):0 for i in range(1,8)},'8':-1})
+        # In the middle of a range it does not make the piece begin again behind it.
+        self.save(talkPatch={'version':1,'upsert':{'8':self.rows['8'],'4':{**self.rows['4'],'audio':-1}},'deleted':[]});self.save(audioCues=cues)
+        self.assertEqual(self.native(),{'1':7,'2':0,'3':0,'4':-1,'5':0,'6':0,'7':0,'8':0})
+        # A line that starts a piece has no room for it.
+        self.save(audioCues={'sfx':{},'bgm':[self.group('a',7,[4,5])]});self.assertEqual(self.native()['4'],7)
+    def test_a_piece_begins_on_the_first_line_that_has_words(self):
+        # NewTalkView.RefreshTalk goes on from an empty line before it looks at the music.
+        rows=copy.deepcopy(self.rows);rows['1']['content']=rows['4']['content']=''
+        cues={'sfx':{},'bgm':[self.group('a',7,[1,2,3,4,5]),self.group('b',8,[6,7])]};export(cues,{},rows,{},{},{'1':{'talkId':[1]}},{})
+        self.assertEqual([rows[str(i)]['audio'] for i in range(1,9)],[0,7,0,0,0,8,0,0])
+        rows=copy.deepcopy(self.rows);rows['4']['content']=None
+        cues={'sfx':{},'bgm':[self.group('a',7,[1,2,3]),self.group('b',8,[4,5])]};export(cues,{},rows,{},{},{'1':{'talkId':[1]}},{})
+        self.assertEqual([rows[str(i)]['audio'] for i in range(1,7)],[7,0,0,0,8,0])
+    def test_a_piece_of_its_own_volume_keeps_the_ending(self):
+        rows={**self.rows,'8':{**self.rows['8'],'audio':-1}}
+        self.save(talkPatch={'version':1,'upsert':{'8':rows['8']},'deleted':[]});self.save(audioCues={'sfx':{},'bgm':[{**self.group('a',7,list(range(1,9))),'volume':.5}]})
+        self.assertEqual(self.native()['8'],-1);loaded=self.store.load(self.id);self.save(talks=loaded['talks'],audioCues=loaded['audioCues']);self.assertEqual(self.native()['8'],-1)
     def test_silence_is_real_reusable_mod_audio_and_zero_continues_it(self):
         import wave
         first=self.store.silent_bgm({'projectId':self.id,'revision':self.store.revision(self.project)})

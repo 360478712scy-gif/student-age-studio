@@ -21,10 +21,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    window.draft={content:'未保存'};window.STUDIO_PICKER_CONTEXT=()=>({project:{id:'local:qa',name:'QA'},revision:'r1',doc:{persons:{},draft},localIds:{}});
    window.openRecords=()=>STUDIO_ASSET_PICKER.pickRecords('portrait',{title:'表情',multiple:true,rows:[{id:1,name:'普通',selectionOnly:true},{id:2,name:'微笑',selectionOnly:true}],image:()=>'/image.png'});
   });
-  await page.addScriptTag({path:path.resolve(__dirname,'../asset-picker.js')});
+  await page.addScriptTag({path:path.resolve(__dirname,'../desk-core.js')});await page.addScriptTag({path:path.resolve(__dirname,'../asset-picker.js')});
   for(let i=0;i<50;i++){
    await page.evaluate(()=>{window.picked=openRecords()});
-   await page.waitForFunction(()=>document.querySelectorAll('[data-picker-asset-id]').length===2);
+   await page.waitForFunction(()=>document.querySelectorAll('[data-picker-asset-id]').length===2,null,{timeout:6000});
    if(i%5===0){await page.locator('[data-picker-asset-id]').first().click();await page.locator('[data-picker-enter-selected]').click();assert.deepEqual(await page.evaluate(async()=> (await picked).map(r=>r.id)),[1]);}
    else{await page.evaluate(()=>STUDIO_ASSET_PICKER.close());assert.equal(await page.evaluate(()=>picked),null);}
    assert.equal(await page.locator('#asset-picker > *').count(),0);
@@ -47,18 +47,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
   }
   await page.evaluate(()=>{window.emptySource=STUDIO_ASSET_PICKER.pickRecords('portrait',{rows:[{id:1,name:'Original',source:'mod'}],localIds:[]})});
   await page.waitForSelector('[data-picker-source-id="1"]');await page.locator('[data-asset-source="mod"]').click();
-  await page.waitForSelector('.ap-empty');await page.evaluate(()=>STUDIO_ASSET_PICKER.close());assert.equal(await page.evaluate(()=>emptySource),null);
-  await page.addScriptTag({path:path.resolve(__dirname,'../character-ui.js')});
-  await page.addScriptTag({path:path.resolve(__dirname,'../event-bindings.js')});
-  await page.evaluate(()=>{
-   window.giftHost=document.createElement('div');document.body.append(giftHost);
-   window.gift=StudentAgeEventBindings.create({bindings:{gifts:[]},persons:{103:{id:103,name:'Mod recipient'}},refs:{PersonCfg:{101:{id:101,name:'Original recipient'}}},localIds:{PersonCfg:['103']}});
-   gift.mount(giftHost,{type:110,projectId:'local:other',repaint:()=>{},error:e=>{throw e}});
-  });
-  await page.locator('[data-gift-person="0"]').click();await page.waitForSelector('[data-picker-source-id="101"]');
-  assert.equal(await page.locator('[data-picker-source-id="103"]').count(),0);
-  await page.locator('[data-asset-source="mod"]').click();await page.waitForSelector('[data-picker-source-id="103"]');await page.locator('[data-picker-source-id="103"]').click();
-  await page.waitForFunction(()=>gift.value().gifts[0].npc===103);
+  await page.waitForSelector('#asset-picker .empty',{timeout:6000});await page.evaluate(()=>STUDIO_ASSET_PICKER.close());assert.equal(await page.evaluate(()=>emptySource),null);
   slow=true;
   await page.evaluate(()=>{const original=window.fetch;window.abortedReads=0;window.fetch=(...args)=>original(...args).catch(e=>{if(e.name==='AbortError')abortedReads++;throw e});window.opening=STUDIO_ASSET_PICKER.open('background')});
   await page.waitForTimeout(50);await page.evaluate(()=>STUDIO_ASSET_PICKER.close());

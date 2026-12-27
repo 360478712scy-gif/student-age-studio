@@ -47,6 +47,24 @@ def index(path, api):
     return rows
 
 
+def rows(path, keys, api):
+    """{key: row} of the given records, None when the file has to be read as a whole."""
+    if not path.is_file() or path.stat().st_size > api.MAX_JSON: return None
+    offsets = index(path, api)
+    if offsets is None: return None
+    out = {}
+    with path.open('rb') as stream:
+        for key in keys:
+            if key in offsets:
+                start, end = offsets[key]; stream.seek(start); out[key] = json.loads(stream.read(end-start))
+    return out
+
+
+def _still(row):
+    """Everything but the text. A name left empty in the window is stored as none."""
+    return {k: None if k == 'roleName' and v == '' else v for k, v in row.items() if k != 'content'}
+
+
 def save(store, project, payload, api, on_verified=None):
     if project.original_mode or set(payload) - {'projectId','revision','talkGeneration','talkPatch'}:
         return None
@@ -67,9 +85,9 @@ def save(store, project, payload, api, on_verified=None):
         for key, row in changes.items():
             start, end = offsets[key]; stream.seek(start)
             old = json.loads(stream.read(end-start))
-            if not isinstance(row.get('content'), str) or row.get('roleName') == '': return None
-            if {k:v for k,v in row.items() if k!='content'} != {k:v for k,v in old.items() if k!='content'}: return None
-            if row == old: continue
+            if not isinstance(row.get('content'), str) or old.get('roleName') == '': return None
+            if _still(row) != _still(old): return None
+            if row['content'] == old.get('content'): continue
             # Preserve unknown fields/numeric tokens inside this row too.
             # Only the content token is replaced, never reserialize its siblings.
             original = None
@@ -89,7 +107,9 @@ def save(store, project, payload, api, on_verified=None):
             if content_range is None: return None
             a,b=content_range
             replacements[key]=(original[:a]+json.dumps(row['content'],ensure_ascii=False,allow_nan=False)+original[b:]).encode('utf-8')
-    if not replacements: return None
+    if not replacements:  # the same text again: nothing to write
+        same=store.talk_segments.saved(project,payload.get('talkGeneration'),payload['revision'],story_saved=True) if 'talkGeneration' in payload else None
+        return dict(ok=True,revision=payload['revision'],backup=None,repairedIds=[],warnings=[],**({'talkGenerationAdvanced':same} if same is not None else {}))
     # Existing IDs and every field except content were verified above. The private
     # flag skips only ID scanning; every transaction guard remains enabled.
     raw = path.read_bytes(); chunks=[]; cursor=0; new_offsets={}; shift=0

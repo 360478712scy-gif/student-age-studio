@@ -4,6 +4,7 @@ Mirrors real user flows without game files or GUI. All assertions target
 observable behavior (accept/reject sets, output bytes, found sets), never
 internal timings, so perf-only refactors must keep them green.
 """
+import isolate  # noqa: F401  never the settings of whoever runs this
 import base64
 import hashlib
 import io

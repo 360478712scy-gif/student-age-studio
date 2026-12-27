@@ -1,0 +1,196 @@
+{
+ "core": {
+  "css": [
+   "desk-font.css",
+   "desk-base.css",
+   "desk-shell.css",
+   "desk-kit.css",
+   "desk-pages.css",
+   "desk-save.css",
+   "styles.css",
+   "preview-ui.css",
+   "live-portrait.css",
+   "onboarding.css",
+   "dialogue-selection.css",
+   "character-model.css",
+   "minigame-library.css",
+   "asset-picker.css",
+   "video-library.css",
+   "workshop-publish.css",
+   "editor-music.css",
+   "json-editor.css"
+  ],
+  "js": [
+   "theme.js",
+   "desk-core.js",
+   "desk-cursor.js",
+   "desk-map.js",
+   "desk-fx.js",
+   "desk-sound.js",
+   "desk-dive.js",
+   "desk-fold.js",
+   "original-mode.js",
+   "record-labels.js",
+   "search.js",
+   "record-ids.js",
+   "expressions.js",
+   "asset-names.js",
+   "preview-ui.js",
+   "video-library.js",
+   "screen-effects.js",
+   "preview-text.js",
+   "scene-motion.js",
+   "scene-sound.js",
+   "live-portrait.js",
+   "scene.js",
+   "play-notes.js",
+   "play-fly.js",
+   "talk-show.js",
+   "branches.js",
+   "timeline.js",
+   "history.js",
+   "dialogue-text.js",
+   "dialogue-selection.js",
+   "ui-controls.js",
+   "mod-merge.js",
+   "save-review.js",
+   "event-ownership.js",
+   "remote-talks.js",
+   "indexed-talks.js",
+   "app.js",
+   "social-media.js",
+   "event-types.js",
+   "event-bindings.js",
+   "character-ui.js",
+   "character-images.js",
+   "character-model.js",
+   "plugin-mode.js",
+   "editor-music.js",
+   "workshop-publish-ui.js",
+   "desk-store.js",
+   "desk-save.js",
+   "desk-pick.js",
+   "desk-logic.js",
+   "desk-image.js",
+   "desk-bench.js",
+   "desk-doc.js",
+   "page-home.js",
+   "page-events.js",
+   "page-flow.js",
+   "page-story.js",
+   "desk-host.js",
+   "app-updates.js",
+   "dialogue-shortcuts.js",
+   "desk-settings.js",
+   "asset-picker.js",
+   "desk-shell.js",
+   "navigation.js",
+   "config-doctor.js",
+   "json-editor.js",
+   "onboarding.js"
+  ]
+ },
+ "media": {
+  "js": [
+   "page-media.js"
+  ]
+ },
+ "life": {
+  "js": [
+   "page-life.js"
+  ]
+ },
+ "people": {
+  "js": [
+   "page-people.js"
+  ]
+ },
+ "daily": {
+  "js": [
+   "page-daily.js"
+  ]
+ },
+ "outdoor": {
+  "js": [
+   "page-outdoor.js"
+  ]
+ },
+ "things": {
+  "js": [
+   "page-things.js"
+  ]
+ },
+ "love": {
+  "js": [
+   "page-love.js"
+  ]
+ },
+ "talks": {
+  "js": [
+   "page-talks.js"
+  ]
+ },
+ "goals": {
+  "js": [
+   "page-goals.js"
+  ]
+ },
+ "phone": {
+  "js": [
+   "page-phone.js"
+  ]
+ },
+ "play": {
+  "js": [
+   "minigame-sudoku.js",
+   "page-play.js",
+   "page-club.js"
+  ]
+ },
+ "duel": {
+  "js": [
+   "page-duel.js"
+  ]
+ },
+ "text": {
+  "js": [
+   "page-text.js"
+  ]
+ },
+ "assets": {
+  "js": [
+   "page-assets.js"
+  ]
+ },
+ "outline": {
+  "js": [
+   "page-outline.js"
+  ],
+  "css": [
+   "page-outline.css"
+  ]
+ },
+ "pinyin": {
+  "js": [
+   "search-pinyin.js"
+  ]
+ },
+ "guide": {
+  "js": [
+   "desk-guide.js"
+  ],
+  "css": [
+   "desk-guide.css"
+  ]
+ },
+ "ai": {
+  "js": [
+   "desk-ai-work.js",
+   "desk-ai.js",
+   "desk-voice.js"
+  ],
+  "css": [
+   "desk-ai.css"
+  ]
+ }
+}

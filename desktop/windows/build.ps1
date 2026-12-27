@@ -41,7 +41,10 @@ Copy-Item "$source\desktop\windows\child_processes.py" "$stage\child_processes.p
 Set-Location $stage
 $out=Join-Path $root 'dist'
 $cleanArgs=@();if(-not $env:STUDIO_INCREMENTAL_BUILD){$cleanArgs=@('--clean')}
-& $python -m PyInstaller --noconfirm @cleanArgs --name StudioEngine --console --icon "$source\desktop\windows\studio.ico" --distpath $out --workpath "$root\work" --specpath $root --paths "$stage\standalone" --add-data "$stage\standalone;standalone" --collect-data certifi --collect-all webview --collect-all UnityPy --collect-data archspec --collect-all imageio_ffmpeg --hidden-import server --hidden-import platform_support --hidden-import game_locator --hidden-import PIL.Image --hidden-import numpy --exclude-module PyQt5 --exclude-module PySide6 "$stage\main.py"
+# 先编译好引擎，省去每次启动重新编译。
+& $python -m compileall -q --invalidation-mode unchecked-hash "$stage\standalone"
+if($LASTEXITCODE){throw '编译引擎失败'}
+& $python -m PyInstaller --noconfirm @cleanArgs --name StudioEngine --console --icon "$source\desktop\windows\studio.ico" --distpath $out --workpath "$root\work" --specpath $root --paths "$stage\standalone" --add-data "$stage\standalone;standalone" --add-data "$source\desktop\windows\studio.ico;icons" --add-data "$source\desktop\windows\studio-day.ico;icons" --collect-data certifi --collect-all webview --collect-all UnityPy --collect-data archspec --collect-all imageio_ffmpeg --hidden-import server --hidden-import platform_support --hidden-import game_locator --hidden-import PIL.Image --hidden-import numpy --exclude-module PyQt5 --exclude-module PySide6 "$stage\main.py"
 if($LASTEXITCODE -ne 0){throw 'Freezing failed'}
 $version=& $python -c "import sys;sys.path.insert(0,sys.argv[1]);from error_logs import APP_VERSION;print(APP_VERSION)" "$stage\standalone"
 if($LASTEXITCODE -ne 0){throw 'Version read failed'}
@@ -59,8 +62,11 @@ Get-ChildItem "$package\runtime" -Recurse -File -Filter *.dll | Sort-Object Full
  $relative=$_.FullName.Substring($package.Length+1)
  ((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())+'  '+$relative
 } | Set-Content -LiteralPath $runtimeManifest -Encoding ASCII
+# 启动器的文件版本与编辑器版本一致。
+$launcherVersion=Join-Path $root 'LauncherVersion.cs'
+'[assembly: System.Reflection.AssemblyVersion("{0}")][assembly: System.Reflection.AssemblyFileVersion("{0}")]' -f ([regex]::Match($version,'\d+\.\d+\.\d+').Value+'.0') | Set-Content -LiteralPath $launcherVersion -Encoding ASCII
 $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $csc /nologo /target:winexe "/win32icon:$source\desktop\windows\studio.ico" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/resource:$runtimeManifest,runtime-sha256.txt" "/out:$package\拾光工坊.exe" "$source\desktop\windows\Launcher.cs"
+& $csc /nologo /target:winexe "/win32icon:$source\desktop\windows\studio.ico" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/resource:$runtimeManifest,runtime-sha256.txt" "/out:$package\拾光工坊.exe" "$source\desktop\windows\Launcher.cs" $launcherVersion
 if($LASTEXITCODE -ne 0){throw 'Launcher failed'}
 & $python -m pip freeze | Out-File "$package\dependencies.txt" -Encoding utf8
 Copy-Item "$source\desktop\windows\使用说明.txt" $package -Force

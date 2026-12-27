@@ -3,7 +3,7 @@
 // 3012/3013 黑影与取消黑影只切换状态。只用 scene.js 的状态机，不读模组、不写盘。
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict');
 const sandbox={window:{},setTimeout,clearTimeout};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../scene.js'),'utf8'),sandbox);
+vm.runInNewContext(['scene-motion.js','scene.js'].map(f=>fs.readFileSync(path.join(__dirname,'../'+f),'utf8')).join('\n'),sandbox);
 const Scene=sandbox.window.StudentAgeScene;
 const doc={persons:{3:{id:3,name:'小明',gender:1}},faces:{},cgs:{},papers:{},backgrounds:{},events:{1:{id:1,talkId:[1]}},options:{},branchFolders:{},protagonistGender:1,
   talks:{1:{id:1,content:'一',roleIds:[3],roles:[[3,1002,1,3,0]],nextTalk:[2]},2:{id:2,content:'二',roleIds:[3],roles:[[3,3003,1.5,0],[3,3012]],nextTalk:[3]},3:{id:3,content:'三',roleIds:[3],roles:[[3,3013]],nextTalk:[]}}};

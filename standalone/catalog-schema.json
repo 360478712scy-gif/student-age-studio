@@ -143,7 +143,7 @@
         },
         {
           "name": "condition",
-          "label": "前提",
+          "label": "触发条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "",
@@ -651,7 +651,7 @@
         },
         {
           "name": "cond",
-          "label": "前提",
+          "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "若不为空，需满足条件才可出现\n若为空，总是可出现",
@@ -792,7 +792,7 @@
         },
         {
           "name": "cond",
-          "label": "前提",
+          "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "条件为空或者满足时显示此段落，\n不满足则寻找相同阶段的其他段落",
@@ -934,7 +934,7 @@
           "label": "类型",
           "type": "int",
           "editorType": "Default",
-          "description": "游戏在每个阶段先播放第一个满足前提的段落。人物结局（1）播放完后，会继续播放同阶段其他满足前提、还没播放过的人物结局；普通段落（0）播放完后直接进入下一阶段。\n游戏自带编辑器新建的段落都是人物结局（1）。",
+          "description": "游戏在每个阶段先播放第一个满足条件的段落。人物结局（1）播放完后，会继续播放同阶段其他满足条件、还没播放过的人物结局；普通段落（0）播放完后直接进入下一阶段。\n游戏自带编辑器新建的段落都是人物结局（1）。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -948,7 +948,7 @@
             },
             {
               "id": 0,
-              "label": "0 · 普通：只有同阶段没有其他段落满足前提时才出现"
+              "label": "0 · 普通：只有同阶段没有其他段落满足条件时才出现"
             }
           ]
         }
@@ -1416,7 +1416,7 @@
           "label": "图片",
           "type": "string",
           "editorType": "Image",
-          "description": "建议分辨率：150x150像素且背景透明的png",
+          "description": "建议使用 150 × 150 像素、背景透明的 PNG 图片",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -2302,7 +2302,7 @@
           "label": "要求",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "见文档中的“前提/判断”格式",
+          "description": "见文档中的“条件/判断”格式",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2603,10 +2603,10 @@
         },
         {
           "name": "precondition",
-          "label": "前提",
+          "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "前提满足时出现",
+          "description": "条件满足时出现",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2696,7 +2696,7 @@
           "label": "触发事件ID",
           "type": "list<int>",
           "editorType": "Default",
-          "description": "在满足前提的事件中，随机选择一个事件触发\n已触发的事件不再触发\n可填写多个，用逗号间隔",
+          "description": "在满足条件的事件中，随机选择一个事件触发\n已触发的事件不再触发\n可填写多个，用逗号间隔",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3003,7 +3003,7 @@
         },
         {
           "name": "cond",
-          "label": "前提",
+          "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "条件满足时自动出现\n若不填，只能通过效果发出此动态（23,1,X）",
@@ -3192,7 +3192,7 @@
         },
         {
           "name": "condition",
-          "label": "前提",
+          "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "留空或者满足条件时自动评论",
@@ -3535,7 +3535,7 @@
         },
         {
           "name": "cond",
-          "label": "前提",
+          "label": "开启条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "若为空，需要通过效果开启（100,10,X）\n若不为空，满足条件时自动开启\n通过效果关闭后，若后续仍满足条件，依然会开启\n只能通过效果关闭（100,-10,X）",
@@ -3625,10 +3625,10 @@
         },
         {
           "name": "cond",
-          "label": "前提",
+          "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Default",
-          "description": "此处仅对001结尾的短信生效，设置了前提后才能自动出现\n\n否则使用效果发出短信：\n23,200,X\n",
+          "description": "此处仅对001结尾的短信生效，设置了条件后才能自动出现\n\n否则使用效果发出短信：\n23,200,X\n",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -5435,7 +5435,7 @@
         {
           "name": "groups",
           "label": "包含的关系",
-          "type": "int",
+          "type": "list<int>",
           "editorType": "Default",
           "description": "",
           "required": true,
@@ -11366,6 +11366,446 @@
       "layout": "sections",
       "allowIncomplete": true,
       "description": "许愿内容与效果。"
+    },
+    "PuzzleMinigameCfg": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "int",
+          "label": "编号",
+          "default": 0
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "label": "图片",
+          "default": ""
+        },
+        {
+          "name": "size",
+          "type": "list<int>",
+          "label": "行数和列数",
+          "default": [
+            3,
+            4
+          ],
+          "listDepth": 1
+        },
+        {
+          "name": "time",
+          "type": "int",
+          "label": "限时（秒）",
+          "default": 80
+        },
+        {
+          "name": "type",
+          "type": "int",
+          "label": "帮手人物",
+          "default": 0,
+          "range": {
+            "table": "PersonCfg"
+          }
+        }
+      ],
+      "name": "PuzzleMinigameCfg",
+      "label": "拼图",
+      "description": "小游戏“拼图”的图片、切法和限时。",
+      "category": "玩法与配置",
+      "filename": "PuzzleMinigameCfg.json",
+      "editor": "table",
+      "nativePage": false,
+      "allowIncomplete": true
+    },
+    "BrickMinigameCfg": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "int",
+          "label": "编号",
+          "default": 0
+        },
+        {
+          "name": "bricks",
+          "type": "list<int>",
+          "label": "砖块血量倍数（8 列 8 行）",
+          "default": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "listDepth": 1
+        },
+        {
+          "name": "hp",
+          "type": "int",
+          "label": "单倍血量",
+          "default": 5
+        },
+        {
+          "name": "cnt",
+          "type": "int",
+          "label": "开局球数",
+          "default": 3
+        },
+        {
+          "name": "cnt1",
+          "type": "int",
+          "label": "加球砖数量上限",
+          "default": 1
+        },
+        {
+          "name": "target",
+          "type": "int",
+          "label": "目标分",
+          "default": 100
+        }
+      ],
+      "name": "BrickMinigameCfg",
+      "label": "砖块布局",
+      "description": "小游戏“打砖块”的布局和目标分。",
+      "category": "玩法与配置",
+      "filename": "BrickMinigameCfg.json",
+      "editor": "table",
+      "nativePage": false,
+      "allowIncomplete": true
+    },
+    "PianoCfg": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "int",
+          "label": "编号",
+          "default": 0
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "label": "曲名",
+          "default": ""
+        },
+        {
+          "name": "time",
+          "type": "float",
+          "label": "每拍秒数",
+          "default": 0.5
+        },
+        {
+          "name": "datas",
+          "type": "list<list<int>>",
+          "label": "音符和拍数",
+          "default": [],
+          "listDepth": 2
+        },
+        {
+          "name": "words",
+          "type": "list<string>",
+          "label": "歌词",
+          "default": [],
+          "listDepth": 1
+        }
+      ],
+      "name": "PianoCfg",
+      "label": "钢琴曲目",
+      "description": "小游戏“弹钢琴”的曲谱和歌词。",
+      "category": "玩法与配置",
+      "filename": "PianoCfg.json",
+      "editor": "table",
+      "nativePage": false,
+      "allowIncomplete": true
+    },
+    "BadmintonLevelCfg": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "int",
+          "label": "编号",
+          "default": 0
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "label": "名称",
+          "default": ""
+        },
+        {
+          "name": "npc",
+          "type": "int",
+          "label": "对手人物",
+          "default": 0,
+          "range": {
+            "table": "PersonCfg"
+          }
+        },
+        {
+          "name": "heavyRate",
+          "type": "float",
+          "label": "扣杀倾向",
+          "default": 0.4
+        },
+        {
+          "name": "hitRate",
+          "type": "float",
+          "label": "接球成功率",
+          "default": 0.85
+        },
+        {
+          "name": "moveSpeed",
+          "type": "float",
+          "label": "移动速度",
+          "default": 5
+        },
+        {
+          "name": "perfectRate",
+          "type": "float",
+          "label": "界内概率",
+          "default": 1
+        },
+        {
+          "name": "power",
+          "type": "float",
+          "label": "扣杀力度",
+          "default": 0.4
+        },
+        {
+          "name": "tackRate",
+          "type": "float",
+          "label": "球路提示",
+          "default": 1
+        },
+        {
+          "name": "achievement",
+          "type": "float",
+          "label": "获胜成就",
+          "default": 0
+        },
+        {
+          "name": "win",
+          "type": "list<list<float>>",
+          "label": "获胜奖励",
+          "default": [],
+          "listDepth": 2,
+          "editorType": "Effect"
+        }
+      ],
+      "name": "BadmintonLevelCfg",
+      "label": "羽毛球对手",
+      "description": "小游戏“羽毛球”的对手能力。",
+      "category": "玩法与配置",
+      "filename": "BadmintonLevelCfg.json",
+      "editor": "table",
+      "nativePage": false,
+      "allowIncomplete": true
+    },
+    "WeavingMinigameCfg": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "int",
+          "label": "编号",
+          "default": 0
+        },
+        {
+          "name": "colorCnt",
+          "type": "int",
+          "label": "颜色数",
+          "default": 3
+        },
+        {
+          "name": "segmentCnt",
+          "type": "int",
+          "label": "段数",
+          "default": 6
+        },
+        {
+          "name": "speed",
+          "type": "float",
+          "label": "每秒织造比例",
+          "default": 0.1
+        },
+        {
+          "name": "target",
+          "type": "float",
+          "label": "还原度要求",
+          "default": 0.8
+        }
+      ],
+      "name": "WeavingMinigameCfg",
+      "label": "针织花样",
+      "description": "小游戏“针织”的颜色数、段数和及格线。",
+      "category": "玩法与配置",
+      "filename": "WeavingMinigameCfg.json",
+      "editor": "table",
+      "nativePage": false,
+      "allowIncomplete": true
+    },
+    "DrawingMinigameCfg": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "int",
+          "label": "编号",
+          "default": 0
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "label": "名称",
+          "default": ""
+        },
+        {
+          "name": "texture",
+          "type": "string",
+          "label": "完成图",
+          "default": ""
+        },
+        {
+          "name": "node",
+          "type": "list<list<float>>",
+          "label": "连线点",
+          "default": [],
+          "listDepth": 2
+        },
+        {
+          "name": "edge",
+          "type": "list<int>",
+          "label": "连线顺序",
+          "default": [],
+          "listDepth": 1
+        },
+        {
+          "name": "playTIme",
+          "type": "int",
+          "label": "限时（秒）",
+          "default": 60
+        },
+        {
+          "name": "readyTime",
+          "type": "int",
+          "label": "准备时间（未使用）",
+          "default": 0
+        }
+      ],
+      "name": "DrawingMinigameCfg",
+      "label": "连线图",
+      "description": "小游戏“简笔画”的连线点和完成图。",
+      "category": "玩法与配置",
+      "filename": "DrawingMinigameCfg.json",
+      "editor": "table",
+      "nativePage": false,
+      "allowIncomplete": true
+    },
+    "MusicMinigameCfg": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "int",
+          "label": "编号",
+          "default": 0
+        },
+        {
+          "name": "audio",
+          "type": "int",
+          "label": "音乐",
+          "default": 0,
+          "range": {
+            "table": "AudioCfg"
+          }
+        },
+        {
+          "name": "target",
+          "type": "float",
+          "label": "及格比例",
+          "default": 0.5
+        },
+        {
+          "name": "secondSpeed",
+          "type": "float",
+          "label": "音符速度",
+          "default": 600
+        },
+        {
+          "name": "deltaTime",
+          "type": "float",
+          "label": "每拍秒数",
+          "default": 0.6
+        },
+        {
+          "name": "datas",
+          "type": "list<list<float>>",
+          "label": "谱面",
+          "default": [],
+          "listDepth": 2
+        }
+      ],
+      "name": "MusicMinigameCfg",
+      "label": "音游曲谱",
+      "description": "小游戏“音游”的音乐和谱面。",
+      "category": "玩法与配置",
+      "filename": "MusicMinigameCfg.json",
+      "editor": "table",
+      "nativePage": false,
+      "allowIncomplete": true
     }
   },
   "features": [

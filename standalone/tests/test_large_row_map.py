@@ -1,4 +1,5 @@
 """The native table validators accept real 500k maps without skipping row checks."""
+import isolate  # noqa: F401  never the settings of whoever runs this
 from pathlib import Path
 import sys
 import unittest
