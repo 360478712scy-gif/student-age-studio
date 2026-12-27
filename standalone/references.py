@@ -22,7 +22,7 @@ POINTS = {
     'PersonStateCfg': {'mutex': 'PersonStateCfg', 'attrId': 'PersonAttrCfg'}, 'PersonAttrCfg': {'order': 'PersonStateCfg'},
     'ItemCfg': {'talkId': 'TalkCfg', 'itemTag': 'ItemTagCfg'}, 'BookCfg': {'itemTag': 'ItemTagCfg'}, 'ShopCfg': {'next': 'ShopCfg / ' + ANY_ITEM}, 'LoveBreakfastCfg': {'item': ANY_ITEM}, 'FishCfg': {'item': ANY_ITEM},
     'BgCfg': {'audio': 'AudioCfg', 'gaozhongUrl': 'BgCfg'}, 'MapCfg': {'bg': 'BgCfg', 'bg2': 'BgCfg'}, 'CGCfg': {'startTalks': 'TalkCfg'}, 'AudioCfg': {'uiType': 'PersonCfg'},
-    'EndingPartCfg': {'evt': 'EvtCfg'}, 'EndingOptionCfg': {'part': 'EndingPartCfg'}, 'EndingDatingCfg': {'jump': 'EndingPartCfg'},
+    'EndingPartCfg': {'evt': 'EvtCfg'}, 'EndingOptionCfg': {'part': 'EndingPartCfg', 'part2': 'EndingPartCfg'}, 'EndingDatingCfg': {'jump': 'EndingPartCfg'},
     'MinigameActionCfg': {'startTalk': 'TalkCfg', 'winTalk': 'TalkCfg', 'loseTalk': 'TalkCfg'}, 'NegotiationCfg': {'talks': 'TalkCfg', 'talks2': 'TalkCfg'}, 'TalkInputMinigameCfg': {'talkId': 'TalkCfg', 'jumps': 'TalkCfg'},
     'LoveDrawCfg': {'talkId': 'TalkCfg'}, 'LoveGreetingCfg': {'talkId': 'TalkCfg'}, 'NpcActivityCfg': {'talkId': 'TalkCfg'}, 'ClubMemberCfg': {'headId': 'PersonCfg'}, 'RenshengguanMemoryCfg': {'npcId': 'PersonCfg'},
 }
@@ -53,7 +53,7 @@ def commands(fields):
     """{field: 'condition' | 'effect'} of a table's definition. The game keeps both as lists of numbers."""
     out = {}
     for f in fields:
-        if isinstance(f, dict) and f.get('name'):
+        if isinstance(f, dict) and f.get('name') and not f.get('itemFields'):  # lists of small lists of another kind: what an action costs is [attribute, amount]
             name, kind, editor = f['name'], str(f.get('type') or ''), str(f.get('editorType') or '').lower()
             if kind and not kind.startswith(('list<list', 'array', 'list<unknown')) and kind != 'list':
                 continue

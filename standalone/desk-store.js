@@ -87,12 +87,15 @@ class Work {
     if (!own(this.now, t)) { this.now = { ...this.now, [t]: rows }; this.base = { ...this.base, [t]: rows }; return; }
     const mine = this.now[t], old = this.base[t] || {}; this.follow(t, old, old, rows); this.now = { ...this.now, [t]: rebase(old, mine, rows, this.orig[t], this.miss(t)) }; this.base = { ...this.base, [t]: this.apart(t, rows, mine, k => !(k in old) && !(k in sent)) };
   }
-  /* 别处把 from 改成了 now：撤销记录里没有动过的字段跟着换。这样退回这里的一步时，回到别处现在的内容，不是它改之前的 */
+  /* 别处把 from 改成了 now：撤销记录里没有动过的字段跟着换。这样退回这里的一步时，回到别处现在的内容，不是它改之前的。
+     换过以后前后相同的一步已经没有可以退回的内容，不再留着，否则撤销只报一声却没有变化 */
   follow(t, was, from, now) {
-    if (from === now) return; for (const e of [...this.past, ...this.future]) for (const r of e.rows) {
+    if (from === now) return; const idle = new Set(); for (const e of [...this.past, ...this.future]) for (const r of e.rows) {
       const k = r[1], old = r[0] === t && (was[k] || this.orig[t]?.[k]), a = from[k] || old, b = now[k]; if (!old || !b || a === b || same(a, b)) continue;
       for (const i of [2, 3]) if (r[i]) { const x = r[i] = { ...r[i] }; for (const f of new Set([...Object.keys(a), ...Object.keys(b)])) if (!same(a[f], b[f])) { const v = same(x[f], old[f]) ? b[f] : meet(f, old[f], x[f], b[f]); if (v === undefined) delete x[f]; else x[f] = v; } }
+      if (r[2] && r[3] && same(r[2], r[3])) idle.add(r);
     }
+    if (idle.size) for (const steps of [this.past, this.future]) for (let i = steps.length; i--;) { const e = steps[i], left = e.rows.filter(r => !idle.has(r)); if (left.length) e.rows = left; else if (e.rows.length) steps.splice(i, 1); }
   }
   /* ── 另一版 ── 与别处改了同一段文字、还没有保存的地方。保存时一起交给后端留存；改回去了就不算 */
   miss(t) { return (k, list) => { for (const [path, other] of list) this.lost.set([t, k, JSON.stringify(path)].join('|'), { t, k, path, other }); }; }
@@ -136,6 +139,8 @@ class Work {
     }
     this.tell(); return out;
   }
+  /* 剧情里的一步是在别的页面上做的：这里留一个位置，撤销和重做时在那一页上一起动 */
+  tie(label, where) { this.past.push({ rows: [], label, key: null, where, time: Date.now() }); if (this.past.length > 200) this.past.shift(); this.future = []; this.tell(); }
   step(back) {
     const from = back ? this.past : this.future, to = back ? this.future : this.past, e = from.pop(); if (!e) return null; const now = { ...this.now }, fresh = new Set();
     // 只退回这一步改过的字段：之后别处填进来的内容不会一起消失
@@ -168,7 +173,7 @@ class Store {
       this.orig[t] = originals.tables[t] || {}; this.w.take(t, d.local); this.meta[t] = { label: d.label, fields: d.fields, fixed: d.editExistingOnly, hidden: new Set(d.hidden || []) }; this.warnings.push(...d.warnings);
     }
     D.save?.link?.();   // 剧情里刚改过、还没保存的行接到这一页上，之后只在这里改
-    this.takeRefs(data.refs);
+    this.takeRefs(data.refs); dispatchEvent(new CustomEvent('desk-read', { detail: { project: this.project.id, tables } }));
   }
   takeRefs(refs) {
     for (const [t, rows] of Object.entries(refs)) {

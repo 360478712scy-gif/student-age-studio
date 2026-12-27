@@ -5,26 +5,26 @@ const D = window.Desk, { esc, ico, first, strip, toast, fail, api } = D, num = v
 const warn = (t, soft) => `<div class="alert${soft ? ' soft' : ''}">${ico('warn')}<div>${t}</div></div>`, side = (t, html, tools = '') => `<header class="b-hd"><h2>${t}</h2>${tools}</header><div class="b-bd">${html}</div>`;
 
 /* ══ 条件开关 ══ 每个存档一份的开/关记录。名字存在模组的 StudentAgeStudio/switch-names.json */
-const TG = 'ToggleCfg', SN = 'SwitchNoteCfg', known = new Map();
-const uses = (P, id) => P.switches?.[id] || [], swName = (P, id) => strip(P.s.get(SN, id)?.name) || known.get(Number(id)) || (P.s.native(TG, id) ? '原版开关 ' : '开关 ') + id;
+const TG = 'ToggleCfg', SN = 'SwitchNoteCfg';
+const uses = (P, id) => P.switches?.[id] || [], swName = (P, id) => D.titleOf(TG, P.s.get(TG, id), P.s, id);
 /* 只有这些条件会在对应事情发生时触发检查，其余条件写进来也不会自动开启 */
 const AUTO = new Set(['3,1', '3,2', '3,3', '3,4', '3,11', '3,12', '3,13', '8,1', '8,2', '13,1', '13,2']);
 const place = (u, i) => `<button type="button" class="sw-u" data-do="sw-go" data-i="${i}"><strong>${esc(u.label || D.tableLabel(u.table) + ' ' + u.id)}</strong><small>${esc([D.tableLabel(u.table) === u.table ? '' : D.tableLabel(u.table), u.field].filter(Boolean).join(' · '))}</small>${u.own ? '' : '<em class="tag">原版</em>'}</button>`;
 const loadSwitches = P => api('bench-switches?projectId=' + encodeURIComponent(P.ctx.project.id)).then(r => { P.switches = r.uses; P.paint(); }).catch(fail);
 D.page('switches', {
   tables: [TG, SN], refs: ['PersonCfg'], table: TG, nameKey: null, about: '记录剧情走向的标记。由效果开启或关闭，由条件判断状态。',
-  async load(P) { for (const t of [...D.logic.templates('effect'), ...D.logic.templates('cond')]) for (const p of t.parameters || []) if (p.range?.table === TG) for (const [id, text] of p.suggest || []) known.set(Number(id), text); await loadSwitches(P); },
+  async load(P) { await D.logic.ready(); await loadSwitches(P); },
   list: { unit: '开关', add: '新建开关', glyph: 'flag', name: (r, P) => swName(P, r.id), note: (r, P) => { const u = uses(P, r.id), a = u.filter(x => /on|off/.test(x.how)).length, b = u.length - a; return u.length ? `设置 ${a} 处，判断 ${b} 处` : arr(r.cond).length ? '自动开启' : '尚未使用'; }, sort: (a, b) => a.id - b.id, make: () => ({ cond: [] }), added: (P, id) => P.s.add(SN, { name: '新开关', note: '' }, id), removed: (P, id) => { if (P.s.mine(SN, id)) P.s.remove(SN, id); }, copied: (P, id, old) => P.s.add(SN, { ...(P.s.get(SN, old.id) || { note: '' }), name: swName(P, old.id) + '（副本）' }, id), empty: '新建开关后，可在效果中开启，在条件中判断。' },
   head: (P, r, F) => F.ro ? `<h2 class="b-name">${esc(swName(P, r.id))}</h2>` : `<input class="b-name" data-sw-name value="${esc(swName(P, r.id))}" placeholder="输入开关名称" aria-label="名称">`,
   edit(P, r, F) {
     const odd = arr(r.cond).filter(c => !AUTO.has(c.slice(0, 2).map(Number).map(Math.abs).join(','))), all = arr(r.cond).length && odd.length === arr(r.cond).length;
-    return F.wrap('备注', `<textarea rows="2" data-sw-note placeholder="记录该开关的用途，仅在编辑器中显示" ${F.ro ? 'disabled' : ''}>${esc(P.s.get(SN, r.id)?.note || '')}</textarea>`, { cls: 'wide' }) + F.cond('cond', '自动开启条件', { empty: '无，仅由效果开启' })
-      + (all ? warn('当前条件不会触发自动检查。需至少添加一条“触发过事件”“选择过选项”或“看过对话”类条件。') : arr(r.cond).length ? '<p class="fd-n solo">全部条件满足时自动开启。由效果关闭后，条件再次满足时会重新开启。</p>' : '');
+    return D.sr.all(D.sr('note', '备注', `<textarea rows="2" data-sw-note data-key="note${r.id}" placeholder="记录该开关的用途，仅在编辑器中显示" aria-label="备注" ${F.ro ? 'disabled' : ''}>${esc(P.s.get(SN, r.id)?.note || '')}</textarea>`),
+      D.sr('cond', '自动开启', F.cond('cond', '', { empty: '未设置时，仅由效果开启' }), { tip: '全部条件满足时自动开启。由效果关闭后，条件再次满足时会重新开启。', bad: all ? ['当前条件不会触发自动检查。需至少添加一条“触发过事件”“选择过选项”或“看过对话”类条件。'] : [] }));
   },
   side(P, r) {
-    const u = uses(P, r.id), group = (t, how, none) => { const list = u.map((x, i) => [x, i]).filter(([x]) => how.includes(x.how)); return `<div class="sec">${t}${list.length ? `<small>${list.length}</small>` : ''}</div>${list.map(([x, i]) => place(x, i)).join('') || `<p class="fd-n solo">${none}</p>`}`; };
+    const u = uses(P, r.id), group = (t, how, none) => { const list = u.map((x, i) => [x, i]).filter(([x]) => how.includes(x.how)); return D.sr(how[0], t, list.map(([x, i]) => place(x, i)).join('') || `<p class="sr-say">${none}</p>`); };
     const auto = arr(r.cond).length, set = u.some(x => x.how === 'on'), read = u.some(x => x.how === 'is' || x.how === 'not');
-    return side('引用位置', `<div class="sw-lamp"><span class="${auto || set ? 'on' : ''}"></span><div><strong>初始为关闭</strong><small>${auto && set ? '由条件或效果开启' : auto ? '满足条件时自动开启' : set ? '由效果开启' : '尚无开启方式'}</small></div></div>${!P.switches ? '<i class="spinner"></i>' : (read && !set && !auto ? warn('该开关始终为关闭，要求其已开启的内容不会出现。') : '') + group('开启', ['on'], '尚无效果开启此开关') + group('关闭', ['off'], '尚无效果关闭此开关') + group('要求已开启', ['is'], '尚无条件要求此开关已开启') + group('要求未开启', ['not'], '尚无条件要求此开关未开启')}`);
+    return side('引用位置', `<div class="sw-lamp"><span class="${auto || set ? 'on' : ''}"></span><div><strong>初始为关闭</strong><small>${auto && set ? '由条件或效果开启' : auto ? '满足条件时自动开启' : set ? '由效果开启' : '尚无开启方式'}</small></div></div>${!P.switches ? '<i class="spinner"></i>' : (read && !set && !auto ? warn('该开关始终为关闭，要求其已开启的内容不会出现。') : '') + D.sr.all(group('由此开启', ['on'], '暂无效果'), group('由此关闭', ['off'], '暂无效果'), group('须已开启', ['is'], '暂无条件'), group('须未开启', ['not'], '暂无条件'))}`);
   },
   bind(P) { P.root.addEventListener('change', e => { const n = e.target, key = n.dataset?.swName !== undefined ? 'name' : n.dataset?.swNote !== undefined ? 'note' : ''; if (!key) return; const v = n.value.trim(), id = P.id; P.s.edit(key === 'name' ? '重命名开关' : '修改备注', () => { P.s.mine(SN, id) ? P.s.set(SN, id, key, v) : P.s.add(SN, { name: key === 'name' ? v : swName(P, id), note: key === 'note' ? v : '' }, id); if (!P.s.mine(TG, id) && !P.s.native(TG, id)) P.s.add(TG, { cond: [] }, id); }); }); },
   acts: { 'sw-go'(P, b) { const u = uses(P, P.id)[num(b.dataset.i)]; if (u) window.DeskShell.openRecord(u.table, u.id, u.label); } },
@@ -41,10 +41,13 @@ D.page('global-text', {
   head: (P, r) => `<h2 class="b-name">${esc(zone(num(r.id)))}</h2>`,
   edit(P, r, F) {
     const base = P.s.orig[TX]?.[r.id], lost = base ? holes(base.text).filter(h => !holes(r.text).includes(h)) : [], extra = base ? holes(r.text).filter(h => !holes(base.text).includes(h)) : [], pool = POOL.find(([a, b]) => r.id >= a && r.id <= b), few = pool && new Set(Object.values(P.s.all(TX)).filter(x => x.id >= pool[0] && x.id <= pool[1]).map(x => strip(x.text))).size < 5;
-    return F.area('text', '显示文字', { rows: 5 }) + (holes(base?.text).length && !F.ro ? `<div class="chips tx-h"><span class="note">数值占位</span>${holes(base.text).map(h => `<button type="button" class="mk${lost.includes(h) ? '' : ' on'}" data-do="tx-hole" data-v="${h}">${h}</button>`).join('')}</div>` : '') + (lost.length ? warn(`缺少占位 ${lost.join('、')}，对应数值将不会显示。`) : '') + (extra.length ? warn(`占位 ${extra.join('、')} 没有对应数值，将原样显示。`) : '') + (few ? warn(`${pool[2]}至少需要 5 句不同的台词，否则进入店铺时游戏会停止响应。`) : '') + (first(base?.icon) ? F.image('icon', '标题图片', { w: 220, h: 80, prefix: 'result/', title: '选择标题图片', note: '结算窗口显示此图片，修改文字不会改变图片内容' }) : '') + (!base ? '<p class="fd-n solo">新增文本需由效果“显示提示文字”等引用后才会出现。</p>' : '');
+    return D.sr.all({ key: 'form' }, F.area('text', '显示文字', { rows: 5 }), holes(base?.text).length && !F.ro ? D.sr('holes', '数值占位', `<div class="chips">${holes(base.text).map(h => `<button type="button" class="mk${lost.includes(h) ? '' : ' on'}" data-do="tx-hole" data-v="${h}">${h}</button>`).join('')}</div>`, { cls: 'tx-h', tip: '显示时替换为对应的数值' }) : '',
+      first(base?.icon) ? F.image('icon', '标题图片', { w: 220, h: 80, prefix: 'result/', title: '选择标题图片', note: '结算窗口显示此图片，修改文字不会改变图片内容' }) : '') + (lost.length ? warn(`缺少占位 ${lost.join('、')}，对应数值将不会显示。`) : '') + (extra.length ? warn(`占位 ${extra.join('、')} 没有对应数值，将原样显示。`) : '') + (few ? warn(`${pool[2]}至少需要 5 句不同的台词，否则进入店铺时游戏会停止响应。`) : '') + (!base ? '<p class="fd-n solo">新增文本需由效果“显示提示文字”等引用后才会出现。</p>' : '');
   },
   side: (P, r) => { const base = P.s.orig[TX]?.[r.id]; return side('显示效果', `<div class="tx-now">${rich(r.text) || '&nbsp;'}</div>${base && P.s.mine(TX, r.id) ? `<div class="sec">原文</div><div class="tx-old">${rich(base.text)}</div>` : ''}`); },
-  check(P) { for (const [a, b, l] of POOL) if (Object.keys(P.s.local(TX)).some(i => i >= a && i <= b) && new Set(Object.values(P.s.all(TX)).filter(x => x.id >= a && x.id <= b).map(x => strip(x.text))).size < 5) return l + '至少需要 5 句不同的台词。'; return Object.values(P.s.local(TX)).some(r => r.text === null || r.text === undefined) ? '存在未填写内容的文本。' : ''; },
+  flaw: r => r.text === null || r.text === undefined ? ['尚未填写内容', 'text'] : '',
+  /* 正在编辑的那一组由表单里的提示说明 */
+  check(P) { const own = Object.keys(P.s.local(TX)).map(Number), at = POOL.find(([a, b]) => !(num(P.id) >= a && num(P.id) <= b) && own.some(i => i >= a && i <= b) && new Set(Object.values(P.s.all(TX)).filter(x => x.id >= a && x.id <= b).map(x => strip(x.text))).size < 5); return at ? { name: at[2], say: '至少需要 5 句不同的台词', id: own.find(i => i >= at[0] && i <= at[1]), path: 'text' } : ''; },
   acts: { 'tx-hole'(P, b) { const n = P.root.querySelector('textarea[data-set]'), v = b.dataset.v; if (!n) return; if (n.value.includes(v)) { n.focus(); const i = n.value.indexOf(v); n.setSelectionRange(i, i + v.length); return; } const i = document.activeElement === n ? n.selectionStart : n.value.length; P.s.set(TX, P.id, 'text', n.value.slice(0, i) + v + n.value.slice(i), { key: null, label: '插入占位' }); } },
 });
 
@@ -75,7 +78,7 @@ D.page('advanced', {
   tabs: [{
     id: 'main', get table() { return at.table; }, open: false, nameKey: null,
     list: { unit: '条目', add: '新建条目', name: r => strip(D.nameOf(r)) || '编号 ' + r.id, note: r => '编号 ' + r.id, tools: P => `<div class="li-tool"><button type="button" class="dp" data-do="ad-table"><span>${esc(P.s.meta[at.table]?.label || at.table)}</span>${ico('down')}</button></div>`, make: P => { const row = {}; for (const f of P.s.meta[at.table].fields || []) if (f.name !== 'id') row[f.name] = structuredClone(f.default ?? (String(f.type).startsWith('list') ? [] : f.type === 'string' ? '' : 0)); return row; } },
-    edit(P, r, F) { const page = window.DeskShell.pageOfTable(at.table), fields = (P.s.meta[at.table].fields || []).filter(f => f.name !== 'id'), seen = new Set(fields.map(f => f.name)), more = Object.keys(r).filter(k => k !== 'id' && !seen.has(k)).map(k => ({ name: k, label: k, type: 'any' })); return (page && page !== 'advanced' ? `<div class="ad-to"><span>该内容可在“${esc(window.DeskMap.label(page))}”页面编辑。</span><button type="button" class="quiet" data-do="ad-page" data-v="${page}">${ico('jump')}打开页面</button></div>` : '') + `<div class="ad-f">${[...fields, ...more].map(f => control(F, f)).join('')}</div>`; },
+    edit(P, r, F) { const page = window.DeskShell.pageOfTable(at.table), fields = (P.s.meta[at.table].fields || []).filter(f => f.name !== 'id'), seen = new Set(fields.map(f => f.name)), more = Object.keys(r).filter(k => k !== 'id' && !seen.has(k)).map(k => ({ name: k, label: k, type: 'any' })); return (page && page !== 'advanced' ? `<div class="ad-to"><span>该内容可在“${esc(window.DeskMap.label(page))}”页面编辑。</span><button type="button" class="quiet" data-do="ad-page" data-v="${page}">${ico('jump')}打开页面</button></div>` : '') + D.sr.all({ name: 120 }, [...fields, ...more].map(f => control(F, f))); },
     side: (P, r, F) => side('JSON', `<textarea class="code ad-json" spellcheck="false" data-json ${F.ro ? 'readonly' : ''}>${esc(JSON.stringify(r, null, 2))}</textarea><p class="fd-n solo">${F.ro ? '' : '修改后点击文本框外部即可应用。'}</p>`, `<button type="button" class="quiet" data-do="ad-file">${ico('code')}编辑整个文件</button>`),
   }],
   bind(P) {

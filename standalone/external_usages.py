@@ -119,6 +119,10 @@ def apply_draft(store, project, groups, previous, all_maps, touched, api, normal
     else:
         all_maps.update(working); touched.update(changed)
         return result, []
+    apart = _apart(store, project, draft, previous, all_maps, touched, api, normalized_entries) if isinstance(draft, dict) else None
+    if apart:
+        for issue in apart[1]: save_review.note(issue)
+        return apart
     # Retain the previous ownership ledger even when a partially edited use no
     # longer includes it. It describes CFGs left untouched by this failed plan.
     if isinstance(draft, dict) and isinstance(previous, dict):
@@ -132,6 +136,65 @@ def apply_draft(store, project, groups, previous, all_maps, touched, api, normal
     notes = list(dict.fromkeys([*notes, '用途草稿已保存，未完成的绑定沿用原有游戏配置。']))
     for issue in notes: save_review.note(issue)
     return draft, notes
+
+
+def _settled(store, project, draft, previous, all_maps):
+    """Folders beside what the game holds now: an entry that was moved to a later line of the same dialogue is followed, one
+    that names another dialogue has been given away. Returns (folders, those before, [names of dialogues that lost a place], followed any)."""
+    cache, lost, followed = {}, [], False
+    def value(use):
+        d, target = KINDS.get(use.get('kind')), use.get('_target')
+        if not d or not isinstance(target, dict): return None, None
+        if d['table'] not in cache: cache[d['table']] = {**rows_for(store, project, d['table']), **all_maps.get(d['table'] + '.json', {})}
+        row = cache[d['table']].get(str(target.get('recordId')))
+        return target, read_path(row, target['path']) if row is not None else None
+    draft, previous = clone(draft), clone(previous) if isinstance(previous, dict) else {}
+    for fid, folder in draft.items():
+        before = previous.get(fid) if isinstance(previous.get(fid), dict) else {}
+        for old in [u for u in before.get('uses') or [] if isinstance(u, dict)] if isinstance(before.get('uses'), list) else []:
+            target, now = value(old)
+            if not target or now == target.get('written'): continue
+            first = now
+            while isinstance(first, list): first = first[0] if first else None
+            mine = next((u for u in folder.get('uses') or [] if isinstance(u, dict) and u.get('id') == old.get('id')), None) if isinstance(folder, dict) and isinstance(folder.get('uses'), list) else None
+            if type(first) is int and first and first in (folder.get('talkIds') or [] if isinstance(folder, dict) else []):
+                followed = True
+                for use in (old, *([mine] if mine else [])): use['_target'], use['entryId'] = {**target, 'written': clone(now)}, first
+            else:
+                before['uses'] = [u for u in before['uses'] if u is not old]
+                if mine: folder['uses'] = [u for u in folder['uses'] if u is not mine]; lost.append(folder.get('name') or fid)
+    return draft, previous, lost, followed
+
+
+def _apart(store, project, draft, previous, all_maps, touched, api, normalized_entries):
+    """One use that cannot be bound yet stays a draft and does not keep the others from the game: (folders, notes), or nothing."""
+    from external_dialogues import folders
+    try: draft, previous, lost, followed = _settled(store, project, draft, previous, all_maps)
+    except (api.ApiError, TypeError, KeyError, IndexError, AttributeError, ValueError): return None
+    maps, bad = lambda: {name: dict(rows) if isinstance(rows, dict) else rows for name, rows in all_maps.items()}, {}
+    for fid, f in draft.items():
+        wrong = []
+        folders({fid: f}, all_maps.get('TalkCfg.json', {}), api, wrong)
+        uses = f.get('uses') if isinstance(f, dict) else None
+        if wrong: bad[fid] = wrong[0]
+        elif isinstance(uses, list) and uses and (f != previous.get(fid) or any(not isinstance(u, dict) or not u.get('_target') for u in uses)):
+            try: apply(store, project, {fid: f}, {fid: previous[fid]} if fid in previous else {}, maps(), set(), api, normalized_entries)
+            except api.ApiError as error: bad[fid] = error.message
+            except (TypeError, KeyError, IndexError, AttributeError, ValueError) as error: bad[fid] = '用途参数尚未完成：' + str(error)
+    if not bad and not lost and not followed: return None
+    working, changed = maps(), set()
+    groups = {fid: f for fid, f in draft.items() if fid not in bad}
+    groups.update({fid: previous[fid] for fid in bad if any(isinstance(u, dict) and u.get('_target') for u in (previous.get(fid) or {}).get('uses') or [])})  # what it was bound to before stays
+    try: result = apply(store, project, groups, previous, working, changed, api, normalized_entries)
+    except (api.ApiError, TypeError, KeyError, IndexError, AttributeError, ValueError): return None
+    all_maps.update(working); touched.update(changed)
+    for fid in bad:
+        old = {u.get('id'): u for u in (previous.get(fid) or {}).get('uses') or [] if isinstance(u, dict)}
+        result[fid] = clone(draft[fid])
+        for use in result[fid].get('uses') or [] if isinstance(result[fid], dict) and isinstance(result[fid].get('uses'), list) else ():
+            if isinstance(use, dict) and '_target' in old.get(use.get('id'), {}): use['_target'] = clone(old[use['id']]['_target'])
+    title = lambda fid: (draft[fid].get('name') if isinstance(draft[fid], dict) else None) or fid
+    return {fid: result[fid] for fid in draft}, [*(f'“{title(fid)}”尚未绑定到播放位置，已保留为草稿：{text}' for fid, text in bad.items()), *(f'“{name}”原来的播放位置已在别处改为其他内容，绑定已解除。' for name in lost)]
 
 
 def apply(store,project,groups,previous,all_maps,touched,api,normalized_entries=None):

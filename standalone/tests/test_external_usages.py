@@ -179,13 +179,13 @@ class ExternalUsesTests(unittest.TestCase):
         result=self.save(d['folders']['one']['uses']);self.assertTrue(result['warnings'])
         self.assertEqual(self.read('MinigameActionCfg')['701']['startTalk'],9999)
         self.save([]);self.assertEqual(self.read('MinigameActionCfg')['701']['startTalk'],9999)
-    def test_bound_entry_deletion_saves_draft_and_keeps_safe_deletion_redirect(self):
+    def test_deleting_the_bound_line_binds_the_next_one(self):
         d=self.save([self.use('mini-start',npc=3,level=1)])
         p=self.request(d['folders']['one']['uses']);del p['talks']['9001'];p['folders']['one']['talkIds']=[9002]
-        result=ext.save(self.store,p,b);self.assertTrue(result['warnings'])
+        result=ext.save(self.store,p,b);self.assertEqual(result['warnings'],[])
         self.assertNotIn('9001',self.read('TalkCfg'))
         self.assertEqual(self.read('MinigameActionCfg')['701']['startTalk'],9002)
-        self.assertEqual(result['folders']['one']['uses'][0]['entryId'],9001)
+        self.assertEqual(result['folders']['one']['uses'][0]['entryId'],9002)
     def test_sequence_batch_deletion_reassigns_gift_and_minigame_then_unlinks(self):
         rows=self.read('TalkCfg');rows['9002']['nextTalk']=[9003]
         rows['9003']={'id':9003,'content':'保留末句','nextTalk':[],'future':'keep'};self.write('TalkCfg',rows)
@@ -204,12 +204,12 @@ class ExternalUsesTests(unittest.TestCase):
         self.assertEqual(self.read('MinigameActionCfg')['705']['startTalk'],0)
         self.assertFalse(self.read('TalkCfg'))
 
-    def test_batch_deletion_does_not_hide_foreign_binding_change(self):
+    def test_batch_deletion_keeps_what_another_window_has_bound(self):
         d=self.save([self.use('mini-start',npc=3,level=1)])
         r=self.read('MinigameActionCfg');r['701']['startTalk']=9002;self.write('MinigameActionCfg',r)
         p=self.request(d['folders']['one']['uses']);del p['talks']['9001']
         p['folders']['one']['talkIds']=[9002];p['folders']['one']['uses'][0]['entryId']=9002
-        result=ext.save(self.store,p,b);self.assertTrue(result['warnings'])
+        ext.save(self.store,p,b)
         self.assertNotIn('9001',self.read('TalkCfg'))
         self.assertEqual(self.read('MinigameActionCfg')['701']['startTalk'],9002)
     def test_existing_event_callback_keeps_folder_visible_after_save(self):

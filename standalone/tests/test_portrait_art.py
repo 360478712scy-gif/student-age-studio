@@ -688,7 +688,7 @@ class Portraits(Workspace):
             patcher.start()
             self.addCleanup(patcher.stop)
         real = self.get_studio()._load
-        self.get_studio()._load = lambda pid: (lambda project, doc: (project, {**doc, 'persons': {**doc.get('persons', {}), '103': row}}))(*real(pid))
+        self.get_studio()._load = lambda pid, *more: (lambda project, doc: (project, {**doc, 'persons': {**doc.get('persons', {}), '103': row}}))(*real(pid, *more))
         return row, frame
 
     def on_stage(self, row, im):

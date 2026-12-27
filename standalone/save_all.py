@@ -6,7 +6,7 @@ save bounce, and nobody's work is overwritten with an older copy. Nothing is ref
 what the checks dislike is written as sent and reported. Only a disk that cannot be written leaves something
 behind, and that part stays in the window and in the draft.
 """
-from plain import clone
+from plain import clone, same
 import hashlib
 import json
 import os
@@ -85,7 +85,7 @@ def merged(base, mine, there):
         return clone(mine)
     out = clone(there)
     for key in {*base, *mine}:
-        if mine.get(key) != base.get(key) or (key in mine) != (key in base):
+        if not same(mine.get(key), base.get(key)) or (key in mine) != (key in base):
             if key in mine:
                 out[key] = _meet(key, base.get(key), mine[key], there.get(key))
             else:

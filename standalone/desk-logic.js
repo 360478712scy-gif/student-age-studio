@@ -19,9 +19,10 @@ function find(kind, row) {
 }
 const param = (t, i) => (t.parameters || []).find(p => p.index === (i >= t.template.length && Number.isInteger(t.repeatFrom) ? t.repeatFrom : i));
 const copy = v => JSON.parse(JSON.stringify(v));   // 剧本里的行是代理对象，structuredClone 复制不了
-function tables(kind, rows) { const out = new Set(); for (const row of Array.isArray(rows) ? rows : []) { const t = find(kind, row); for (const p of t?.parameters || []) if (p.range?.table) p.range.table.split(/\s*\/\s*/).forEach(x => out.add(x)); } return [...out]; }
+function tables(kind, rows) { const out = new Set(); for (const row of Array.isArray(rows) ? rows : []) { const t = find(kind, row); for (const p of t?.parameters || []) if (p.range?.table) p.range.table.split(/\s*\/\s*/).forEach(x => out.add(x)); } if (out.has('ShopCfg') || out.has('DIYCfg')) out.add('ItemCfg').add('BookCfg'); return [...out]; }   // 商品没有自己的名称，取同编号的物品
 
-const nameOf = (store, table, id) => { for (const t of table.split(/\s*\/\s*/)) { const r = store.ref(t, id); if (r) return D.nameOf(r) || '未命名'; } if (table.includes('TalkCfg') || table.includes('OptionCfg')) return store.talkNames[table + id] || (Number(id) ? '#' + id : '请选择'); return Number(id) ? (table.split(/\s*\/\s*/).every(t => store.refs[t] || store.now[t]) ? '已删除的内容 ' + id : '…') : table === 'PersonCfg' ? '主角' : '请选择'; };
+/* 知识、学习方法、价值观和成就不在游戏的数据表里，名称取自目录（p.options） */
+const nameOf = (store, table, id, p) => { for (const t of table.split(/\s*\/\s*/)) { const r = store.ref(t, id); if (r) return D.titleOf(t, r, store, id) || '未命名'; } const known = p && optionOf(p, id); if (known) return known[1]; if (table.includes('TalkCfg') || table.includes('OptionCfg')) return store.talkNames[table + id] || (Number(id) ? '#' + id : '请选择'); return Number(id) ? (table.split(/\s*\/\s*/).every(t => store.refs[t] || store.now[t]) ? '已删除的内容 ' + id : '…') : table === 'PersonCfg' ? '主角' : '请选择'; };
 const fix = v => String(Math.round(Number(v) * 1e4) / 1e4);
 const signed = v => (Number(v) > 0 ? '+' : Number(v) < 0 ? '−' : '') + fix(Math.abs(Number(v) || 0));
 const optionOf = (p, v) => (p.options || []).map(o => Array.isArray(o) ? o : [o.value, o.label]).find(o => Number(o[0]) === Number(v));
@@ -32,7 +33,7 @@ function sentence(kind, row, store, { path = '', plain = false, ro = false } = {
   if (!t) return plain ? '自定义指令 ' + JSON.stringify(row) : `<span class="lg-raw">自定义指令 <input class="tk-t" data-set="${esc(path)}" data-kind="nums" value="${esc(Array.isArray(row) ? row.join(', ') : JSON.stringify(row ?? ''))}" ${off} aria-label="指令数值"></span>`;
   const token = (i, fmt) => {
     const p = param(t, i) || {}, v = row[i];
-    if (p.range?.table) { const n = nameOf(store, p.range.table, v); return plain ? '「' + n + '」' : `<button type="button" class="tk" ${off} data-do="lg-pick" data-at="${esc(path)}" data-i="${i}">${D.pic(store, p.range.table, v, 'tk-pic')}${esc(n)}</button>`; }
+    if (p.range?.table) { const n = nameOf(store, p.range.table, v, p); return plain ? '「' + n + '」' : `<button type="button" class="tk" ${off} data-do="lg-pick" data-at="${esc(path)}" data-i="${i}">${D.pic(store, p.range.table, v, 'tk-pic')}${esc(n)}</button>`; }
     const opt = optionOf(p, v); if (p.options?.length) { const n = opt ? opt[1] : v; return plain ? n : `<button type="button" class="tk" ${off} data-do="lg-option" data-at="${esc(path)}" data-i="${i}">${esc(n)}</button>`; }
     const text = fmt === '+' ? signed(v) : fmt === '%' ? signed(Number(v) * 100) + '%' : fix(v ?? 0); if (plain) return ' ' + text + ' ';
     const tone = fmt ? (Number(v) > 0 ? ' up' : Number(v) < 0 ? ' down' : '') : '';
@@ -45,11 +46,16 @@ function sentence(kind, row, store, { path = '', plain = false, ro = false } = {
     return token(i, fmt) + more.map(k => and + token(k, fmt) + (ro ? '' : `<button type="button" class="tk-x" data-do="lg-less" data-at="${esc(path)}" data-i="${k}" aria-label="移除此${esc(name)}">${ico('x')}</button>`)).join('') + (ro ? '' : `<button type="button" class="tk-x add" data-do="lg-also" data-at="${esc(path)}" aria-label="增加${esc(name)}" data-tip="增加${esc(name)}">${ico('plus')}</button>`);
   }).join('');
 }
-/* 一组条件或效果。at 是 表|编号|字段 */
-function field(store, kind, at, label, { rows, note = '', empty, add, ro = store.readOnly, quick = [] } = {}) {
-  const list = Array.isArray(rows) ? rows : [], miss = tables(kind, list).filter(t => !['TalkCfg', 'OptionCfg'].includes(t)); if (!T[kind]) { ready().then(() => store.onChange(true)).catch(D.fail); } else if (miss.length) store.need(...miss);
+/* 一项的名称：说明收在提示里，small 是名称后的小字。表单的每一行都用它 */
+const tag = (name, { tip = '', small = '' } = {}) => `<div class="fd-l"${tip ? ` data-tip="${esc(tip)}"` : ''}>${name}${small ? `<small>${small}</small>` : ''}${tip ? '<i class="fd-q">?</i>' : ''}</div>`;
+/* 一组条件或效果。at 是 表|编号|字段。写好的每条占一行；下面一行依次为：尚无内容时的说明、添加、常用的几种，整组操作在右端。
+   quick 是 [[名称, 内容]]，列出时不再写“无效果”这类说明，写明实际结果的（例如“始终可触发”）照常显示。
+   tip 收在名称的提示里，note 是名称后的小字，beside(i) 放在第 i 条的右侧。skip 是已由别的控件显示的那一条（例如年级按钮），这里不再写成句子，整组操作也不动它 */
+function field(store, kind, at, label, { rows, note = '', tip = '', empty, add, ro = store.readOnly, quick = [], skip = -1, beside } = {}) {
+  const list = Array.isArray(rows) ? rows : [], seen = list.map((row, i) => [row, i]).filter(x => x[1] !== skip), hide = skip < 0 ? '' : `data-skip="${skip}"`, miss = tables(kind, list).filter(t => !['TalkCfg', 'OptionCfg'].includes(t)); if (!T[kind]) { ready().then(() => store.onChange(true)).catch(D.fail); } else if (miss.length) store.need(...miss);
   D.talkNames?.(store, kind, list);
-  return `<div class="lg" data-hot="${esc(at)}" data-key="${esc(at.split('|').slice(2).join('|') || at)}"><div class="lg-hd"><span>${esc(label)}</span>${note ? `<small>${esc(note)}</small>` : ''}${list.length || !ro ? `<button type="button" class="lg-more" data-do="lg-set" data-at="${esc(at)}" data-kind="${kind}" ${ro ? 'data-ro' : ''} aria-label="整组操作" data-tip="复制、粘贴或存为常用组合">${ico('more')}</button>` : ''}</div>${list.length ? `<div class="lg-list">${list.map((row, i) => `<div class="lg-row" data-key="${i}"><span class="lg-say">${T[kind] ? sentence(kind, row, store, { path: at + '.' + i, ro }) : '…'}</span>${ro ? '' : `<button type="button" class="lg-more" data-do="lg-more" data-at="${esc(at)}" data-i="${i}" data-kind="${kind}" aria-label="更多">${ico('more')}</button>`}</div>`).join('')}</div>` : `<p class="lg-none">${esc(empty || (kind === 'cond' ? '无条件，始终成立' : '无效果'))}</p>`}${ro ? '' : `<div class="lg-add"><button type="button" data-do="lg-add" data-at="${esc(at)}" data-kind="${kind}">${ico('plus')}${esc(add || (kind === 'cond' ? '添加条件' : '添加效果'))}</button>${quick.map(q => `<button type="button" class="quiet" data-do="lg-quick" data-at="${esc(at)}" data-row="${esc(JSON.stringify(q[1]))}">${esc(q[0])}</button>`).join('')}</div>`}</div>`;
+  const said = empty || (kind === 'cond' ? '始终成立' : '无效果'), none = seen.length || !ro && quick.length && /^(无|暂无)[^，。]*$/.test(said) ? '' : `<span class="lg-none">${esc(said)}</span>`, more = seen.length || !ro ? `<button type="button" class="lg-more" data-do="lg-set" data-at="${esc(at)}" data-kind="${kind}" ${hide} ${ro ? 'data-ro' : ''} aria-label="整组操作" data-tip="复制、粘贴或存为常用组合">${ico('more')}</button>` : '';
+  return `<div class="lg" data-hot="${esc(at)}" data-key="${esc(at.split('|').slice(2).join('|') || at)}">${label || note ? tag(esc(label), { tip, small: esc(note) }) : ''}<div class="fd-c">${seen.length ? `<div class="lg-list">${seen.map(([row, i]) => `<div class="lg-row" data-key="${i}"><span class="lg-say">${T[kind] ? sentence(kind, row, store, { path: at + '.' + i, ro }) : '…'}</span>${beside?.(i) || ''}${ro ? '' : `<button type="button" class="lg-more" data-do="lg-more" data-at="${esc(at)}" data-i="${i}" data-kind="${kind}" ${hide} aria-label="更多">${ico('more')}</button>`}</div>`).join('')}</div>` : ''}${ro ? none + more : `<div class="lg-add" data-key="add">${none}<button type="button" data-do="lg-add" data-at="${esc(at)}" data-kind="${kind}">${ico('plus')}${esc(add || (kind === 'cond' ? '添加条件' : '添加效果'))}</button>${quick.map(q => `<button type="button" class="quiet" data-do="lg-quick" data-at="${esc(at)}" data-row="${esc(JSON.stringify(q[1]))}">${esc(q[0])}</button>`).join('')}${more}</div>`}</div></div>`;
 }
 /* 纯文字的一行说明，用在列表和预览里 */
 function brief(store, kind, rows, max = 3) { const list = Array.isArray(rows) ? rows : []; if (!T[kind]) return ''; const miss = tables(kind, list).filter(t => !['TalkCfg', 'OptionCfg'].includes(t)); if (miss.length) store.need(...miss); return list.slice(0, max).map(r => sentence(kind, r, store, { plain: true }).replace(/\s+/g, ' ').trim()).join('，') + (list.length > max ? '，等 ' + list.length + ' 条' : ''); }
@@ -79,11 +85,13 @@ function chooseTemplate(anchor, kind, only, store) {
     node.onclick = e => { const b = e.target.closest('[data-g]'), t = e.target.closest('[data-t]'), whole = e.target.closest('[data-set-key]'); if (e.target.closest('[data-raw]')) return close({ raw: true }); if (whole) return close({ rows: mine.find(s => s.key === whole.dataset.setKey).rows }); if (b) { g = b.dataset.g; q = input.value = ''; paint(); input.focus(); } else if (t) { const found = set.find(x => x.i === Number(t.dataset.t)); D.state.set('logic:' + kind, [found.i, ...recent(kind).filter(i => i !== found.i)].slice(0, 12)); close(found); } };
   } });
 }
+/* 写进一条，返回它的位置。须先成立的条件（needs）一并写在前面：没有手机时查询短信，游戏会报错。短信自身的条件由手机判断，不需要 */
+const put = (table, list, t, row) => { for (const need of table === 'PhoneMsgCfg' ? [] : t.needs || []) if (!list.some(r => String(r) === String(need))) list.push(copy(need)); return list.push(row) - 1; };
 /* 编辑台把 data-do="lg-*" 的点击转到这里。at = 表|编号|字段路径 */
 const split = at => { const [t, id, ...rest] = at.split('|'); return [t, id, rest.join('|')]; };
 async function pickParam(store, t, at, i, p, anchor) {
-  const [table, id, path] = split(at), now = store.value(table, id, path + '.' + i);
-  if (p.range?.table) { const v = await D.pickRecord(store, p.range.table, { title: '选择' + p.label.replace(/（.*?）/g, ''), value: now, allowZero: p.range.startId === 0 || (p.range.table === 'PersonCfg' && t.kind === 'cond') }); if (v !== undefined && v !== null) store.set(table, id, path + '.' + i, Number(v), { key: null }); return v; }
+  const [table, id, path] = split(at), now = store.value(table, id, path + '.' + i), from = p.range?.table?.split(/\s*\/\s*/) || []; if (from.length && p.options?.length) await store.need(...from);
+  if (from.length && !(p.options?.length && from.every(t => !Object.keys(store.all(t) || {}).length))) { const v = await D.pickRecord(store, p.range.table, { title: '选择' + p.label.replace(/（.*?）/g, ''), value: now, allowZero: p.range.startId === 0 || (p.range.table === 'PersonCfg' && t.kind === 'cond') }); if (v !== undefined && v !== null) store.set(table, id, path + '.' + i, Number(v), { key: null }); return v; }
   if (p.options?.length) { const it = await menu(anchor, p.options.map(o => Array.isArray(o) ? o : [o.value, o.label]).map(([v, l]) => ({ label: l, on: Number(v) === Number(now), v }))); if (it) store.set(table, id, path + '.' + i, Number(it.v), { key: null }); return it?.v; }
 }
 const acts = {
@@ -92,18 +100,18 @@ const acts = {
     if (t.raw) { const v = await D.ask({ title: '自定义指令', text: '数字以逗号分隔，与游戏内格式一致。', input: { placeholder: kind === 'cond' ? '例如：2, 0, 9' : '例如：1, 1, 100, 5', max: 400 }, yes: '添加' }); if (!v) return; const row = String(v).replace(/[[\]]/g, '').split(/[,，\s]+/).filter(Boolean).map(Number); if (!row.length || row.some(n => !Number.isFinite(n))) throw Error('指令须为以逗号分隔的数字。'); return P.s.list(table, id, path, l => { l.push(row); }, '添加自定义指令'); }
     if (t.rows) return P.s.list(table, id, path, l => { l.push(...copy(t.rows)); }, '添加' + SETS);
     const first = (t.parameters || []).find(p => p.range?.table), row = t.template.slice(); if (first) await P.s.need(...first.range.table.split(/\s*\/\s*/).filter(x => !['TalkCfg', 'OptionCfg'].includes(x)));
-    const n = P.s.list(table, id, path, list => list.push(row) - 1, '添加' + (kind === 'cond' ? '条件' : '效果'));
+    const n = P.s.list(table, id, path, list => put(table, list, t, row), '添加' + (kind === 'cond' ? '条件' : '效果'));
     if (first) { const v = await pickParam(P.s, t, at + '.' + n, first.index, first, b); if (v === undefined || v === null) return; }
     requestAnimationFrame(() => { const box = P.root.querySelector(`[data-hot="${CSS.escape(at)}"] .lg-row[data-key="${n}"] .tk-n`); box?.focus(); box?.select?.(); });
   },
   /* 标题右边的整组操作。只读的原版内容也能复制走 */
   'lg-set'(P, b) {
-    const kind = b.dataset.kind, [t, id, path] = split(b.dataset.at), rows = P.s.value(t, id, path) || [], ro = b.hasAttribute('data-ro'), held = clip[kind], n = NOUN[kind];
+    const kind = b.dataset.kind, [t, id, path] = split(b.dataset.at), skip = Number(b.dataset.skip ?? -1), rows = (P.s.value(t, id, path) || []).filter((_, i) => i !== skip), ro = b.hasAttribute('data-ro'), held = clip[kind], n = NOUN[kind];
     menu(b, [rows.length ? { label: `复制全部${n}`, note: rows.length + ' 条', icon: 'copy', run: () => { clip[kind] = copy(rows); D.toast(`已复制 ${rows.length} 条${n}，可粘贴到其他条目。`); } } : null, held && !ro ? { label: `粘贴${n}`, note: held.length + ' 条', icon: 'clip', run: () => P.s.list(t, id, path, l => { l.push(...copy(held)); }, '粘贴' + n) } : null,
-      rows.length ? { label: '存为常用组合', icon: 'star', run: () => saveSet(kind, rows, P.s) } : null, rows.length && !ro ? '-' : null, rows.length && !ro ? { label: `清空${n}`, icon: 'trash', danger: true, run: () => P.s.list(t, id, path, l => { l.length = 0; }, '清空' + n) } : null,
+      rows.length ? { label: '存为常用组合', icon: 'star', run: () => saveSet(kind, rows, P.s) } : null, rows.length && !ro ? '-' : null, rows.length && !ro ? { label: `清空${n}`, icon: 'trash', danger: true, run: () => P.s.list(t, id, path, l => { l.splice(0, l.length, ...l.filter((_, i) => i === skip)); }, '清空' + n) } : null,
       !rows.length && !held ? { label: `暂无可粘贴的${n}`, disabled: true } : null], { side: 'left' });
   },
-  'lg-quick'(P, b) { const [t, id, path] = split(b.dataset.at); const n = P.s.list(t, id, path, l => l.push(JSON.parse(b.dataset.row)) - 1, '添加'), at = b.dataset.at; requestAnimationFrame(() => requestAnimationFrame(() => { const box = P.root.querySelector(`[data-hot="${CSS.escape(at)}"]`); if (document.activeElement === document.body) (box?.querySelector(`.lg-row[data-key="${n}"] button,.lg-row[data-key="${n}"] input`) || box?.querySelector('[data-do=lg-add]'))?.focus({ preventScroll: true }); })); },
+  'lg-quick'(P, b) { const [t, id, path] = split(b.dataset.at); const at = b.dataset.at, row = b.dataset.row, first = !b.closest('.lg').querySelector('.lg-row'), n = P.s.list(t, id, path, l => l.push(JSON.parse(row)) - 1, '添加'); requestAnimationFrame(() => requestAnimationFrame(() => { const box = P.root.querySelector(`[data-hot="${CSS.escape(at)}"]`), a = document.activeElement; if (a === document.body || a === b && (first || b.dataset.row !== row)) (box?.querySelector(`.lg-row[data-key="${n}"] button,.lg-row[data-key="${n}"] input`) || box?.querySelector('[data-do=lg-add]'))?.focus({ preventScroll: true }); })); },
   'lg-pick'(P, b) { const at = b.dataset.at, [t, id, path] = split(at), row = P.s.value(t, id, path), tpl = find('cond', row) && b.closest('.lg')?.querySelector('[data-kind=cond]') ? find('cond', row) : find(kindOf(b), row), i = Number(b.dataset.i); return pickParam(P.s, tpl, at, i, param(tpl, i), b); },
   'lg-option'(P, b) { return acts['lg-pick'](P, b); },
   /* 能并列写多个的条件：再加一个，或去掉一个 */
@@ -114,12 +122,12 @@ const acts = {
   },
   'lg-less'(P, b) { const [t, id, path] = split(b.dataset.at); P.s.list(t, id, path, l => l.splice(Number(b.dataset.i), 1), '修改条件'); },
   'lg-more'(P, b) {
-    const kind = b.dataset.kind, i = Number(b.dataset.i), [t, id, path] = split(b.dataset.at), rows = P.s.value(t, id, path), row = rows[i], tpl = find(kind, row), kin = tpl && (FAMILY[kind].find(f => f.includes(tpl.i)) || tpl.kin && T[kind].filter(t => t.kin === tpl.kin).map(t => t.i)), S = P.s;
+    const kind = b.dataset.kind, i = Number(b.dataset.i), skip = Number(b.dataset.skip ?? -1), up = i - 1 === skip ? i - 2 : i - 1, down = i + 1 === skip ? i + 2 : i + 1, [t, id, path] = split(b.dataset.at), rows = P.s.value(t, id, path), row = rows[i], tpl = find(kind, row), kin = tpl && (FAMILY[kind].find(f => f.includes(tpl.i)) || tpl.kin && T[kind].filter(t => t.kin === tpl.kin).map(t => t.i)), S = P.s;
     const swap = to => { const next = to.template.slice(), names = new Map((tpl.parameters || []).map(p => [p.range?.table || p.label, row[p.index]])); let nums = (tpl.parameters || []).filter(p => !p.range).map(p => row[p.index]); for (const p of to.parameters || []) next[p.index] = p.range ? names.get(p.range.table) ?? next[p.index] : nums.length ? nums.shift() : next[p.index]; if (Number.isInteger(to.repeatFrom) && Number.isInteger(tpl.repeatFrom)) next.push(...row.slice(tpl.template.length)); S.set(t, id, path + '.' + i, next, { key: null, label: '更换类型' }); };
     menu(b, [...(kin ? kin.filter(k => k !== tpl.i).map(k => T[kind][k]).filter(Boolean).map(k => ({ label: '改为：' + k.short, icon: 'refresh', run: () => swap(k) })).concat(['-']) : []),
-      { label: '复制此项', icon: 'copy', run: () => S.list(t, id, path, l => l.splice(i + 1, 0, copy(l[i]))) }, i ? { label: '上移', icon: 'up', run: () => S.list(t, id, path, l => l.splice(i - 1, 0, l.splice(i, 1)[0])) } : null, i < rows.length - 1 ? { label: '下移', icon: 'down', run: () => S.list(t, id, path, l => l.splice(i + 1, 0, l.splice(i, 1)[0])) } : null, '-', { label: '删除', icon: 'trash', danger: true, run: () => S.list(t, id, path, l => l.splice(i, 1), '删除' + (kind === 'cond' ? '条件' : '效果')) }], { side: 'left' });
+      { label: '复制此项', icon: 'copy', run: () => S.list(t, id, path, l => l.splice(i + 1, 0, copy(l[i]))) }, up >= 0 ? { label: '上移', icon: 'up', run: () => S.list(t, id, path, l => l.splice(up, 0, l.splice(i, 1)[0])) } : null, down < rows.length ? { label: '下移', icon: 'down', run: () => S.list(t, id, path, l => l.splice(down, 0, l.splice(i, 1)[0])) } : null, '-', { label: '删除', icon: 'trash', danger: true, run: () => S.list(t, id, path, l => l.splice(i, 1), '删除' + (kind === 'cond' ? '条件' : '效果')) }], { side: 'left' });
   },
 };
 const kindOf = b => b.closest('.lg')?.querySelector('[data-kind]')?.dataset.kind || 'effect';
-window.Desk.logic = { ready, find, sentence, field, brief, tables, chooseTemplate, acts, param, signed, fix, templates: kind => T[kind] || [] };
+window.Desk.logic = { ready, find, sentence, field, tag, brief, tables, chooseTemplate, acts, put, param, signed, fix, templates: kind => T[kind] || [] };
 })();

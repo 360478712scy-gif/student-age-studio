@@ -18,9 +18,22 @@
 .ol-go:hover{color:var(--ink);background:none}
 .ol-go .ico{width:12px;height:12px}
 .ol-do .ico{width:10px;height:10px;stroke-width:3}
+/* 对应事件的名称不同、触发设置不同 */
+.ol-ev{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--ink2)}
+.ol-ev .ico{flex:none;width:13px;height:13px;color:var(--teal)}
+.ol-dr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 12px;padding:5px 4px 5px 12px;font-size:13px;line-height:1.7;color:var(--ink2);background:var(--pit);box-shadow:inset 2px 0 0 var(--fill);cursor:default}
+.ol-dr>span:first-child{flex:1 1 240px}
+.ol-dr .quiet{min-height:28px;font-size:13px;color:var(--brass)}
+.ol-c.open>.ol-ev,.ol-c.open>.ol-dr{margin-top:10px}
+/* 写到哪里 */
+.ol-far{display:flex;align-items:baseline;gap:4px;font-size:12.5px;color:var(--ink3);white-space:nowrap}
+.ol-far b{font-weight:500;font-size:13.5px;color:var(--ink2)}
+.ol-far.all b{color:var(--teal)}
+.ol-far i{width:1px;height:10px;margin:0 5px;background:var(--edge)}
 /* 触发 */
 .ol-w{display:flex;flex-wrap:wrap;align-items:center;gap:4px 0;color:var(--ink2)}
 .ol-w b{font-weight:560;color:var(--ink)}
+.ol-w .none{font-weight:400;color:var(--ink3)}
 .ol-w em{margin-right:10px;padding:1px 8px;font-size:12px;color:var(--brass);background:var(--brass-wash)}
 .ol-w span::before{content:"";display:inline-block;width:4px;height:4px;margin:0 10px 3px;background:var(--ink3);transform:rotate(45deg)}
 .ol-w time{margin-left:auto;padding-left:16px;font-size:13px;color:var(--ink2)}
@@ -33,6 +46,10 @@ button.ol-k:hover .ico{color:inherit}
 .chip.ol-k.bad{color:var(--rose);box-shadow:inset 0 0 0 1px var(--rose-wash)}
 .ol-p{line-height:1.85;overflow-wrap:anywhere;white-space:pre-line}
 .ol-p.none{color:var(--ink3)}
+.ol-ps{white-space:normal}
+.ol-ps>p{position:relative;padding-left:20px}
+.ol-ps>.done{color:var(--ink3)}
+.ol-ps .ico{position:absolute;left:0;top:.6em;width:12px;height:12px;stroke-width:3.4;color:var(--teal)}
 .ol-chg{padding:8px 13px;background:var(--pit);box-shadow:inset 2px 0 0 var(--fill)}
 .ol-o{display:grid;gap:1px;margin:2px 0 0;padding:0;list-style:none}
 .ol-o li{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 14px;padding:7px 12px 7px 32px;position:relative;background:var(--pit)}
@@ -45,17 +62,32 @@ button.ol-k:hover .ico{color:inherit}
 .ol-x{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 14px;font-size:13px;color:var(--ink2)}
 .ol-x dt{color:var(--ink3)}
 .ol-bad{display:flex;gap:9px;padding:6px 12px;font-size:13px;line-height:1.7;color:var(--rose);background:var(--rose-wash);cursor:default}
-.ol-c.open .ol-bad{margin-bottom:8px}
+.ol-c.open .ol-bad{margin-top:10px}
 .ol-bad .ico{flex:none;width:14px;height:14px;margin-top:4px}
 /* 展开后的设置 */
 .ol-f{padding-top:4px}
+.ol-f .tb-add{margin-left:-8px}
+.ol-f .tb-x>button{width:30px;padding:0;color:var(--ink2);background:none;box-shadow:none}
+.ol-f .tb-x>button:hover{color:var(--rose)}
+.small .ol-f .sr>*{display:block}
+.small .ol-f .sr>*>.fd-l{min-height:26px;padding-top:3px}
+.ol-ch .tb-r{align-items:flex-start}
+.small .ol-ch .tb-h{display:none}
+.small .ol-ch .tb-r{flex-wrap:wrap;gap:4px 8px}
+.small .ol-ch .tb-r>span{order:2}
+.small .ol-ch .tb-r>span:first-child{order:0;flex:1 1 calc(100% - 38px)!important}
+.small .ol-ch .tb-r>.tb-x{order:1}
 .ol-f textarea{overflow:hidden;resize:none}
 .ol-t{display:flex;align-items:center;gap:8px;min-height:30px;margin-top:2px;font-size:13px;color:var(--ink2)}
 .ol-t .text-button{min-height:26px;font-size:13px}
 .ol-more{margin-top:6px}
 .ol-f .chip>button{margin-left:2px}
-.ol-add{justify-content:flex-start;gap:12px;min-height:46px;padding:0 0 0 16px;font-weight:500;color:var(--ink2);background-color:transparent;box-shadow:inset 0 0 0 1px var(--edge2)}
-.ol-add .ico{width:14px;height:14px;margin-right:18px;stroke-width:3}
+/* 末尾的空行：输入名称后回车即新增 */
+.ol-add{display:flex;align-items:stretch;min-height:46px;box-shadow:inset 0 0 0 1px var(--edge2);cursor:text}
+.ol-add .ol-n{height:auto;color:var(--ink3);background:none;box-shadow:inset -1px 0 0 var(--edge2)}
+.ol-add input{flex:1;min-width:0;height:46px;padding:0 14px 0 10px;font:500 15px/1.4 var(--head);letter-spacing:.03em;background:none;box-shadow:none}
+.ol-add:focus-within{box-shadow:inset 0 0 0 1px var(--fill)}
+.ol-add:focus-within .ol-n{color:var(--brass);background:var(--brass-wash)}
 .ol-none{padding:26px 0 10px;text-align:center;color:var(--ink3)}
 .ol-gone{padding:4px 0 0 64px;color:var(--rose)}
 /* 拖动 */
@@ -85,7 +117,8 @@ button.ol-k:hover .ico{color:inherit}
 .ol-cal i{position:relative;flex:1;height:22px;box-shadow:inset 0 -1px 0 var(--edge2)}
 .ol-cal s{position:absolute;top:6px;height:10px;background:var(--fill)}
 .ol-cal .any s{background:var(--win3);box-shadow:inset 0 0 0 1px var(--edge2)}
-.ol-who{align-items:flex-start!important}
+.ol-who{flex-wrap:wrap;align-items:flex-start!important}
+.ol-who>span:nth-child(2){flex:1 1 150px!important}
 .ol-who .pk-b{padding-right:8px}
 .ol-g{width:100%;min-height:34px;padding:6px 11px;overflow:hidden;resize:none;line-height:1.6}
 .b-hd button.tag{min-height:26px;height:26px;padding:0 10px;font-size:12.5px;cursor:pointer}
@@ -106,7 +139,7 @@ button.ol-k:hover .ico{color:inherit}
 .small .ol-o li{padding:5px 9px 5px 26px}
 .small .ol-o li::before{left:10px;top:13px}
 .small .ol-o b{min-width:0}
-.small .ol-add{min-height:38px;padding-left:10px}
-.small .ol-add .ico{margin-right:9px}
+.small .ol-add{min-height:38px}
+.small .ol-add input{height:38px;font-size:14px}
 .small .ol-gone{padding-left:44px}
 @media (prefers-reduced-motion:reduce){.ol.moving>.ol-c{transition:none}}

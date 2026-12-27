@@ -29,7 +29,7 @@ function putAway(r, keep = true, gentle = false) {
   if (!r?.page) return; leave(r); const stay = keep && r.page.sleep, end = () => { r.node.classList.remove('going'); r.node.remove(); if (!stay) release(r.page); }; if (gentle) { r.node.classList.add('going'); r.node.fading = setTimeout(end, 210); } else end(); if (!stay) return;
   r.page.sleep(true); kept.set(r.key, r); if (kept.size > KEEP) { const [k, old] = kept.entries().next().value; kept.delete(k); release(old.page); }
 }
-function unmount() { putAway(seen, false); if (W.node !== seen?.node) release(W.page); seen = null; Object.assign(W, { page: null, node: null, key: '', state: {} }); host.replaceChildren(); }
+function unmount() { if (W.page) window.Desk.commit(); putAway(seen, false); if (W.node !== seen?.node) release(W.page); seen = null; Object.assign(W, { page: null, node: null, key: '', state: {} }); host.replaceChildren(); }
 async function readInfo(project) { const info = await api('workshop?projectId=' + encodeURIComponent(project.id)); W.project = info.project || project; W.info = info; W.revision = info.revision; if (info.warnings?.length) window.STUDIO_TOAST?.(info.warnings.slice(0, 3).join('\n'), 'note'); return info; }
 /* 打开一页。同一页重复打开时原样留着，不重新读 */
 let sequence = 0, opened = false;
@@ -104,7 +104,7 @@ async function reload() { clear(); if (!W.front || !W.page) return; await readIn
 
 /* ── 快捷键 ── */
 document.addEventListener('keydown', e => {
-  if (!W.front || e.target.closest('#json-editor') || document.querySelector('dialog[open]')) return; const command = e.metaKey || e.ctrlKey, key = e.key.toLowerCase(), typing = !!e.target.closest('input,textarea,select,[contenteditable]'); let want = null;
+  if (!W.front || e.target.closest('#json-editor') || document.querySelector('dialog[open]')) return; const command = e.metaKey || e.ctrlKey, key = e.key.toLowerCase(), typing = !!e.target.closest('input,textarea,select,[contenteditable]') && !window.Desk.unused(e.target); let want = null;
   if (command && key === 's') want = 'save'; else if (command && key === 'z' && !typing) want = e.shiftKey ? 'redo' : 'undo'; else if (command && key === 'y' && !typing) want = 'redo'; else if (command && key === 'f') { e.preventDefault(); e.stopImmediatePropagation(); W.page?.focusSearch?.(); return; }
   else if (['delete', 'backspace'].includes(key) && e.target.closest('.li') && W.feature !== 'story') want = 'delete'; if (!want) return; e.preventDefault(); e.stopImmediatePropagation(); Promise.resolve(action(want)).catch(fail);
 }, true);

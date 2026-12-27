@@ -60,9 +60,6 @@
 .b-bd .sz-do button:disabled,[data-off] .sz-v input:disabled{opacity:.5;color:var(--ink3)}
 .fd-n.sz-note{flex:none;margin:0}
 
-/* 服装与表情：添加一张或批量导入，合占一格 */
-.fc-two{display:grid;gap:8px}
-.fc-two .fc-add{min-height:84px}
 /* 批量导入：每行一张图片，依次是新图、文件名、位置、该位置现有的图片 */
 .bulk>.w-bd{display:flex;flex-direction:column;padding:0}
 .bulk-top{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:8px 20px;padding:14px 24px 12px;border-bottom:1px solid var(--edge2)}

@@ -91,6 +91,78 @@
 .sidebar-bottom .icon-button{flex:0 1 30px;width:30px;min-width:22px;height:30px;min-height:0}
 .sidebar-bottom .icon-button .ico{width:15px;height:15px}
 
+/* ── 细纲 ── 剧本上方的一栏（story-plot.js）：左边一列是记号，与下面句子的序号对齐；文字按内容自动增高，::after 是撑高度的同一段文字 */
+.so{position:relative;flex:none;display:flex;flex-direction:column;border-bottom:1px solid var(--edge2)}
+.so.open{max-height:min(var(--so-h,34%),50%);background:var(--win2)}
+@media (max-height:780px){.so.open{max-height:min(var(--so-h,28%),50%)}}
+.so-h{flex:none;display:flex;align-items:center;gap:2px;min-height:38px;padding:0 10px 0 12px}
+.so-h>b,.so-t>b{flex:none;font:560 13px/1.5 var(--head);letter-spacing:.06em;color:var(--ink3)}
+.so-h>b{padding-left:10px}
+.so-h .sp{flex:1}
+.so-h .icon-button{flex:none;width:28px;min-width:28px;min-height:28px}
+.so-h .icon-button .ico{width:15px;height:15px}
+.so-h>.quiet{min-height:30px;font-size:13px;color:var(--brass)}
+.so-h>.quiet .ico{width:11px;height:11px;stroke-width:3}
+.so-t{flex:1;justify-content:flex-start;gap:9px;min-width:0;min-height:38px;padding:0 4px 0 0;font-weight:560;background:none;box-shadow:none}
+.so-t:hover{color:var(--brass);background:none}
+.so-t>.ico{flex:none;width:11px;height:11px;margin:0 -1px 0 6px;stroke-width:3;color:var(--ink3);transform:rotate(-90deg);transition:transform .16s var(--ease)}
+.open>.so-h .so-t>.ico{transform:none}
+.so-t>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.so-t>small{flex:none;margin-left:auto;font-size:13px;color:var(--teal)}
+/* 下沿淡出，截断的一段不与下面的句子连在一起；留白与淡出一样高，看到末尾时文字是完整的 */
+.so-b{flex:0 1 auto;min-height:0;overflow:hidden auto;overscroll-behavior:contain;padding:0 0 16px;scroll-padding:6px 0 18px;-webkit-mask:linear-gradient(#000 calc(100% - 16px),transparent);mask:linear-gradient(#000 calc(100% - 16px),transparent)}
+.so-g{display:grid;min-width:0;font:400 13.5px/1.7 var(--sans)}
+.so-g::after{content:attr(data-t) " ";visibility:hidden}
+.so-g>textarea,.so-g::after{grid-area:1/1;min-width:0;min-height:0;margin:0;padding:4px 7px;font:inherit;letter-spacing:.01em;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
+.so-g>textarea{display:block;width:100%;height:100%;overflow:hidden;resize:none;color:inherit;background:none;box-shadow:none}
+.so-g>textarea:hover:not(:disabled){background:var(--win2)}
+.so-g>textarea:focus{background:var(--pit);box-shadow:inset 0 -2px 0 var(--fill)}
+.so-g>textarea:disabled{opacity:1;color:inherit}
+.so-p{position:relative;display:grid;grid-template-columns:22px minmax(0,1fr) 30px;gap:0 3px;align-items:start;padding:0 8px 0 12px}
+.so-m{justify-self:end;width:17px;min-height:17px;height:17px;margin-top:7px;padding:0;border-radius:50%;color:var(--on-fill);background:none;box-shadow:inset 0 0 0 1.5px var(--ink3);touch-action:none}
+.so-m::before{content:"";position:absolute;left:4px;top:0;width:32px;height:31px}
+.so-m:hover{background:var(--brass-wash);box-shadow:inset 0 0 0 1.5px var(--fill)}
+.so-m .ico{position:relative;width:10px;height:10px;stroke-width:4}
+.so-m[aria-pressed=true],.so-m[aria-pressed=true]:hover{color:var(--win);background:var(--teal);box-shadow:none}
+.so-m:disabled{opacity:1;box-shadow:inset 0 0 0 1.5px var(--edge)}
+.so-m[aria-pressed=true]:disabled{color:var(--win);background:var(--teal);box-shadow:none}
+.so-p.tail .so-m{box-shadow:inset 0 0 0 1px var(--edge)}
+.so-p.done{color:var(--ink3)}
+.so-n{justify-self:end;min-width:26px;min-height:24px;margin-top:4px;padding:0 5px;font:500 13px/1 var(--num);color:var(--teal);background:none;box-shadow:none}
+.so-n:hover{color:var(--on-fill);background:var(--fill)}
+.so-l.moving{cursor:grabbing;user-select:none}
+.so-l.moving>.so-p{transition:transform .16s var(--ease)}
+.so-l.moving>.lift{z-index:2;color:var(--ink);background:var(--pop);box-shadow:inset 0 0 0 1px var(--fill),var(--drop);transition:none}
+/* 选项、收获等：名称一栏，内容与段落从同一条竖线开始 */
+.so-r{display:grid;grid-template-columns:minmax(0,1fr);padding:7px 11px 0 37px}
+.so-r>h5{margin:0;padding:0 7px;font:400 12px/1.6 var(--sans);color:var(--ink3)}
+.so-r>ul{display:grid;margin:0;padding:0;list-style:none}
+.so-r li{display:grid;grid-template-columns:minmax(0,1fr) 27px;align-items:start;gap:3px;padding:3px 0 3px 7px}
+.so-r p{font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
+.so-r p small{display:block;line-height:1.55}
+.so-r li .so-n{margin:0;min-height:22px}
+.so-r li>.icon-button{justify-self:end;width:26px;min-width:26px;min-height:22px;color:var(--brass)}
+.so-r li>.icon-button .ico{width:11px;height:11px;stroke-width:3.4}
+.so-r li.new{display:block;padding:0}
+.so-open{min-height:28px;margin:6px 0 0 36px;font-size:12.5px;color:var(--ink3)}
+.so-open .ico,.so-set .quiet .ico{width:11px;height:11px}
+.so-d{position:absolute;z-index:3;left:0;right:0;bottom:-5px;height:10px;cursor:ns-resize;touch-action:none}
+.so-d::after{content:"";position:absolute;left:18%;right:18%;top:4px;height:2px;background:var(--fill);opacity:0;transition:opacity .14s}
+.so-d:hover::after,.dragging>.so-d::after{opacity:1}
+/* 事件设置里的一行 */
+.so-set{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;max-width:760px}
+.so-set+.so-set{margin-top:14px}
+.so-set .so-g{font-size:14px;background:var(--pit);box-shadow:inset 0 -1px 0 var(--edge)}
+.so-set .so-g>textarea,.so-set .so-g::after{padding:6px 11px}
+.so-set>div{display:flex;align-items:center;gap:0 4px;min-height:30px}
+.so-set>div>.quiet{flex:0 1 auto;min-width:0;min-height:28px;margin-left:-8px;font-size:13px}
+.so-set>div>.quiet span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.so-set>div>.quiet .ico{flex:none}
+.so-set small{flex:none;white-space:nowrap}
+.so-set small b{color:var(--teal);font-weight:500}
+.so-set .icon-button{flex:none;width:28px;min-width:28px;min-height:28px;margin-left:auto}
+.so-set .icon-button .ico{width:15px;height:15px}
+
 /* ── 舞台 ── */
 .stage-view{display:flex;gap:16px}
 .stage-view[hidden]{display:none}
@@ -109,9 +181,10 @@
 .stage-frame::before{content:"";position:absolute;inset:-6px;pointer-events:none;--b:linear-gradient(var(--fill),var(--fill));background:var(--b) 0 0/15px 2px,var(--b) 0 0/2px 15px,var(--b) 100% 0/15px 2px,var(--b) 100% 0/2px 15px,var(--b) 0 100%/15px 2px,var(--b) 0 100%/2px 15px,var(--b) 100% 100%/15px 2px,var(--b) 100% 100%/2px 15px;background-repeat:no-repeat}
 .stage-frame::after{content:"";position:absolute;right:-6px;top:26px;bottom:26px;width:4px;pointer-events:none;background:repeating-linear-gradient(180deg,rgba(var(--hoop),.62) 0 1px,transparent 1px 8px)}
 .stage-mark{position:absolute;right:-5px;top:calc(26px + (100% - 52px)*var(--at,0));width:0;height:0;margin-top:-5px;border:5px solid transparent;border-left:0;border-right:7px solid var(--fill);z-index:1;transition:top .3s var(--ease)}
-.stage-strip{display:flex;flex-direction:column;justify-content:space-between;min-height:0}
+/* 设置窗往上长、盖住舞台下半截时，这一列收到窗的上沿为止（--cut 由 page-story.js 量出），八个按钮始终都点得到 */
+.stage-strip{container:strip/size;display:flex;flex-direction:column;justify-content:space-between;min-height:0;margin-bottom:var(--cut,0px)}
 .stage-strip>div{display:flex;flex-direction:column;background:var(--rim),var(--glass) 50% 50%/cover no-repeat fixed,var(--win);box-shadow:inset 0 0 0 1px var(--edge),var(--drop)}
-.stage-strip button{flex-direction:column;gap:5px;width:100%;height:min(56px,(100cqh - 22px)/8,(100cqw - 98px)*9/128);min-height:0;padding:0;font:500 12.5px/1 var(--head);letter-spacing:.06em;background-color:transparent;box-shadow:none}
+.stage-strip button{flex-direction:column;gap:5px;width:100%;height:min(56px,(100cqh - 16px)/8);min-height:0;padding:0;font:500 12.5px/1 var(--head);letter-spacing:.06em;background-color:transparent;box-shadow:none}
 .stage-strip button+button{box-shadow:inset 0 1px 0 var(--edge2)}
 .stage-strip button:hover{color:var(--on-fill);background:var(--fill)}
 .stage-strip button:disabled{background:none;box-shadow:none}
@@ -121,8 +194,10 @@
 .stage-strip button:hover .ico,.stage-strip .primary .ico,.stage-strip button[aria-pressed=true] .ico{color:inherit}
 .stage-strip button[aria-pressed=true]{color:var(--brass);font-weight:600}
 /* 按钮不足 46px 高时收紧，文字与下一格的图标不会靠在一起 */
-@container (max-width:752px) or (max-height:390px){.stage-strip button{gap:2px;font-size:12px}.stage-strip .ico{width:15px;height:15px}}
-@container (max-height:330px){.stage-strip span{display:none}}
+@container strip (max-height:390px){.stage-strip button{gap:2px;font-size:12px}.stage-strip .ico{width:15px;height:15px}}
+@container strip (max-height:330px){.stage-strip span{display:none}}
+@container strip (max-height:170px){.stage-strip>div{flex-flow:wrap}.stage-strip button{width:50%;height:calc((100cqh - 8px)/5)}.stage-strip .ico{width:13px;height:13px}}
+@container strip (max-height:104px){.stage-strip button{width:33.33%;height:calc((100cqh - 8px)/3)}}
 /* 对话直接在舞台的对话框里改。舞台小的时候，编辑状态下始终用看得清的字号，点进点出时大小不变；播放时与游戏一致 */
 .scene-dialogue-editable:hover{outline:2px solid rgba(var(--hoop),.55);outline-offset:3px}
 .scene-dialogue-editable:focus-within{outline:2px solid var(--fill);outline-offset:3px}
@@ -242,39 +317,36 @@
 .dk-act .fd .text-button{min-height:0;padding:0 4px}
 .dk-act .sec{margin-top:10px}
 .dk-act .sec:first-child{margin-top:0}
+.st-add{min-height:26px;margin:-4px 0;font-size:13px;color:var(--brass)}
+.st-add .ico{width:11px;height:11px;stroke-width:3}
 .dk-none{display:grid;align-content:center;justify-items:center;gap:4px;height:100%;color:var(--ink3);text-align:center}
-/* 其余页签：一块内容一列，放得下几列就排几列 */
-.dk-cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px 26px;align-items:start}
-.dk-paper{grid-column:1/-1}
-.dk-paper>.sec .icon-button{order:3;margin:-8px 0}
-.dk-paper>.sec+div{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:26px}
-.dk-paper>.sec+div>div{display:grid;grid-template-columns:1fr 1fr;align-content:start;gap:0 26px}
+/* 其余页签按 D.sr 排，一项一行。纸条的正文在左，落款、大小与样式在右 */
+.dk-paper{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:26px}
+.dk-paper>div{display:grid;grid-template-columns:1fr 1fr;align-content:start;gap:8px 26px}
 .dk-paper textarea{width:100%;height:100%;resize:none}
-.dk-cols.pair{grid-template-columns:minmax(0,1.7fr) minmax(220px,1fr)}
-.dk-cols>.card{margin:0}
-.dk-cols>.card,.dk-cols>section{min-width:0}
-.dk-cols>section>.sec:first-child{margin-top:0}
-/* 一栏一行：名称在左，内容在右，所有内容从同一条线开始 */
-.dk-cols.rows{display:block}
-.dk-cols.rows>section{display:grid;grid-template-columns:84px minmax(0,1fr);gap:0 18px;align-items:start;padding:9px 0;border-bottom:1px solid var(--edge2)}
-.dk-cols.rows>section:last-child{border-bottom:0}
-.dk-cols.rows>section>*{grid-column:2;min-width:0;margin-top:0;margin-bottom:0}
-.dk-cols.rows>section>.sec{grid-column:1;grid-row:1/span 12;margin:8px 0 0}
-.dk-cols.rows>section>:not(.sec)+:not(.sec){margin-top:6px}
-.dk-cols.rows>section>.sec::after{display:none}
-.dk-cols.rows .fd-n{padding:7px 0}
-.dk-cols.rows .lg{margin:0}
-.dk-cols.rows .lg-hd{float:right;margin:4px 0 0}
-.dk-cols.rows .lg-none{margin:7px 0}
-.lg-add{flex-wrap:wrap}
-.dk-cols.rows .lg-add .quiet,.fw-d .lg-add .quiet{font-weight:400;color:var(--ink2);box-shadow:inset 0 0 0 1px var(--edge2)}
+.dk-paper .seg>button{padding:0 8px}
+.editor-content .fd-l>.icon-button{margin:-7px 0}
+.editor-content .sr-c>.snd+*{margin-top:4px}
+/* 一首背景音乐：曲名、循环、音量在一行，播放范围在下一行；屏幕效果的各项数值跟在名称后面 */
+.snd-l{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2)}
+.snd>.num{width:38px;font-weight:400;text-align:right;color:var(--brass)}
+.snd-g{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}
+.snd-g .go{grid-template-columns:auto minmax(0,1fr);margin:0}
+.st-fx{align-items:flex-start;gap:0 24px;padding:6px 0}
+.st-fx>.dp{flex:none;width:auto;min-width:170px}
+.st-fx>div{flex:1;display:flex;flex-wrap:wrap;gap:8px 24px;min-width:0}
+.st-fx .fd{display:flex;align-items:center;gap:10px;padding:0}
+.st-fx .fd-l{flex:none;margin:0}
+.st-fx .fd-n{margin:0}
+.st-fx .sl{width:240px}
+.st-fx .alert{flex:1 0 100%;margin:0}
 /* ── 走向 ── */
 .fw-h{display:flex;align-items:center;gap:18px;min-height:36px;margin-bottom:6px}
 .fw-h .sp{flex:1}
 .fw-h>strong{font:560 13px/1 var(--head);letter-spacing:.06em;color:var(--ink2)}
 .fw-n{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2);white-space:nowrap}
 .fw-n .nb-i{width:46px;height:28px;background:var(--pit);box-shadow:inset 0 -1px 0 var(--edge)}
-.fw-r{display:grid;grid-template-columns:22px minmax(140px,1fr) minmax(250px,1.15fr) 174px 30px;align-items:center;gap:0 12px;min-height:46px;border-top:1px solid var(--edge2)}
+.fw-r{display:grid;grid-template-columns:22px minmax(190px,1.1fr) minmax(230px,1fr) 174px 30px;align-items:center;gap:0 12px;min-height:46px;border-top:1px solid var(--edge2)}
 .fw-r>b{font:300 20px/1 var(--num);text-align:center;color:var(--brass)}
 .fw-r>input{font-weight:500}
 .fw-r.new>b{color:var(--ink3);opacity:.6}
@@ -297,17 +369,15 @@
 .fw-s:hover{color:var(--ink);background:none;box-shadow:none}
 .fw-x{margin:-4px 42px 8px 34px}
 .fw-d{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 28px;margin:0 0 10px 34px;padding:10px 16px 12px;background:var(--pit);box-shadow:inset 2px 0 0 var(--fill)}
-.fw-d .lg{margin:0}
 .fw-f{display:grid;grid-template-columns:52px minmax(0,1fr);align-content:start;align-items:center;gap:8px 10px}
 .fw-f .fd-l{margin:0}
 .fw-f>.go{grid-column:2}
 .fw-f>.quiet,.fw-f>.fw-b{grid-column:2;justify-self:start}
 .fw-t{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(260px,1fr);gap:0 28px;padding:10px 0;border-top:1px solid var(--edge2)}
-.fw-t .lg{margin:0}
 .fw-one{max-width:620px;padding-top:4px}
 .dk-add{display:flex;flex-wrap:wrap;gap:8px;align-self:start}
 .dk-add .tb-add{margin:0;min-height:36px}
-@container deck (max-width:700px){.dk-act{grid-template-columns:minmax(0,150px) minmax(0,1fr);height:auto}.dk-act>section{overflow:visible}.dk-act>section:nth-child(3){grid-column:1/-1;margin-top:12px;padding:12px 0 0;box-shadow:inset 0 1px 0 var(--edge2)}.dk-cols.pair{grid-template-columns:minmax(0,1fr)}.deck-in{grid-template-columns:78px minmax(0,1fr)}.deck-tabs button{padding-left:14px}.editor-content{padding:12px 14px}}
+@container deck (max-width:700px){.dk-act{grid-template-columns:minmax(0,150px) minmax(0,1fr);height:auto}.dk-act>section{overflow:visible}.dk-act>section:nth-child(3){grid-column:1/-1;margin-top:12px;padding:12px 0 0;box-shadow:inset 0 1px 0 var(--edge2)}.deck-in{grid-template-columns:78px minmax(0,1fr)}.deck-tabs button{padding-left:14px}.editor-content{padding:12px 14px}}
 /* 说话人的小窗 */
 .sp-p{display:grid;gap:8px;padding:8px}
 .sp-l{display:grid;max-height:min(340px,46vh);overflow:auto}
@@ -332,7 +402,7 @@ body.story-fullscreen .editor-column,body.story-fullscreen .workspace{overflow:v
 
 /* 超宽屏：设置改放右边，舞台用满高度 */
 @media (min-aspect-ratio:21/10){.workspace{grid-template:"list stage deck" minmax(0,1fr)/var(--list) minmax(0,1fr) 420px}.workspace[data-folded*=b]{grid-template:"list stage" minmax(0,1fr) "list deck" 30px/var(--list) minmax(0,1fr)}.preview-column.tall{height:100%;max-height:none}.drag-h{display:none}}
-@media (max-width:1300px),(max-height:780px){.story-tools{padding-left:14px}.editor-content{padding:11px 16px 14px}.stage-set{--strip:52px;gap:14px}}
+@media (max-width:1300px),(max-height:780px){.story-hd{padding:0 6px 0 16px}.story-hd .icon-button{min-width:26px}.story-tools{padding-left:14px}.editor-content{padding:11px 16px 14px}.stage-set{--strip:52px;gap:14px}}
 
 /* 正在编辑事件外对话时，剧本上方显示这段对话的名称 */
 .dialogue-name{display:none}
@@ -347,3 +417,5 @@ body.story-fullscreen .editor-column,body.story-fullscreen .workspace{overflow:v
 .story-next h4{margin:0 6px 0 0;font-size:12.5px;font-weight:400;color:var(--ink3)}
 .story-next .chip{min-height:28px;gap:5px}
 .story-next .ico{width:13px;height:13px}
+/* 窗口矮时后续事件只占一行，名称过长时截断 */
+@media (max-height:780px){.story-next{flex-wrap:nowrap;padding-block:7px}.story-next>*{flex:none}.story-next .chip{flex:0 1 auto;min-width:0;white-space:nowrap}.story-next .chip span{overflow:hidden;text-overflow:ellipsis}.story-next .chip .ico{flex:none}}

@@ -106,7 +106,8 @@ function applySocial(doc,event,state,refs,allocate){const r=state.social,previou
   const id=previous?.interactionId||allocate('InteractCfg',doc.interactions);event.studioSocial.interactionId=id;syncChat(doc,event);
  }
  if(r.kind==='date'){
-  const a=doc.actions[r.actionId]||refs.ActionCfg[r.actionId];const pooled=Number(a.evtType)>0&&!Number(a.minigameId)&&!Number(a.evtId);event.type=pooled?Number(a.evtType):4;event.studioSocial.nativeTrigger=pooled?'date-pool':'date-action';
+  // 尚未选择约会行动时先记作行动触发，选定后再接到行动上
+  const a=doc.actions[r.actionId]||refs.ActionCfg?.[r.actionId],pooled=!!a&&Number(a.evtType)>0&&!Number(a.minigameId)&&!Number(a.evtId);event.type=pooled?Number(a.evtType):4;if(a)event.studioSocial.nativeTrigger=pooled?'date-pool':'date-action';else delete event.studioSocial.nativeTrigger;
  }
  if(r.kind==='relation'&&r.actionId){
   const same=previous?.actionId===r.actionId,id=same&&previous.unlockedActionId||allocate('ActionCfg',doc.actions),source=copy(doc.actions[r.actionId]||refs.ActionCfg[r.actionId]);

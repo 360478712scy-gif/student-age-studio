@@ -195,7 +195,7 @@
         },
         {
           "name": "maxoptions",
-          "label": "maxoptions",
+          "label": "选项显示数量",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -208,7 +208,7 @@
         },
         {
           "name": "miniGame",
-          "label": "miniGame",
+          "label": "小游戏",
           "type": "list<double>",
           "editorType": "List",
           "description": "",
@@ -221,7 +221,7 @@
         },
         {
           "name": "options",
-          "label": "options",
+          "label": "选项",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -237,7 +237,7 @@
         },
         {
           "name": "probability",
-          "label": "probability",
+          "label": "旧版触发概率",
           "type": "list<float>",
           "editorType": "List",
           "description": "",
@@ -250,7 +250,7 @@
         },
         {
           "name": "replace",
-          "label": "replace",
+          "label": "文字替换",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -263,7 +263,7 @@
         },
         {
           "name": "weight",
-          "label": "weight",
+          "label": "同组权重",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -288,7 +288,7 @@
       "fields": [
         {
           "name": "birthday",
-          "label": "birthday",
+          "label": "生日",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -301,7 +301,7 @@
         },
         {
           "name": "bubbleParm",
-          "label": "bubbleParm",
+          "label": "小学气泡位置",
           "type": "list<float>",
           "editorType": "List",
           "description": "",
@@ -314,7 +314,7 @@
         },
         {
           "name": "bubbleParm2",
-          "label": "bubbleParm2",
+          "label": "中学气泡位置",
           "type": "list<float>",
           "editorType": "List",
           "description": "",
@@ -327,7 +327,7 @@
         },
         {
           "name": "clickAudio",
-          "label": "clickAudio",
+          "label": "点击音效",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -366,7 +366,7 @@
         },
         {
           "name": "init",
-          "label": "init",
+          "label": "社交范围",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -379,7 +379,7 @@
         },
         {
           "name": "introduction",
-          "label": "introduction",
+          "label": "介绍",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -392,7 +392,7 @@
         },
         {
           "name": "kzoneHeadId",
-          "label": "kzoneHeadId",
+          "label": "空间头像",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -405,7 +405,7 @@
         },
         {
           "name": "l2d",
-          "label": "l2d",
+          "label": "小学动态立绘",
           "type": "list<string>",
           "editorType": "List",
           "description": "",
@@ -418,7 +418,7 @@
         },
         {
           "name": "l2d2",
-          "label": "l2d2",
+          "label": "中学动态立绘",
           "type": "list<string>",
           "editorType": "List",
           "description": "",
@@ -431,7 +431,7 @@
         },
         {
           "name": "l2dParm",
-          "label": "l2dParm",
+          "label": "小学动态立绘位置",
           "type": "list<list<float>>",
           "editorType": "List",
           "description": "",
@@ -444,7 +444,7 @@
         },
         {
           "name": "l2dParm2",
-          "label": "l2dParm2",
+          "label": "中学动态立绘位置",
           "type": "list<list<float>>",
           "editorType": "List",
           "description": "",
@@ -470,7 +470,7 @@
         },
         {
           "name": "nicknames",
-          "label": "nicknames",
+          "label": "昵称",
           "type": "list<string>",
           "editorType": "List",
           "description": "",
@@ -496,7 +496,7 @@
         },
         {
           "name": "telephone",
-          "label": "telephone",
+          "label": "电话号码",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -535,7 +535,7 @@
         },
         {
           "name": "urlParm",
-          "label": "urlParm",
+          "label": "小学立绘位置",
           "type": "list<float>",
           "editorType": "List",
           "description": "",
@@ -548,7 +548,7 @@
         },
         {
           "name": "urlParm2",
-          "label": "urlParm2",
+          "label": "中学立绘位置",
           "type": "list<float>",
           "editorType": "List",
           "description": "",
@@ -599,10 +599,10 @@
         },
         {
           "name": "name",
-          "label": "备注",
+          "label": "人物名称",
           "type": "string",
           "editorType": "Default",
-          "description": "",
+          "description": "不填写时自动取得。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -628,7 +628,7 @@
           "label": "发生地点",
           "type": "list<int>",
           "editorType": "Default",
-          "description": "指定地点出现此文本，不填表示任意地点\n可填多个，用逗号分隔\n\n填写以下ID\n1: 家\n2: 学校教学楼\n3: 学校操场\n4: 欣欣小卖部\n5: 百乐门游戏厅\n6: 新华书店\n7: 好宜多商场\n8: 星河电影院\n9: 鹅城博物馆\n10: 黄金海滩\n11: 长隆游乐园\n12: 鹅城客运站\n17: 双子峰\n101: 新开发区\n102: 南城名苑\n103: 老城区\n7002: 2楼服装区\n7003: 3楼娱乐区\n7004: 4楼达万影城\n17002: 祈福树\n17003: 山脚",
+          "description": "不填写表示任意地点，可填写多个地点的编号或名称。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -718,7 +718,7 @@
           "label": "效果",
           "type": "list<list<float>>",
           "editorType": "Effect",
-          "description": "",
+          "description": "拥有期间的效果。每次社交时增加属性写 [21, 1, 属性, 数量]，每回合增加写 [1, 11, 属性, 数量]。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -795,7 +795,7 @@
           "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "条件为空或者满足时显示此段落，\n不满足则寻找相同阶段的其他段落",
+          "description": "留空或满足时播放本段，不满足则跳过，看编号的下一段。选项引出的段落写 [[200, 7, 选项编号]]，否则会接在其他选项的段落之后播放。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -876,7 +876,7 @@
           "label": "选项ID",
           "type": "list<int>",
           "editorType": "Default",
-          "description": "这段显示的结局选项。玩家选择后跳到选项设置的段落。",
+          "description": "本段显示的结局选项，选择后播放选项的跳转段落。之后仍按编号继续，跳过条件不满足的段落。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1007,11 +1007,40 @@
           }
         },
         {
+          "name": "cond",
+          "label": "判定条件",
+          "type": "list<list<double>>",
+          "editorType": "Condition",
+          "description": "选择后判定。满足时播放“跳转段落”，不满足时播放“不满足时的段落”。",
+          "required": false,
+          "nullable": false,
+          "hidden": false,
+          "advanced": true,
+          "default": [],
+          "listDepth": 2
+        },
+        {
+          "name": "part2",
+          "label": "不满足时的段落",
+          "type": "int",
+          "editorType": "Effect",
+          "description": "填写判定条件时必填。",
+          "required": false,
+          "nullable": false,
+          "hidden": false,
+          "advanced": true,
+          "default": 0,
+          "listDepth": 0,
+          "range": {
+            "table": "EndingPartCfg"
+          }
+        },
+        {
           "name": "effect",
           "label": "触发效果",
           "type": "list<list<float>>",
           "editorType": "Effect",
-          "description": "",
+          "description": "只在没有跳转段落时执行，原版仅用于打开相亲名单 [[101, 101]]。其他效果写在跳转段落的 effect 中。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1085,7 +1114,7 @@
         },
         {
           "name": "cloth",
-          "label": "cloth",
+          "label": "人物服装",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -1098,7 +1127,7 @@
         },
         {
           "name": "gaozhongCond",
-          "label": "gaozhongCond",
+          "label": "高中背景条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "",
@@ -1111,7 +1140,7 @@
         },
         {
           "name": "gaozhongUrl",
-          "label": "gaozhongUrl",
+          "label": "高中背景",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -1201,7 +1230,7 @@
         },
         {
           "name": "comic",
-          "label": "comic",
+          "label": "每页格数",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -1214,7 +1243,7 @@
         },
         {
           "name": "idx",
-          "label": "idx",
+          "label": "图鉴顺序",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -1227,7 +1256,7 @@
         },
         {
           "name": "move",
-          "label": "move",
+          "label": "翻页方式",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -1240,7 +1269,7 @@
         },
         {
           "name": "startTalks",
-          "label": "startTalks",
+          "label": "起始对话",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -1349,7 +1378,7 @@
         },
         {
           "name": "npcId",
-          "label": "npcId",
+          "label": "人物",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -1362,7 +1391,7 @@
         },
         {
           "name": "sceneId",
-          "label": "sceneId",
+          "label": "场景",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -1458,7 +1487,7 @@
           "label": "持续效果",
           "type": "list<list<float>>",
           "editorType": "Effect",
-          "description": "",
+          "description": "珍视或携带期间的效果，用于珍视物品与工具。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1478,7 +1507,7 @@
           "label": "使用效果",
           "type": "list<list<float>>",
           "editorType": "Effect",
-          "description": "",
+          "description": "使用后的效果，用于消耗品。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1497,7 +1526,7 @@
           "label": "价值",
           "type": "float",
           "editorType": "Default",
-          "description": "价值越高，送礼获得的好感越高\n-1表示不可赠送",
+          "description": "送礼获得的好感。-1 为不可赠送。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1510,7 +1539,7 @@
           "label": "售价",
           "type": "float",
           "editorType": "Default",
-          "description": "跳蚤市场的售价\n-1表示不可出售",
+          "description": "在跳蚤市场出售的价格。-1 为不可出售。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1549,20 +1578,20 @@
           "label": "最大拥有数量",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "最多持有的数量。为 0 时得到后数量变为 0，无法拥有。",
           "required": false,
           "nullable": false,
-          "hidden": true,
+          "hidden": false,
           "advanced": false,
           "default": 1,
           "listDepth": 0
         },
         {
           "name": "btn",
-          "label": "btn",
+          "label": "使用按钮文字",
           "type": "string",
           "editorType": "Text",
-          "description": "",
+          "description": "消耗品的按钮，例如“吃掉”。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1572,7 +1601,7 @@
         },
         {
           "name": "clothType",
-          "label": "clothType",
+          "label": "对应服装",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -1585,7 +1614,7 @@
         },
         {
           "name": "needDLC",
-          "label": "needDLC",
+          "label": "所需 DLC",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -1598,7 +1627,7 @@
         },
         {
           "name": "precondition",
-          "label": "precondition",
+          "label": "使用条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "",
@@ -1611,7 +1640,7 @@
         },
         {
           "name": "rarity",
-          "label": "rarity",
+          "label": "稀有度",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -1624,7 +1653,7 @@
         },
         {
           "name": "sex",
-          "label": "sex",
+          "label": "适用性别",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -1637,10 +1666,10 @@
         },
         {
           "name": "subType",
-          "label": "subType",
+          "label": "小类",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "1001 零食，1002 海报。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1692,13 +1721,23 @@
           "label": "类型",
           "type": "int",
           "editorType": "Default",
-          "description": "3001:故事\n3002:知识",
+          "description": "故事或知识。",
           "required": true,
           "nullable": false,
           "hidden": false,
           "advanced": false,
           "default": 3001,
-          "listDepth": 0
+          "listDepth": 0,
+          "choices": [
+            {
+              "id": 3001,
+              "label": "故事"
+            },
+            {
+              "id": 3002,
+              "label": "知识"
+            }
+          ]
         },
         {
           "name": "icon",
@@ -1744,7 +1783,7 @@
           "label": "效果",
           "type": "list<list<float>>",
           "editorType": "Effect",
-          "description": "",
+          "description": "读完后获得的效果。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1757,7 +1796,7 @@
           "label": "价值",
           "type": "float",
           "editorType": "Default",
-          "description": "价值越高，送礼获得的好感越高\n-1表示不可赠送",
+          "description": "送礼获得的好感。-1 为不可赠送。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1770,7 +1809,7 @@
           "label": "售价",
           "type": "float",
           "editorType": "Default",
-          "description": "跳蚤市场的售价\n-1表示不可出售",
+          "description": "在跳蚤市场出售的价格。-1 为不可出售。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1806,7 +1845,7 @@
         },
         {
           "name": "need",
-          "label": "need",
+          "label": "阅读要求",
           "type": "list<float>",
           "editorType": "List",
           "description": "",
@@ -1819,7 +1858,7 @@
         },
         {
           "name": "precondition",
-          "label": "precondition",
+          "label": "使用条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "",
@@ -1832,7 +1871,7 @@
         },
         {
           "name": "talk",
-          "label": "talk",
+          "label": "读后感",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -1845,7 +1884,7 @@
         },
         {
           "name": "usingEffect",
-          "label": "usingEffect",
+          "label": "使用效果",
           "type": "list<list<float>>",
           "editorType": "List",
           "description": "",
@@ -1913,7 +1952,7 @@
           "label": "效果",
           "type": "list<list<float>>",
           "editorType": "Effect",
-          "description": "",
+          "description": "每次执行后获得的效果。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1926,7 +1965,7 @@
           "label": "触发事件ID",
           "type": "int",
           "editorType": "Default",
-          "description": "若填写，则必定触发此事件\n若想触发随机事件，请编辑【行动随机触发事件】",
+          "description": "填写后每次执行都播放该事件。按概率播放的事件写在 ActionEvtCfg：evts 为事件，rate 为概率。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1939,7 +1978,7 @@
           "label": "地点",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "行动所在的地点。未选择地点时任何界面都不会显示该行动。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1958,13 +1997,28 @@
           "label": "花费",
           "type": "list<list<float>>",
           "editorType": "Default",
-          "description": "格式：属性,数值\n可以填多个，用分号分隔\n\n例如：\n消耗10点精力：7,10",
+          "description": "每项为 [属性, 数量]，例如 [[7, 10]] 为消耗精力 10、[[30, 5]] 为消耗零花钱 5。",
           "required": false,
           "nullable": false,
           "hidden": false,
           "advanced": false,
           "default": [],
-          "listDepth": 2
+          "listDepth": 2,
+          "itemFields": [
+            {
+              "index": 0,
+              "label": "属性",
+              "type": "int",
+              "range": {
+                "table": "PersonAttrCfg"
+              }
+            },
+            {
+              "index": 1,
+              "label": "数量",
+              "type": "float"
+            }
+          ]
         },
         {
           "name": "icon",
@@ -2013,20 +2067,23 @@
         },
         {
           "name": "attrs",
-          "label": "相关属性ID",
+          "label": "收益图标",
           "type": "list<string>",
           "editorType": "Default",
-          "description": "填写与此行动效果相关的属性ID\n用于大地图的提示\n可填多个，用逗号分隔",
+          "description": "行动卡上显示的属性。不填写时按效果自动填写。",
           "required": false,
           "nullable": false,
           "hidden": false,
           "advanced": false,
           "default": [],
-          "listDepth": 1
+          "listDepth": 1,
+          "range": {
+            "table": "PersonAttrCfg"
+          }
         },
         {
           "name": "anime",
-          "label": "anime",
+          "label": "执行动画",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -2052,10 +2109,10 @@
         },
         {
           "name": "beginTime",
-          "label": "beginTime",
+          "label": "出现时间",
           "type": "list<float>",
           "editorType": "List",
-          "description": "",
+          "description": "[年, 月]，从该时间起自动出现，例如 [2010, 9] 为高一开学。不填写时不会自动出现，须由效果“添加行动”[40, 1, 行动编号] 加入。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2078,10 +2135,10 @@
         },
         {
           "name": "disableTxt",
-          "label": "disableTxt",
+          "label": "未满足时的提示",
           "type": "list<string>",
           "editorType": "List",
-          "description": "",
+          "description": "与执行条件逐条对应的文字。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2091,10 +2148,10 @@
         },
         {
           "name": "endTime",
-          "label": "endTime",
+          "label": "消失时间",
           "type": "list<float>",
           "editorType": "List",
-          "description": "",
+          "description": "[年, 月]，到该时间后不再显示。不填写为一直保留。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2104,9 +2161,9 @@
         },
         {
           "name": "expReward",
-          "label": "expReward",
+          "label": "精通奖励",
           "type": "list<list<float>>",
-          "editorType": "List",
+          "editorType": "Effect",
           "description": "",
           "required": false,
           "nullable": false,
@@ -2117,7 +2174,7 @@
         },
         {
           "name": "funcId",
-          "label": "funcId",
+          "label": "打开的界面",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -2130,10 +2187,10 @@
         },
         {
           "name": "interactable",
-          "label": "interactable",
+          "label": "执行条件",
           "type": "list<list<double>>",
-          "editorType": "List",
-          "description": "",
+          "editorType": "Condition",
+          "description": "条件不满足时行动卡变灰，不能执行。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2143,7 +2200,7 @@
         },
         {
           "name": "label",
-          "label": "label",
+          "label": "分类标签",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -2156,7 +2213,7 @@
         },
         {
           "name": "minigameId",
-          "label": "minigameId",
+          "label": "小游戏",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -2169,10 +2226,10 @@
         },
         {
           "name": "needExp",
-          "label": "needExp",
+          "label": "精通所需次数",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "执行达到该次数后获得精通奖励。0 为没有精通。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2182,23 +2239,26 @@
         },
         {
           "name": "next",
-          "label": "next",
+          "label": "精通后升级为",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "精通后由该行动取代，填写行动编号。",
           "required": false,
           "nullable": false,
           "hidden": false,
           "advanced": true,
           "default": 0,
-          "listDepth": 0
+          "listDepth": 0,
+          "range": {
+            "table": "ActionCfg"
+          }
         },
         {
           "name": "tag",
-          "label": "tag",
+          "label": "进度文字动词",
           "type": "string",
           "editorType": "Text",
-          "description": "",
+          "description": "执行时显示“正在＋动词＋行动名称”。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2208,10 +2268,10 @@
         },
         {
           "name": "unlock",
-          "label": "unlock",
+          "label": "显示条件",
           "type": "list<list<double>>",
-          "editorType": "List",
-          "description": "",
+          "editorType": "Condition",
+          "description": "条件满足时才显示。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2263,10 +2323,10 @@
           "label": "组别",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "999 为单独的目标，100 为新年计划，其他数字为一组：从组内抽取一个出现。一般不需要填写。",
           "required": false,
           "nullable": false,
-          "hidden": true,
+          "hidden": false,
           "advanced": false,
           "default": 999,
           "listDepth": 0
@@ -2276,7 +2336,7 @@
           "label": "奖励",
           "type": "list<list<float>>",
           "editorType": "Effect",
-          "description": "见文档中的“效果”格式",
+          "description": "完成后获得的效果。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2302,7 +2362,7 @@
           "label": "要求",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "见文档中的“条件/判断”格式",
+          "description": "全部满足时目标完成。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2341,7 +2401,7 @@
           "label": "持续回合",
           "type": "int",
           "editorType": "Default",
-          "description": "持续指定回合数，超过则失败\n若为0，表示持续存在",
+          "description": "出现后须在该回合数内完成，超过则失败。0 为不限期限。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2351,10 +2411,10 @@
         },
         {
           "name": "before",
-          "label": "before",
+          "label": "前置目标",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "抽取组内目标时要求已完成的目标。让目标在另一个目标之后出现，应在前一个目标上填写 next。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2364,10 +2424,10 @@
         },
         {
           "name": "condition",
-          "label": "condition",
+          "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "",
+          "description": "每回合开始时检查，满足后自动出现。没有出现条件时，须由前一个目标的 next 或效果“添加目标”[70, 1, 目标编号] 带出。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2377,10 +2437,10 @@
         },
         {
           "name": "fail",
-          "label": "fail",
+          "label": "失败效果",
           "type": "list<list<float>>",
-          "editorType": "List",
-          "description": "",
+          "editorType": "Effect",
+          "description": "到期未完成时的效果。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2390,10 +2450,10 @@
         },
         {
           "name": "failTalk",
-          "label": "failTalk",
+          "label": "失败后对话",
           "type": "list<int>",
           "editorType": "List",
-          "description": "",
+          "description": "失败时播放的对话。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2403,10 +2463,10 @@
         },
         {
           "name": "finishTalk",
-          "label": "finishTalk",
+          "label": "完成后对话",
           "type": "list<int>",
           "editorType": "List",
-          "description": "",
+          "description": "完成时播放的对话。新写对话用 create_external_dialogue，kind 为 goal-finish。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2416,10 +2476,10 @@
         },
         {
           "name": "next",
-          "label": "next",
+          "label": "后续目标",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "本目标完成并领取奖励后立即出现的目标，填写目标的编号、名称或 new:代号，目标组自动设置。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2429,7 +2489,7 @@
         },
         {
           "name": "renshengguan",
-          "label": "renshengguan",
+          "label": "优先匹配的人生观",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -2442,7 +2502,7 @@
         },
         {
           "name": "tag",
-          "label": "tag",
+          "label": "目标分类",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -2451,14 +2511,28 @@
           "hidden": false,
           "advanced": true,
           "default": 0,
-          "listDepth": 0
+          "listDepth": 0,
+          "choices": [
+            {
+              "id": 0,
+              "label": "支线"
+            },
+            {
+              "id": 1,
+              "label": "主线"
+            },
+            {
+              "id": 2,
+              "label": "新年计划"
+            }
+          ]
         },
         {
           "name": "targetRound",
-          "label": "targetRound",
+          "label": "截止回合",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "须在第几回合之前完成，例如 44 为初三暑假。与持续回合填写一项即可。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2468,10 +2542,10 @@
         },
         {
           "name": "weight",
-          "label": "weight",
+          "label": "同组随机权重",
           "type": "float",
           "editorType": "Default",
-          "description": "",
+          "description": "同组内被抽取的权重。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2535,7 +2609,7 @@
           "label": "下一个商品ID",
           "type": "int",
           "editorType": "Default",
-          "description": "当此商品被购买后，指定商品立刻在商店出现",
+          "description": "售出后接着上架的商品，填写物品或书籍的编号。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2548,7 +2622,7 @@
           "label": "出现年份",
           "type": "int",
           "editorType": "Default",
-          "description": "游戏年份从2001开始到2013年结束",
+          "description": "开始出售的年份，2001 至 2013。0 为开局起，2077 为不自动上架，须由剧情或“下一个商品”带出。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2561,7 +2635,7 @@
           "label": "打折开始回合",
           "type": "int",
           "editorType": "Default",
-          "description": "指定回合开始才有可能参与打折\n游戏共有61回合\n详情见说明文档",
+          "description": "从该回合起可以讲价。0 为上架后即可，999 为不可讲价。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2574,7 +2648,7 @@
           "label": "类型",
           "type": "int",
           "editorType": "Default",
-          "description": "1消耗品\n2装备\n3书籍\n4设备",
+          "description": "与物品的类型一致，书籍为 3。不填写时自动取得。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -2593,7 +2667,7 @@
           "label": "售卖数量",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "每次进货的数量。为 0 时不会上架。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2619,7 +2693,7 @@
           "label": "概率",
           "type": "float",
           "editorType": "Default",
-          "description": "每年出现概率（0.0~1.0）",
+          "description": "每年上架的概率，0 至 1。为 0 时不会上架。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2642,10 +2716,10 @@
         },
         {
           "name": "disappearTime",
-          "label": "disappearTime",
+          "label": "下架年份",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "游戏没有使用这一项，填写后没有效果。从某时起停售，写出现条件，如 [[2, -100, 回合]]。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2655,10 +2729,10 @@
         },
         {
           "name": "limcount",
-          "label": "limcount",
+          "label": "累计上限",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "累计获得达到该数量后不再进货。0 为不限。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2809,7 +2883,7 @@
         },
         {
           "name": "cond",
-          "label": "cond",
+          "label": "播放条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "",
@@ -2822,7 +2896,7 @@
         },
         {
           "name": "disable",
-          "label": "disable",
+          "label": "停用",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -2835,7 +2909,7 @@
         },
         {
           "name": "uiType",
-          "label": "uiType",
+          "label": "播放器分类",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3016,7 +3090,7 @@
         },
         {
           "name": "thumbCnt",
-          "label": "thumbCnt",
+          "label": "点赞数",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3042,7 +3116,7 @@
         },
         {
           "name": "visitCnt",
-          "label": "visitCnt",
+          "label": "浏览数",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3205,7 +3279,7 @@
         },
         {
           "name": "personality",
-          "label": "personality",
+          "label": "所需人格",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -3256,7 +3330,7 @@
         },
         {
           "name": "state",
-          "label": "state",
+          "label": "状态",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3269,7 +3343,7 @@
         },
         {
           "name": "type",
-          "label": "type",
+          "label": "类型",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3767,7 +3841,7 @@
         },
         {
           "name": "color",
-          "label": "color",
+          "label": "文字颜色",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -3780,7 +3854,7 @@
         },
         {
           "name": "max",
-          "label": "max",
+          "label": "上限",
           "type": "float",
           "editorType": "List",
           "description": "",
@@ -3793,7 +3867,7 @@
         },
         {
           "name": "onlyValueInUI",
-          "label": "onlyValueInUI",
+          "label": "仅显示数值",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3806,7 +3880,7 @@
         },
         {
           "name": "sprite",
-          "label": "sprite",
+          "label": "文字图标",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -3819,7 +3893,7 @@
         },
         {
           "name": "uiType",
-          "label": "uiType",
+          "label": "界面分类",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3832,7 +3906,7 @@
         },
         {
           "name": "waysTxt",
-          "label": "waysTxt",
+          "label": "提升途径",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -3961,7 +4035,7 @@
         },
         {
           "name": "mutex",
-          "label": "mutex",
+          "label": "互斥的状态",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -3974,7 +4048,7 @@
         },
         {
           "name": "rateType",
-          "label": "rateType",
+          "label": "效果倍率",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -4112,7 +4186,7 @@
         },
         {
           "name": "maxoptions",
-          "label": "maxoptions",
+          "label": "选项显示数量",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -4125,7 +4199,7 @@
         },
         {
           "name": "miniGame",
-          "label": "miniGame",
+          "label": "小游戏",
           "type": "list<double>",
           "editorType": "List",
           "description": "",
@@ -4186,7 +4260,7 @@
         },
         {
           "name": "replace",
-          "label": "replace",
+          "label": "文字替换",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -4257,7 +4331,7 @@
         },
         {
           "name": "showTxt",
-          "label": "showTxt",
+          "label": "判定提示",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -4283,7 +4357,7 @@
         },
         {
           "name": "vocals",
-          "label": "vocals",
+          "label": "语音",
           "type": "list<float>",
           "editorType": "List",
           "description": "",
@@ -4373,7 +4447,7 @@
         },
         {
           "name": "miniGame",
-          "label": "miniGame",
+          "label": "小游戏",
           "type": "list<double>",
           "editorType": "List",
           "description": "",
@@ -4386,7 +4460,7 @@
         },
         {
           "name": "nextEvtId",
-          "label": "nextEvtId",
+          "label": "接续事件",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -4402,7 +4476,7 @@
         },
         {
           "name": "precondition",
-          "label": "precondition",
+          "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "",
@@ -4415,7 +4489,7 @@
         },
         {
           "name": "pressure",
-          "label": "pressure",
+          "label": "所需人格",
           "type": "list<list<float>>",
           "editorType": "List",
           "description": "",
@@ -4428,7 +4502,7 @@
         },
         {
           "name": "showTxt",
-          "label": "showTxt",
+          "label": "判定提示",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -4441,7 +4515,7 @@
         },
         {
           "name": "stateCond",
-          "label": "stateCond",
+          "label": "状态条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "",
@@ -4454,7 +4528,7 @@
         },
         {
           "name": "tag",
-          "label": "tag",
+          "label": "标记",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -4591,7 +4665,7 @@
           "label": "礼物喜好",
           "type": "list<list<int>>",
           "editorType": "List",
-          "description": "每项选择物品分类与喜好程度；普通表示没有额外偏好。",
+          "description": "每项为 [礼物分类, 喜好]，喜好：2 最爱、1 喜欢、0 普通、-1 不喜欢。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4643,10 +4717,10 @@
         },
         {
           "name": "attr",
-          "label": "属性参数",
+          "label": "初始属性",
           "type": "list<float>",
           "editorType": "List",
-          "description": "保留游戏原有参数顺序；尚未确认的数组位置不会自动解释或重排。",
+          "description": "[智力, 情商, 体魄]。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4657,10 +4731,10 @@
         },
         {
           "name": "className",
-          "label": "班级参数",
+          "label": "班级",
           "type": "list<int>",
           "editorType": "List",
-          "description": "保留游戏原有参数顺序；尚未确认的数组位置不会自动解释或重排。",
+          "description": "小学、初中、高中、分科后所在的班级。-1 为未设置。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4671,10 +4745,10 @@
         },
         {
           "name": "examRank",
-          "label": "考试排名参数",
+          "label": "考试排名",
           "type": "list<int>",
           "editorType": "List",
-          "description": "保留游戏原有参数顺序；尚未确认的数组位置不会自动解释或重排。",
+          "description": "大考中的排名范围。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4685,10 +4759,10 @@
         },
         {
           "name": "focusAttrId",
-          "label": "重点属性",
+          "label": "欣赏的属性",
           "type": "int",
           "editorType": "Default",
-          "description": "选择人物的重点属性。",
+          "description": "主角该属性越高，表白成功率越高。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4744,10 +4818,10 @@
         },
         {
           "name": "grow",
-          "label": "成长参数",
+          "label": "逐年成长",
           "type": "list<list<float>>",
           "editorType": "List",
-          "description": "保留游戏原有参数顺序；尚未确认的数组位置不会自动解释或重排。",
+          "description": "十二个年级各一项 [智力, 情商, 体魄]，为该学年增加的数值。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4772,10 +4846,10 @@
         },
         {
           "name": "items",
-          "label": "物品",
+          "label": "背包物品",
           "type": "list<int>",
           "editorType": "List",
-          "description": "",
+          "description": "人物资料中显示的物品。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4789,10 +4863,10 @@
         },
         {
           "name": "minigame",
-          "label": "小游戏编号",
+          "label": "共同游玩",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "与主角共同游玩的小游戏。关卡与使用同一小游戏的人物共用。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4803,10 +4877,10 @@
         },
         {
           "name": "order",
-          "label": "排序参数",
+          "label": "社交列表排序",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "数值越小越靠前。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4817,10 +4891,10 @@
         },
         {
           "name": "personalitys",
-          "label": "性格数值参数",
+          "label": "性格",
           "type": "list<float>",
           "editorType": "List",
-          "description": "保留游戏原有参数顺序；尚未确认的数组位置不会自动解释或重排。",
+          "description": "[外向, 内向, 开放, 务实, 感性, 理性, 随性, 上进]，每两个为一对，只填写一边。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4831,10 +4905,10 @@
         },
         {
           "name": "speciality",
-          "label": "人物专长",
+          "label": "初始特性",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "关系达到挚友时对主角生效的特质。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4848,7 +4922,7 @@
         },
         {
           "name": "state",
-          "label": "状态",
+          "label": "初始状态",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -4865,10 +4939,10 @@
         },
         {
           "name": "studyRank",
-          "label": "学习排名参数",
+          "label": "成绩",
           "type": "list<int>",
           "editorType": "List",
-          "description": "保留游戏原有参数顺序；尚未确认的数组位置不会自动解释或重排。",
+          "description": "小学、初中、高中的成绩段位。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4879,10 +4953,10 @@
         },
         {
           "name": "trait",
-          "label": "人物特质",
+          "label": "至交特质",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "关系达到至交时主角获得的特质。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -4934,7 +5008,7 @@
         },
         {
           "name": "talk",
-          "label": "talk",
+          "label": "收礼台词",
           "type": "list<string>",
           "editorType": "List",
           "description": "",
@@ -4985,7 +5059,7 @@
         },
         {
           "name": "toast",
-          "label": "toast",
+          "label": "显示提示",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5125,7 +5199,7 @@
         },
         {
           "name": "order",
-          "label": "order",
+          "label": "顺序",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5138,7 +5212,7 @@
         },
         {
           "name": "seasons",
-          "label": "seasons",
+          "label": "季节",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -5163,7 +5237,7 @@
       "fields": [
         {
           "name": "action",
-          "label": "action",
+          "label": "对应行动",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5215,7 +5289,7 @@
         },
         {
           "name": "redpoint",
-          "label": "redpoint",
+          "label": "红点提示",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5240,7 +5314,7 @@
       "fields": [
         {
           "name": "color",
-          "label": "color",
+          "label": "颜色",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5253,7 +5327,7 @@
         },
         {
           "name": "condition",
-          "label": "condition",
+          "label": "所需好感",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5266,7 +5340,7 @@
         },
         {
           "name": "effectTips",
-          "label": "effectTips",
+          "label": "效果说明",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -5279,7 +5353,7 @@
         },
         {
           "name": "iconFavor",
-          "label": "iconFavor",
+          "label": "好感图标",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -5292,7 +5366,7 @@
         },
         {
           "name": "iconFavor2",
-          "label": "iconFavor2",
+          "label": "好感小图标",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -5305,7 +5379,7 @@
         },
         {
           "name": "iconRelation",
-          "label": "iconRelation",
+          "label": "关系图标",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -5344,7 +5418,7 @@
         },
         {
           "name": "socialCapacity",
-          "label": "socialCapacity",
+          "label": "占用社交容量",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5357,7 +5431,7 @@
         },
         {
           "name": "traitRate",
-          "label": "traitRate",
+          "label": "特质收益倍率",
           "type": "float",
           "editorType": "Default",
           "description": "",
@@ -5370,7 +5444,7 @@
         },
         {
           "name": "upgrade",
-          "label": "upgrade",
+          "label": "可提升",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5383,7 +5457,7 @@
         },
         {
           "name": "upgradeCost",
-          "label": "upgradeCost",
+          "label": "提升花费",
           "type": "float",
           "editorType": "Default",
           "description": "",
@@ -5472,7 +5546,7 @@
         },
         {
           "name": "bg2",
-          "label": "bg2",
+          "label": "备用背景",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5485,10 +5559,10 @@
         },
         {
           "name": "cond",
-          "label": "cond",
+          "label": "开放条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "",
+          "description": "条件满足后地点才开放。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -5498,7 +5572,7 @@
         },
         {
           "name": "floorName",
-          "label": "floorName",
+          "label": "楼层名称",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -5511,7 +5585,7 @@
         },
         {
           "name": "floors",
-          "label": "floors",
+          "label": "楼层",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -5550,7 +5624,7 @@
         },
         {
           "name": "redpoint",
-          "label": "redpoint",
+          "label": "红点提示",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5563,7 +5637,7 @@
         },
         {
           "name": "shortName",
-          "label": "shortName",
+          "label": "简称",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -5576,7 +5650,7 @@
         },
         {
           "name": "type",
-          "label": "type",
+          "label": "类型",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5601,10 +5675,10 @@
       "fields": [
         {
           "name": "cond",
-          "label": "cond",
+          "label": "显示条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "",
+          "description": "必填，留空时不会显示。固定在某一回合显示时写 [[999, 1000]]。只在 round 所写的回合检查，如某事件已发生 [[3, 1, 事件]]。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -5640,49 +5714,65 @@
         },
         {
           "name": "isPrivate",
-          "label": "isPrivate",
+          "label": "私密留言",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "1 为私密：写在主角空间时主角仍可阅读，写在他人空间时只显示“黄钻私密留言”。",
           "required": false,
           "nullable": false,
           "hidden": false,
           "advanced": true,
           "default": 0,
-          "listDepth": 0
+          "listDepth": 0,
+          "choices": [
+            {
+              "id": 0,
+              "label": "公开"
+            },
+            {
+              "id": 1,
+              "label": "私密"
+            }
+          ]
         },
         {
           "name": "reply",
-          "label": "reply",
+          "label": "回复的留言",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "填写同一空间中另一条留言的编号，显示在其下方。所回复的留言尚未显示时，本条不会显示。0 为单独的留言。",
           "required": false,
           "nullable": false,
           "hidden": false,
           "advanced": true,
           "default": 0,
-          "listDepth": 0
+          "listDepth": 0,
+          "range": {
+            "table": "KZoneMessageBoardCfg"
+          }
         },
         {
           "name": "roles",
-          "label": "人物演出",
+          "label": "留言人与空间主人",
           "type": "list<int>",
           "editorType": "List",
-          "description": "",
+          "description": "依次为留言人、空间主人，两项都要写。主角空间写 [人物, 主角]。",
           "required": false,
           "nullable": false,
           "hidden": false,
           "advanced": true,
           "default": [],
-          "listDepth": 1
+          "listDepth": 1,
+          "range": {
+            "table": "PersonCfg"
+          }
         },
         {
           "name": "round",
-          "label": "round",
+          "label": "显示回合",
           "type": "int",
           "editorType": "Default",
-          "description": "",
+          "description": "1 至 61，也可写“2008年9月”“初二秋”。游戏只在这一回合检查条件：新回合开始、对话结束与离开地点时，满足即显示，错过后不再检查。2003 年秋企鹅空间开放时，此前各回合的留言另外检查一次。0 只在开放时检查。由剧情引出、回合不固定时，改在对话中写效果 [23, 2, 留言编号]，当场显示，不受回合与条件限制。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -5704,7 +5794,7 @@
       "fields": [
         {
           "name": "chain",
-          "label": "chain",
+          "label": "连带功能",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -5717,7 +5807,7 @@
         },
         {
           "name": "debug",
-          "label": "debug",
+          "label": "调试",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5769,7 +5859,7 @@
         },
         {
           "name": "parm",
-          "label": "parm",
+          "label": "参数",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -5782,7 +5872,7 @@
         },
         {
           "name": "preFunc",
-          "label": "preFunc",
+          "label": "前置功能",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5795,7 +5885,7 @@
         },
         {
           "name": "redpoint",
-          "label": "redpoint",
+          "label": "红点提示",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5808,7 +5898,7 @@
         },
         {
           "name": "tips",
-          "label": "tips",
+          "label": "提示文字",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -5821,7 +5911,7 @@
         },
         {
           "name": "tipsType",
-          "label": "tipsType",
+          "label": "提示方式",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5834,7 +5924,7 @@
         },
         {
           "name": "type",
-          "label": "type",
+          "label": "类型",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5859,7 +5949,7 @@
       "fields": [
         {
           "name": "emptyIsTrue",
-          "label": "emptyIsTrue",
+          "label": "无条件时可触发",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -5898,7 +5988,7 @@
         },
         {
           "name": "type",
-          "label": "type",
+          "label": "类型",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -5923,7 +6013,7 @@
       "fields": [
         {
           "name": "colors",
-          "label": "colors",
+          "label": "颜色",
           "type": "list<string>",
           "editorType": "List",
           "description": "",
@@ -5962,7 +6052,7 @@
         },
         {
           "name": "effectTxt",
-          "label": "effectTxt",
+          "label": "效果说明",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -5988,7 +6078,7 @@
         },
         {
           "name": "img",
-          "label": "img",
+          "label": "图片",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6001,7 +6091,7 @@
         },
         {
           "name": "jobs",
-          "label": "jobs",
+          "label": "对应职业",
           "type": "list<int>",
           "editorType": "List",
           "description": "",
@@ -6039,7 +6129,7 @@
       "fields": [
         {
           "name": "bag",
-          "label": "bag",
+          "label": "背包分类",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6052,7 +6142,7 @@
         },
         {
           "name": "bgUrl",
-          "label": "bgUrl",
+          "label": "背景图",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6065,7 +6155,7 @@
         },
         {
           "name": "bgUrl2",
-          "label": "bgUrl2",
+          "label": "背景图（选中）",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6078,7 +6168,7 @@
         },
         {
           "name": "book",
-          "label": "book",
+          "label": "书籍分类",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6091,7 +6181,7 @@
         },
         {
           "name": "btn",
-          "label": "btn",
+          "label": "按钮文字",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6104,7 +6194,7 @@
         },
         {
           "name": "colorOff",
-          "label": "colorOff",
+          "label": "未选中颜色",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6117,7 +6207,7 @@
         },
         {
           "name": "colorOn",
-          "label": "colorOn",
+          "label": "选中颜色",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6130,7 +6220,7 @@
         },
         {
           "name": "highlight",
-          "label": "highlight",
+          "label": "高亮颜色",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6156,7 +6246,7 @@
         },
         {
           "name": "iconOff",
-          "label": "iconOff",
+          "label": "未选中图标",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6169,7 +6259,7 @@
         },
         {
           "name": "iconOn",
-          "label": "iconOn",
+          "label": "选中图标",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6195,7 +6285,7 @@
         },
         {
           "name": "market",
-          "label": "market",
+          "label": "跳蚤市场分类",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6221,7 +6311,7 @@
         },
         {
           "name": "nameColor",
-          "label": "nameColor",
+          "label": "名称颜色",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6234,7 +6324,7 @@
         },
         {
           "name": "shop",
-          "label": "shop",
+          "label": "商店分类",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6247,7 +6337,7 @@
         },
         {
           "name": "togUrl",
-          "label": "togUrl",
+          "label": "标签图片",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6260,7 +6350,7 @@
         },
         {
           "name": "togUrl2",
-          "label": "togUrl2",
+          "label": "标签图片（选中）",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6273,7 +6363,7 @@
         },
         {
           "name": "txtUrl",
-          "label": "txtUrl",
+          "label": "文字图片",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6311,7 +6401,7 @@
         },
         {
           "name": "btnHighlight",
-          "label": "btnHighlight",
+          "label": "按钮悬停颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6324,7 +6414,7 @@
         },
         {
           "name": "btnNormal",
-          "label": "btnNormal",
+          "label": "按钮颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6337,7 +6427,7 @@
         },
         {
           "name": "btnPress",
-          "label": "btnPress",
+          "label": "按钮按下颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6350,7 +6440,7 @@
         },
         {
           "name": "btnThumbHighlight",
-          "label": "btnThumbHighlight",
+          "label": "点赞按钮悬停颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6363,7 +6453,7 @@
         },
         {
           "name": "btnThumbNormal",
-          "label": "btnThumbNormal",
+          "label": "点赞按钮颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6376,7 +6466,7 @@
         },
         {
           "name": "btnThumbPress",
-          "label": "btnThumbPress",
+          "label": "点赞按钮按下颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6389,7 +6479,7 @@
         },
         {
           "name": "btnTxtNormal",
-          "label": "btnTxtNormal",
+          "label": "按钮文字颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6415,7 +6505,7 @@
         },
         {
           "name": "img",
-          "label": "img",
+          "label": "背景图",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6428,7 +6518,7 @@
         },
         {
           "name": "imgColor",
-          "label": "imgColor",
+          "label": "背景图颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6441,7 +6531,7 @@
         },
         {
           "name": "itemContentTxt",
-          "label": "itemContentTxt",
+          "label": "动态正文颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6454,7 +6544,7 @@
         },
         {
           "name": "itemLineTxt",
-          "label": "itemLineTxt",
+          "label": "动态分隔线颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6467,7 +6557,7 @@
         },
         {
           "name": "itemTimeTxt",
-          "label": "itemTimeTxt",
+          "label": "动态时间颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6493,7 +6583,7 @@
         },
         {
           "name": "nameTxt",
-          "label": "nameTxt",
+          "label": "名称颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6506,7 +6596,7 @@
         },
         {
           "name": "navBg",
-          "label": "navBg",
+          "label": "导航栏颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6519,7 +6609,7 @@
         },
         {
           "name": "navTxt",
-          "label": "navTxt",
+          "label": "导航文字颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6532,7 +6622,7 @@
         },
         {
           "name": "navTxtHighlight",
-          "label": "navTxtHighlight",
+          "label": "导航选中文字颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6545,7 +6635,7 @@
         },
         {
           "name": "pageIconColor",
-          "label": "pageIconColor",
+          "label": "页面图标颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6558,7 +6648,7 @@
         },
         {
           "name": "pageTitleLine",
-          "label": "pageTitleLine",
+          "label": "标题分隔线颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6571,7 +6661,7 @@
         },
         {
           "name": "pageTitleTxt",
-          "label": "pageTitleTxt",
+          "label": "标题文字颜色",
           "type": "string",
           "editorType": "Text",
           "description": "",
@@ -6584,7 +6674,7 @@
         },
         {
           "name": "vip",
-          "label": "vip",
+          "label": "会员专用",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6609,7 +6699,7 @@
       "fields": [
         {
           "name": "colors",
-          "label": "colors",
+          "label": "颜色",
           "type": "list<string>",
           "editorType": "List",
           "description": "",
@@ -6648,7 +6738,7 @@
         },
         {
           "name": "show",
-          "label": "show",
+          "label": "显示",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -6760,7 +6850,8 @@
           "range": {
             "table": "TalkCfg"
           },
-          "section": "送礼设置"
+          "section": "送礼设置",
+          "description": "与收礼人逐个对应，每项为 [对话] 或 [男主角的对话, 女主角的对话]。"
         },
         {
           "name": "type",
@@ -6769,7 +6860,8 @@
           "default": [],
           "editorType": "Default",
           "listDepth": 1,
-          "section": "送礼设置"
+          "section": "送礼设置",
+          "description": "与收礼人逐个对应：0 收下礼物，1 退回礼物。"
         },
         {
           "name": "cond",
@@ -7199,7 +7291,7 @@
             }
           ],
           "default": [],
-          "description": "第一行为 0 分的一星保底结局，再按最低评分从小到大添加。",
+          "description": "每项为 [最低评分, 结局段落, 星级]，按评分从小到大填写，星级依次为 1、2、3。第一项为 0 分的一星结局。",
           "minItems": 1,
           "section": "职业结局与奖励"
         },
@@ -7630,14 +7722,16 @@
         {
           "name": "id",
           "label": "编号",
-          "type": "int"
+          "type": "int",
+          "description": "回合 × 100 ＋ 第几条，同一回合内须连号。"
         },
         {
           "name": "round",
           "label": "发生回合",
           "type": "int",
           "section": "内容设置",
-          "default": 0
+          "default": 0,
+          "description": "1 至 61，也可写“2008年9月”“初二秋”。"
         },
         {
           "name": "big",
@@ -7654,7 +7748,8 @@
           "default": 0,
           "range": {
             "table": "NewsTypeCfg"
-          }
+          },
+          "description": "热门为头条，一定显示；其他分类只有订阅了该分类的手机用户可见，第 46 回合之前没有手机。"
         },
         {
           "name": "content",
@@ -7701,7 +7796,8 @@
           "default": [],
           "visualList": true,
           "editorType": "Effect",
-          "listDepth": 2
+          "listDepth": 2,
+          "description": "阅读后获得的效果。"
         }
       ],
       "layout": "sections",
@@ -8969,13 +9065,29 @@
         },
         {
           "name": "cost",
-          "label": "消耗",
+          "label": "花费",
           "type": "list<list<float>>",
           "section": "条件与效果",
           "default": [],
           "visualList": true,
           "editorType": "Effect",
-          "listDepth": 2
+          "listDepth": 2,
+          "itemFields": [
+            {
+              "index": 0,
+              "label": "属性",
+              "type": "int",
+              "range": {
+                "table": "PersonAttrCfg"
+              }
+            },
+            {
+              "index": 1,
+              "label": "数量",
+              "type": "float"
+            }
+          ],
+          "description": "每项为 [属性, 数量]，例如 [[7, 10]] 为消耗精力 10、[[30, 5]] 为消耗零花钱 5。"
         },
         {
           "name": "cond",
@@ -9179,13 +9291,29 @@
         },
         {
           "name": "cost",
-          "label": "消耗",
+          "label": "花费",
           "type": "list<list<float>>",
           "section": "条件与效果",
           "default": [],
           "visualList": true,
           "editorType": "Effect",
-          "listDepth": 2
+          "listDepth": 2,
+          "itemFields": [
+            {
+              "index": 0,
+              "label": "属性",
+              "type": "int",
+              "range": {
+                "table": "PersonAttrCfg"
+              }
+            },
+            {
+              "index": 1,
+              "label": "数量",
+              "type": "float"
+            }
+          ],
+          "description": "每项为 [属性, 数量]，例如 [[7, 10]] 为消耗精力 10、[[30, 5]] 为消耗零花钱 5。"
         },
         {
           "name": "cond",
@@ -9342,13 +9470,29 @@
         },
         {
           "name": "cost",
-          "label": "挪用消耗",
+          "label": "花费",
           "type": "list<list<float>>",
           "section": "条件与效果",
           "default": [],
           "visualList": true,
           "editorType": "Effect",
-          "listDepth": 2
+          "listDepth": 2,
+          "itemFields": [
+            {
+              "index": 0,
+              "label": "属性",
+              "type": "int",
+              "range": {
+                "table": "PersonAttrCfg"
+              }
+            },
+            {
+              "index": 1,
+              "label": "数量",
+              "type": "float"
+            }
+          ],
+          "description": "每项为 [属性, 数量]，例如 [[7, 10]] 为消耗精力 10、[[30, 5]] 为消耗零花钱 5。"
         }
       ],
       "layout": "sections",
@@ -9391,7 +9535,8 @@
           "label": "解锁标记",
           "type": "int",
           "section": "内容设置",
-          "default": 0
+          "default": 0,
+          "description": "0 为不需要解锁。"
         },
         {
           "name": "icon",
@@ -10579,7 +10724,8 @@
           "default": [],
           "visualList": true,
           "editorType": "Condition",
-          "listDepth": 2
+          "listDepth": 2,
+          "description": "满足后可在结局中选择该职业。同一职业的多条途径满足一条即可。"
         }
       ],
       "layout": "sections",
@@ -10737,7 +10883,7 @@
         {
           "name": "cost",
           "type": "float",
-          "label": "基础信任消耗",
+          "label": "消耗信任",
           "default": 0,
           "section": "关卡设置"
         },
@@ -10753,9 +10899,10 @@
         {
           "name": "id",
           "type": "int",
-          "label": "id",
+          "label": "编号",
           "default": 0,
-          "section": "对话与效果"
+          "section": "对话与效果",
+          "description": "小游戏编号 × 100 ＋ 第几关，须连号。"
         },
         {
           "name": "loseTalk",
@@ -10772,7 +10919,8 @@
           "type": "int",
           "label": "玩法模式",
           "default": 0,
-          "section": "关卡设置"
+          "section": "关卡设置",
+          "description": "该玩法的关卡内容编号，例如音游为曲谱、数独为空格数。"
         },
         {
           "name": "needRelation",
@@ -10782,7 +10930,8 @@
           "range": {
             "table": "RelationCfg"
           },
-          "section": "关卡设置"
+          "section": "关卡设置",
+          "description": "与人物的关系达到后才能进行。"
         },
         {
           "name": "parms",

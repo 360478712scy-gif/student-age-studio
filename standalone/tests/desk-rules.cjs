@@ -14,7 +14,7 @@ const any=()=>new Proxy(function(){},{get:(_,k)=>k===Symbol.toPrimitive?()=>'':k
 const besides=own=>new Proxy(own,{has:(own,k)=>k in own||!(k in globalThis),get:(own,k)=>k in own||typeof k==='symbol'?own[k]:any()});
 const load=(file,names)=>vm.compileFunction('with(names){'+read(file)+'\n}',['names'],{filename:path.join(root,file)})(besides(names));
 function desk(files,own={},names={}){
- const Desk={esc,ico:()=>'',strip:v=>String(v??''),fail(e){throw e;},toast(){},morph(){},matches:()=>true,pic:()=>'',nameOf:r=>r?.name||r?.title||'',state:{get:(_,d)=>d,set(){}},api:async()=>({}),...own};
+ const Desk={esc,ico:()=>'',strip:v=>String(v??''),fail(e){throw e;},toast(){},morph(){},matches:()=>true,pic:()=>'',nameOf:r=>r?.name||r?.title||'',titleOf:(t,r)=>r?.name||r?.title||'',state:{get:(_,d)=>d,set(){}},api:async()=>({}),...own};
  const window={Desk,STUDIO_IDS:{allocate:(_,rows)=>Math.max(0,...Object.keys(rows).map(Number))+1},addEventListener(){}},fetch=async url=>({ok:true,json:async()=>json(url.slice(1).split('?')[0])});
  for(const file of files)load(file,{window,document:besides({addEventListener(){}}),addEventListener(){},requestAnimationFrame(){},CSS:{escape:s=>s},Date:{now:()=>clock.now},fetch,...names});
  return window;
@@ -188,6 +188,11 @@ check('changing one entry leaves the others and its own unknown parameters alone
  const at=now().findIndex(x=>x[0]===4);await change(menu('refresh',at),...range(0,3).filter(i=>i!==at).map(i=>[i,i]));assert.deepEqual(now()[at],[4,2,101,50]);
  assert.deepEqual(P.s.get('T',1).future,{keep:1});assert.deepEqual(troubles.splice(0),[]);while(P.s.undo());assert.deepEqual(now(),rows());
 });
+check('a condition that is an error without a phone comes with the one that asks for the phone, once and before it',()=>{
+ const sent=L.templates('cond').filter(t=>t.needs);assert.deepEqual(sent.map(t=>t.template.slice(0,2)),[[3,5],[3,-5]]);const list=[[1,12,0,10]];
+ assert.deepEqual([L.put('EvtCfg',list,sent[0],[3,5,1]),L.put('EvtCfg',list,sent[1],[3,-5,2]),JSON.stringify(list)],[2,3,'[[1,12,0,10],[101,1,46],[3,5,1],[3,-5,2]]']);
+ const own=[];L.put('PhoneMsgCfg',own,sent[0],[3,5,1]);assert.equal(JSON.stringify(own),'[[3,5,1]]');
+});
 check('“change to” offers the same command in other words and carries people, things and places over',async()=>{
  let offers=0;
  for(const kind of ['cond','effect'])for(const t of L.templates(kind)){
@@ -305,6 +310,16 @@ check('the map shows each event once and apart from the others, causes to the le
   assert.deepEqual([...loop].sort((a,b)=>a-b),range(1,n).filter(circle));for(const l of edges)if(l.kind!=='not'&&!loop.has(l.from)&&!loop.has(l.to))assert(pos.get(l.from)[0]<pos.get(l.to)[0]);
  }
  const long=await events(Object.fromEntries(range(1,1000).map(id=>[id,event(id)])),{links:range(1,999).map(id=>({from:id,to:id+1,kind:'after',at:[]}))});long.E.map(long.P);assert.equal(long.P.flow.pos.size,1000);
+});
+
+/* ── Words ── */
+check('a ready-made condition or effect has one name on every page',()=>{
+ // An attribute goes by the general name or by its own (主角属性, 智力). 60,1 is an item received as well as an item held.
+ const general={'1,1':'主角属性','4,1':'主角属性','1,10':'属性获取率','1,11':'每回合属性'},names={};
+ for(const file of fs.readdirSync(root).filter(name=>/^page-.*\.js$/.test(name)))for(const [,name,a,b,c]of read(file).matchAll(/\['([^'\[\]]+)', \[(\d+), (-?\d+)(?:, (-?\d+))?/g)){
+  const kind=a+','+b;if(name!==general[kind])(names[kind in general||kind==='2,8'||kind==='1,98'?kind+','+c:kind]||=new Map()).set(name,file);
+ }
+ assert(Object.keys(names).length>25);for(const [kind,list]of Object.entries(names))if(kind!=='60,1')assert.equal(list.size,1,kind+' is called '+[...list].map(([name,file])=>name+' ('+file+')').join(', '));
 });
 
 (async()=>{

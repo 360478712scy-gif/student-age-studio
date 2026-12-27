@@ -7,7 +7,7 @@ IMAGE_META = 'StudentAgeStudio/goal-images.json'
 FIELD_LABELS = {'id':'目标编号','name':'目标标题','desc':'目标描述','npc':'目标图像',
                 'finishType':'移除规则','round':'持续回合','demand':'完成要求','reward':'完成奖励',
                 'condition':'出现条件','fail':'失败效果','failTalk':'失败后对话','finishTalk':'完成后对话',
-                'before':'前置目标','next':'后续目标组','group':'目标组','renshengguan':'优先匹配的人生观',
+                'before':'前置目标','next':'后续目标','group':'目标组','renshengguan':'优先匹配的人生观',
                 'tag':'目标分类','targetRound':'截止回合','weight':'同组随机权重'}
 
 

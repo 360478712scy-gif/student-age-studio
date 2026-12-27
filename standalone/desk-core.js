@@ -127,7 +127,10 @@ function feed(list) {
 /* 正在输入的框：把没登记的内容记下，焦点和光标留在原处；拼音没选完字时不碰 */
 const entry = new WeakMap(), noted = e => { if (e.target && 'value' in e.target) entry.set(e.target, e.target.value); };
 document.addEventListener('focusin', noted, true); document.addEventListener('change', noted, true);
-const commit = () => { const a = document.activeElement; if (a && entry.has(a) && entry.get(a) !== a.value && !composing.has(a)) a.dispatchEvent(new Event('change', { bubbles: true })); };
+/* 列表末尾的空行。写好还没有按回车的内容，在保存、换页、换一条之前交给所在的页面收下（studio-take） */
+const BLANK = '[data-say],[data-newopt],[data-nd-say],[data-newch],[data-newsay],[data-remark],[data-board=new]', unused = n => !!n?.matches?.(BLANK) && !n.value;
+/* 收下时要告诉作者的话由页面放进 detail.say：保存时接在“已保存”后面，其他时候直接显示 */
+const commit = held => { const say = [], a = document.activeElement; if (a && entry.has(a) && entry.get(a) !== a.value && !composing.has(a)) a.dispatchEvent(new Event('change', { bubbles: true })); for (const n of document.querySelectorAll(BLANK)) if (n.value.trim() && !composing.has(n)) n.dispatchEvent(new CustomEvent('studio-take', { bubbles: true, detail: { say } })); if (!held) for (const s of say) toast(s); return say; };
 /* 一块界面里各处滚动到哪儿：按位置的名字记，内容重画过也能对上。only 限定只放回哪几处 */
 const seatName = (n, top) => { const out = []; for (let x = n; x && x !== top; x = x.parentElement) out.unshift(x.id || x.getAttribute('data-key') || x.getAttribute('data-pane') || [...x.classList].filter(c => c !== 'on' && c !== 'w').slice(0, 2).join('.') || x.nodeName); return out.join('>'); };
 /* 滚动时就记下位置，离开一页时直接取用，不必为读位置把整页重新排版 */
@@ -316,5 +319,5 @@ document.addEventListener('input', e => { if (e.target.type === 'range') paintRa
 const matches = (q, ...parts) => window.StudentAgeSearch ? window.StudentAgeSearch.matches(q, ...parts) : parts.join(' ').toLowerCase().includes(String(q).trim().toLowerCase());
 const mac = /Mac|iPhone|iPad/.test(navigator.platform), key = s => mac ? s.replace('Ctrl+', '⌘').replace('Shift+', '⇧').replace('Alt+', '⌥') : s;
 const debounce = (fn, ms = 150) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
-window.Desk = { ring, esc, $, $$, ico, morph, feed, commit, roll, swap, calm, api, fail, toast, asset, state, need, pop, closePop, place, glide, dress, menu, ask, win, look, matches, key, mac, debounce, paintRange, composing, token };
+window.Desk = { ring, esc, $, $$, ico, morph, feed, commit, unused, roll, swap, calm, api, fail, toast, asset, state, need, pop, closePop, place, glide, dress, menu, ask, win, look, matches, key, mac, debounce, paintRange, composing, token };
 })();

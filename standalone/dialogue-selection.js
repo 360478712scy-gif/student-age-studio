@@ -12,7 +12,7 @@ function create(o){
   const target=o.toolbar();if(!target)return;
   let bar=target.querySelector(':scope > .dialogue-selection-tools');
   if(!bar){bar=document.createElement('div');bar.className='dialogue-selection-tools';target.prepend(bar);}
-  bar.innerHTML=active?`<span role="status">已选 ${chosen.size} 句</span><button data-dialogue-select="all">全选本页</button><button data-dialogue-select="delete" class="danger-text" ${chosen.size?'':'disabled'}>删除所选</button><button data-dialogue-select="close">取消多选</button>`:`<button data-dialogue-select="open" ${writable()&&allowed.size?'':'disabled'}>多选</button>`;
+  bar.innerHTML=active?`<span role="status">已选 ${chosen.size} 句</span><button data-dialogue-select="all">全选本页</button>${o.polish?`<button data-dialogue-select="polish" ${chosen.size?'':'disabled'}>润色所选</button>`:''}<button data-dialogue-select="delete" class="danger-text" ${chosen.size?'':'disabled'}>删除所选</button><button data-dialogue-select="close">取消多选</button>`:`<button data-dialogue-select="open" ${writable()&&allowed.size?'':'disabled'}>多选</button>`;
   for(const card of cards()){
    if(active&&!originalPressed.has(card))originalPressed.set(card,card.getAttribute('aria-pressed'));
    if(!active&&originalPressed.has(card)){const v=originalPressed.get(card);if(v===null)card.removeAttribute('aria-pressed');else card.setAttribute('aria-pressed',v);originalPressed.delete(card);}
@@ -39,6 +39,7 @@ function create(o){
    e.preventDefault();e.stopImmediatePropagation();if(button.disabled)return;
    const action=button.dataset.dialogueSelect;
    if(action==='delete'){void remove();return;}
+   if(action==='polish'){o.polish([...chosen]);return;}
    if(action==='open')active=true;if(action==='close')reset();if(action==='all')for(const card of cards())chosen.add(id(card));render();return;
   }
   const card=e.target.closest(o.selector);if(!card||!host.contains(card)||!writable()||e.target.closest('input,textarea'))return;
@@ -52,7 +53,7 @@ function create(o){
  function context(e){
   const card=e.target.closest(o.selector);if(!active||!card||!writable())return;
   e.preventDefault();e.stopImmediatePropagation();if(!chosen.has(id(card))){chosen.clear();chosen.add(id(card));render();}
-  window.Desk.menu({x:e.clientX,y:e.clientY},[{label:'取消多选',icon:'x',run:()=>{reset();render();}},'-',{label:`删除所选 ${chosen.size} 句`,icon:'trash',danger:true,run:remove}]);
+  window.Desk.menu({x:e.clientX,y:e.clientY},[{label:'取消多选',icon:'x',run:()=>{reset();render();}},o.polish?{label:`润色所选 ${chosen.size} 句`,icon:'spark',run:()=>o.polish([...chosen])}:null,'-',{label:`删除所选 ${chosen.size} 句`,icon:'trash',danger:true,run:remove}]);
  }
  function keydown(e){
   if(!active||e.target.closest('input,textarea,[contenteditable="true"]')||document.querySelector('dialog[open]'))return;

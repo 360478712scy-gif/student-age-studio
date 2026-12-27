@@ -65,6 +65,8 @@ function projectBusy(value){S.projectOpening=value;document.querySelector('.work
 function projectFeedback(message,error=false,copyId=null){let node=$('#project-load-status');if(message===null){if(node)node.hidden=true;return;}if(!node){node=document.createElement('div');node.id='project-load-status';node.setAttribute('role','status');node.setAttribute('aria-live','polite');document.body.append(node);}node.hidden=false;node.dataset.state=error?'error':'loading';node.innerHTML=`<span>${h(message)}</span>${error&&copyId?'<button data-load-copy class="primary">创建副本后编辑</button>':''}${error?'<button data-load-close aria-label="关闭载入提示">关闭</button>':''}`;node.querySelector('[data-load-close]')?.addEventListener('click',()=>projectFeedback(null));node.querySelector('[data-load-copy]')?.addEventListener('click',()=>newProject(true,copyId));}
 function talk() {return S.doc && S.doc.talks[S.selected] || null;}
 function personName(id) {const p=S.doc && S.doc.persons[id];return p && p.name || (Number(id) === 0 ? '主角' : '人物 '+id);}
+/* 游戏跳过没有文字的一句，它后面的选项也不出现：要写在选项前面的那一句单独写明 */
+const blankText=t=>Branches.choices(t).length?'选项前的一句，尚未填写':'空白对话';
 function speaker(t) {const speaking=ids(t.roleIds).filter(id=>id>=0);return t.roleName || (speaking.length ? speaking.map(personName).join('、') : '旁白');}
 function talkText(row){return Remote.summary(row);}
 function talkLabel(id) {const t=S.doc && S.doc.talks[id];return t ? speaker(t)+' · '+(talkText(t) || '空白对话').replace(/\n/g,' ').slice(0,35) : '外部对话 · '+id;}
@@ -209,9 +211,9 @@ function updateTextDirty(){
 function ownersDiffer(){if(!S.doc)return false;const a=S.doc.talkOwners||null,b=S.savedOwners||null;return a!==b&&!(globalThis.StudentAgeEventOwnership?.same?.(a,b)??sameValue(a,b));}
 function updateDirty() {if(S.replaced?.length&&!inflight){const left=new Set(replacedNow().map(r=>r.x));S.replaced=S.replaced.filter(x=>left.has(x));}queueMicrotask(()=>window.dispatchEvent(new Event('studio-story-change')));clearTimeout(textDirtyTimer);textDirtyTimer=null;invalidateStageMemo();S.dirty=S.doc !== null && (currentSignature() !== S.saved||ownersDiffer()||Object.values(S.idMappings||{}).some(m=>Object.keys(m).length));renderChrome();}
 function restore(entry) {
- const was=S.idMappings?.EvtCfg||{},to=entry.idMappings?.EvtCfg||{},moved={};for(const k of new Set([...Object.keys(was),...Object.keys(to)])){const a=Number(was[k]??k),b=Number(to[k]??k);if(a!==b)moved[a]=b;}
+ const between=t=>{const was=S.idMappings?.[t]||{},to=entry.idMappings?.[t]||{},out={};for(const k of new Set([...Object.keys(was),...Object.keys(to)])){const a=Number(was[k]??k),b=Number(to[k]??k);if(a!==b)out[a]=b;}return out;},moved=between('EvtCfg'),lines=between('TalkCfg');
  if(externalSession&&entry.externalFolder!==undefined)externalSession.folder=entry.externalFolder;S.doc=restoredDoc(entry);seedOwnershipSnapshot(S.doc?.talkOwners||{});S.order=arrayRestore(entry.order);S.premises=entry.premises||{};S.branchFolders=entry.branchFolders||{};S.activeFolder=entry.activeFolder||null;S.selected=entry.selected;S.event=entry.event;S.deleted=entry.deleted;S.replacements=entry.replacements;S.pinned=Object.fromEntries(['talks','options','events'].map(k=>[k,new Set(entry.pinnedIds?.[k]||[])]));S.idMappings=clone(entry.idMappings||{});if(entry.localIds)S.localIds=idsRestore(entry.localIds);S.coalesce=null;
- if(Object.keys(moved).length)window.dispatchEvent(new CustomEvent('studio-events-renumbered',{detail:moved}));reconcileStoryClaims();updateDirty();render();
+ if(Object.keys(moved).length)window.dispatchEvent(new CustomEvent('studio-events-renumbered',{detail:moved}));if(Object.keys(lines).length)window.dispatchEvent(new CustomEvent('studio-lines-renumbered',{detail:lines}));reconcileStoryClaims();updateDirty();render();
 }
 function undo() {if(!S.undo.length||S.saving||rebasing)return;const e=S.undo.pop();S.redo.push(snapshot(e.label,e.time));restore(e);toast('已撤销：'+e.label);}
 function redo() {if(!S.redo.length||S.saving||rebasing)return;const e=S.redo.pop();S.undo.push(snapshot(e.label,e.time));restore(e);toast('已重做：'+e.label);}
@@ -318,7 +320,9 @@ function requestTalkSearch(){
 }
 /* 选中的一句总是完整露在剧本栏里 */
 let shownTalk=null;
-function showSelectedTalk(){if(shownTalk===S.selected)return;const n=document.querySelector('#talk-list .talk-card.selected');if(!n)return;shownTalk=S.selected;const l=$('#talk-list'),a=l.getBoundingClientRect(),b=n.getBoundingClientRect();if(b.top<a.top+4)l.scrollTop-=a.top+4-b.top;else if(b.bottom>a.bottom-12)l.scrollTop+=Math.min(b.bottom-a.bottom+12,b.top-a.top-4);}
+function seatSelectedTalk(){const n=document.querySelector('#talk-list .talk-card.selected');if(!n)return false;const l=$('#talk-list'),a=l.getBoundingClientRect(),b=n.getBoundingClientRect();if(b.top<a.top+4)l.scrollTop-=a.top+4-b.top;else if(b.bottom>a.bottom-12)l.scrollTop+=Math.min(b.bottom-a.bottom+12,b.top-a.top-4);return true;}
+/* 没有画出来的卡片先按估计的高度占位，画出来以后再对一次 */
+function showSelectedTalk(){if(shownTalk===S.selected||!seatSelectedTalk())return;const id=shownTalk=S.selected;let left=2;const again=()=>requestAnimationFrame(()=>{if(S.selected!==id)return;seatSelectedTalk();if(--left)again();});again();}
 function updateSelectedTalkView(){if(typeof document.querySelectorAll!=='function')return false;const next=document.querySelector('#talk-list .talk-card[data-id="'+S.selected+'"]');if(!next?.classList)return false;for(const card of document.querySelectorAll('#talk-list .talk-card.selected')){card.classList.remove('selected');card.setAttribute('aria-pressed','false');}next.classList.add('selected');next.setAttribute('aria-pressed','true');for(const node of document.querySelectorAll('#talk-list .branch-folder.active-folder'))node.classList.remove('active-folder');if(S.activeFolder)for(const node of document.querySelectorAll('#talk-list .branch-folder'))if(node.dataset.folder===S.activeFolder){node.classList.add('active-folder');break;}S.listAnchor=S.selected;showSelectedTalk();renderChrome();renderEditor();renderPreview();storySelection.render();const editor=$('#editor-scroll');if(editor.scrollTop)editor.scrollTo({top:0});return true;}
 function selectTalk(id) {
   enteredAt=null;
@@ -384,6 +388,17 @@ function addTalk(duplicate=false,options={}) {
     S.doc.talks[id]=item;if(phoneEvent()&&ids(phoneEvent().talkId)[0]===id)configurePhone(phoneEvent());const index=current?blockEnd(current.id):S.order.indexOf(S.selected);S.order.splice(index<0?S.order.length:index+1,0,id);if(options.cgId)closeCGBeforeFollowing(item);S.selected=id;S.search='';$('#talk-search').value='';
   });
   if(!options.line)setTimeout(()=>window.DeskStory.focusText(),0);
+}
+/* 后端按编辑器的规则算好的几行写进剧本（按大纲新建事件、更新事件设置），算可以撤销的一步。返回这一步的时间，剧情线与大纲里的改动凭它连成同一步 */
+async function layWritten(label,story){
+ if(!S.doc||S.deferredProject)await window.STUDIO_REFRESH_CURRENT_PROJECT(true,true);const rows=story?.rows||{},at=[S.event,S.selected,S.activeFolder];await Remote.ensure(S.doc.talks,[...Object.keys(rows.talks?.base||{}),S.selected].filter(id=>id!=null&&id in S.doc.talks));
+ const done=mutate(label,()=>{
+  for(const [key,d]of Object.entries(rows))for(const [id,row]of Object.entries(d.set||{})){
+   const map=S.doc[key]??={},now=map[id],old=d.base?.[id];map[id]=now&&old?clone(window.Desk.mergeRow(old,row,now)):clone(row);if(now)continue;if(key==='talks'){normalizeTalk(map[id]);S.order.push(Number(id));}
+   if(NEW_ROWS.some(([,k])=>k===key))trackStoryClaim(Number(id),key);const mine=S.localIds[key]??=[];if(!mine.map(Number).includes(Number(id)))mine.push(Number(id));
+  }
+  for(const [key,f]of Object.entries(story?.maps?.branchFolders?.set||{}))S.branchFolders[key]=clone(f);S.event='all';   // 新写的句子只归自己的事件，不算进正在看的这一个
+ });[S.event,S.selected,S.activeFolder]=at;if(done===false)return 0;renderEvents();return S.undo.at(-1).time;
 }
 // Every line reached through a talk's option folders and condition branches (recursively), in reading order.
 function conditionFolderIndex(){
@@ -565,7 +580,7 @@ function applyRenumber(result){
   const previousLocal=Object.fromEntries(['talks','options','events'].map(k=>[k,localStoryIds(k,true)]));
   for(const [table,rows]of Object.entries(result.tables||{})){const key=jsonStoryKeys[table];if(!key||!S.doc[key])continue;const map=table==='TalkCfg'?tm:table==='OptionCfg'?om:table==='EvtCfg'?em:null;if(map)for(const old of Object.keys(map))delete S.doc[key][old];Object.assign(S.doc[key],rows);}
   S.premises=Object.fromEntries(Object.entries(S.premises||{}).map(([k,p])=>[k,m.premise(p)]));
-  if(Object.keys(em).length){if(S.event!=='all')S.event=me(S.event);if(S.doc.eventGrades)S.doc.eventGrades=Object.fromEntries(Object.entries(S.doc.eventGrades).map(([k,v])=>[k==='all'?k:String(me(k)),v]));renumberWarned.clear();window.dispatchEvent(new CustomEvent('studio-events-renumbered',{detail:{...em}}));}
+  if(Object.keys(em).length){if(S.event!=='all')S.event=me(S.event);if(S.doc.eventGrades)S.doc.eventGrades=Object.fromEntries(Object.entries(S.doc.eventGrades).map(([k,v])=>[k==='all'?k:String(me(k)),v]));renumberWarned.clear();window.dispatchEvent(new CustomEvent('studio-events-renumbered',{detail:{...em}}));}if(Object.keys(tm).length)window.dispatchEvent(new CustomEvent('studio-lines-renumbered',{detail:{...tm}}));
   if(S.doc.externalDialogueIds){S.doc.externalDialogueIds=S.doc.externalDialogueIds.map(mt);S.doc.externalDialogueFolders=Object.fromEntries(Object.entries(S.doc.externalDialogueFolders||{}).map(([k,f])=>[k,m.external(f)]));}
   S.order=S.order.map(mt);S.branchFolders=Object.fromEntries(Object.entries(S.branchFolders).map(([key,f])=>[m.key(key),m.folder(f)]));if(S.doc.audioCues)m.cues(S.doc.audioCues);
   if(S.doc.talkOwners)S.doc.talkOwners=globalThis.StudentAgeEventOwnership?.rename?.(S.doc.talkOwners,{talks:tm,events:em},me)||Object.fromEntries(Object.entries(S.doc.talkOwners).map(([id,v])=>[String(mt(id)),Array.isArray(v)?v.map(me):v]));
@@ -1548,7 +1563,7 @@ function renderInTurns(){
  const turn=++renderSequence;stageStale=false;S.segmentLoading=false;$('#large-scene').inert=false;$('#editor-content').inert=false;Remote.pin(rows,selected);S.grade=currentEventGrade();renderChrome();renderList();
  (async()=>{for(const part of [renderPreview,renderEditor,renderEvents,()=>externalSession?externalSession.renderFolders?.():window.STUDIO_EVENTS?.refresh()]){await nextFrame();if(turn!==renderSequence||S.doc?.talks!==rows||S.selected!==selected)return;part();}})().catch(fail);
 }
-function renderEvents() {if(!externalSession)window.dispatchEvent(new Event('studio-event-shown'));else{const next=$('#story-next');if(next)next.hidden=true;}}   // 事件外对话没有后续事件
+function renderEvents() {if(!externalSession)window.dispatchEvent(new Event('studio-event-shown'));else{const next=$('#story-next');if(next)next.hidden=true;window.Desk.plot?.draw();}}   // 事件外对话没有后续事件，也没有细纲
 let dialogueListState=null;
 // Match the card tree: only expanded folders contribute selectable children.
 function expandedDialogueOrder(root,list){
@@ -1574,7 +1589,7 @@ function stepDialogue(direction){
 }
 window.STUDIO_STEP_DIALOGUE=stepDialogue;
 let renderVisible=null;
-const storySelection=StudentAgeDialogueSelection.create({host:document.querySelector('.workspace'),selector:'#talk-list .talk-card',attribute:'data-id',toolbar:()=>document.querySelector('#talk-count')?.parentElement,scope:()=>[S.project?.id,S.event,S.search,JSON.stringify(S.idMappings||{})].join('|'),allowed:()=>renderVisible||(S.doc?visibleIds():[]),editable:()=>!!S.project&&!S.project.readOnly&&!S.projectOpening&&!S.saving,busy:()=>!!S.project&&!S.project.readOnly&&S.saving,signature:currentSignature,remove:deleteTalk,error:fail,draggable:true});
+const storySelection=StudentAgeDialogueSelection.create({host:document.querySelector('.workspace'),selector:'#talk-list .talk-card',attribute:'data-id',toolbar:()=>document.querySelector('#talk-count')?.parentElement,scope:()=>[S.project?.id,S.event,S.search,JSON.stringify(S.idMappings||{})].join('|'),allowed:()=>renderVisible||(S.doc?visibleIds():[]),editable:()=>!!S.project&&!S.project.readOnly&&!S.projectOpening&&!S.saving,busy:()=>!!S.project&&!S.project.readOnly&&S.saving,signature:currentSignature,remove:deleteTalk,polish:list=>window.DeskStory.polish('some',list),error:fail,draggable:true});
 let optionCountsCache=null;
 function optionParentCountsFor(doc){const info=Remote.info(doc.talks);if(!info)return Branches.optionParentCounts(doc);if(optionCountsCache&&optionCountsCache.talks===doc.talks&&optionCountsCache.version===info.linkVersion)return optionCountsCache.counts;const counts=Branches.optionParentCounts(doc);optionCountsCache={talks:doc.talks,version:info.linkVersion,counts};return counts;}
 function renderList() {
@@ -1593,7 +1608,7 @@ function renderList() {
     const effect=Number(t.screenEffect?.[0])||0,cues=S.doc.audioCues?.sfx?.[id]?.length||0,marks=[];
     if(Number(t.bg)>0)marks.push(['image','切换场景：'+(S.doc.backgrounds[t.bg]?assetName(S.doc.backgrounds[t.bg],'background'):t.bg)]);else if(Number(t.bg)<0)marks.push(['image','黑屏过渡']);
     if(effect===4015)marks.push(['film','显示 CG']);else if(effect&&effect!==4017)marks.push(['bolt','屏幕效果']);if(t.roles?.length)marks.push(['people',t.roles.length+' 个动作']);if(cues||Number(t.audio))marks.push(['music','含声音']);if(t.effect?.length)marks.push(['star',t.effect.length+' 个效果']);
-    return `<div class="talk-tree-node" data-key="t${id}"><button class="talk-card ${id===S.selected?'selected':''}" data-speaker-gender="${gender===1?'male':gender===2?'female':'neutral'}" data-action="select-talk" data-id="${id}" draggable="${!S.project?.readOnly}" aria-pressed="${id===S.selected}"><span class="talk-index num">${index+1}</span><span class="talk-body"><strong>${StudentAgeRecordLabels.html(id,name)}</strong><span class="talk-snippet">${h(talkText(t)||(restoreScene?'退出 CG 后继续下一句':effect===4015?'CG 画面':'空白对话'))}</span>${(n=>n?`<span class="id-notes">${n}</span>`:'')(idConflict('talks',id)+idPinNote('talks',id))}</span>${marks.length?`<span class="talk-marks">${marks.map(([icon,tip])=>`<i data-tip="${h(tip)}">${window.Desk.ico(icon)}</i>`).join('')}</span>`:''}</button>${folders}</div>`;
+    return `<div class="talk-tree-node" data-key="t${id}"><button class="talk-card ${id===S.selected?'selected':''}" data-speaker-gender="${gender===1?'male':gender===2?'female':'neutral'}" data-action="select-talk" data-id="${id}" draggable="${!S.project?.readOnly}" aria-pressed="${id===S.selected}"><span class="talk-index num">${index+1}</span><span class="talk-body"><strong>${StudentAgeRecordLabels.html(id,name)}</strong><span class="talk-snippet">${h(talkText(t)||(restoreScene?'退出 CG 后继续下一句':effect===4015?'CG 画面':blankText(t)))}</span>${(n=>n?`<span class="id-notes">${n}</span>`:'')(idConflict('talks',id)+idPinNote('talks',id))}</span>${marks.length?`<span class="talk-marks">${marks.map(([icon,tip])=>`<i data-tip="${h(tip)}">${window.Desk.ico(icon)}</i>`).join('')}</span>`:''}</button>${folders}</div>`;
   }
   const internalTalks=Timeline.internals(S.branchFolders);
   const topLevel=(S.search?inOrder(allowed):visible).filter(id=>!internalTalks.has(id)&&(!owners.has(id)||!allowed.has(S.branchFolders[owners.get(id)]?.parentTalkId)));
@@ -1640,6 +1655,13 @@ function renderWriter(){
  if(writeRole===undefined||writeRole!==null&&!S.doc.persons[writeRole])writeRole=ids(talk()?.roleIds).find(id=>id>=0)??null;
  $('#write-who').textContent=writeRole===null?'旁白':personName(writeRole);
 }
+/* 选中的一句还是空白时，写下的文字就是这一句。大纲里的选项先挂在事件开头的一句空白对话上，开场写在它前面，选项留在最后 */
+function writeInto(line){
+ const t=talk();if(!t||Remote.hasText(t)||t.effect?.length||t.check?.length||t.miniGame?.length||t.screenEffect?.length&&!phoneEvent())return false;const e=S.doc.events[S.event],id=Number(t.id);
+ if(!Branches.choices(t).length||!e||!ids(e.talkId).includes(id))return mutate('编辑对话文字',()=>applyTyped(talk(),{line}));
+ return mutate('添加对话',()=>{const holder=talk(),item=applyTyped(normalizeTalk({id:newTalkId(),content:'',audio:0,bg:0}),{line});for(const k of ['bg','audio','roles','highlights','screenEffect']){item[k]=holder[k]??item[k];holder[k]=Array.isArray(item[k])?[]:0;}
+  item.nextTalk=[id];S.doc.talks[item.id]=item;e.talkId=ids(e.talkId).map(v=>v===id?item.id:v);const at=S.order.indexOf(id);S.order.splice(at<0?S.order.length:at,0,item.id);S.selected=item.id;S.search='';$('#talk-search').value='';});
+}
 function nextWriteRole(step=1){const cast=writeCast(),at=cast.indexOf(writeRole);writeRole=cast[(at+step+cast.length)%cast.length];renderWriter();}
 async function writeLine(){
  // 刚换到的一句还在读：等读完再添加，写好的内容留在框里
@@ -1647,13 +1669,13 @@ async function writeLine(){
  const box=$('#write-text'),text=box.value.trim();if(!text||!editable())return;
  // 一次粘进多行：每行一句，“名字：台词”会认出说话人。
  const lines=text.split(/\r?\n/).map(v=>v.trim()).filter(Boolean),people=Object.values(S.doc.persons),said=line=>{const m=line.match(/^([^：:]{1,12})[：:]\s*(.+)$/),name=m?.[1].trim();if(!m)return {text:line,role:writeRole};if(['旁白','独白'].includes(name))return {text:m[2],role:null};if(name==='主角')return {text:m[2],role:0};const person=people.find(p=>p.name===name);return person?{text:m[2],role:Number(person.id)}:{text:line,role:writeRole};};
- box.value='';box.style.height='';const before=writeRole;
+ box.value='';box.style.height='';delete box.dataset.typed;const before=writeRole;   // 框已空，之后的撤销归剧本
  // 没能添加的几行放回输入框
- mutate.held=true;mutate.due=false;try{for(const [i,line]of lines.entries()){const at=S.selected;addTalk(false,{line:said(line)});if(S.selected===at){box.value=lines.slice(i).join('\n');box.dispatchEvent(new Event('input'));break;}}}finally{mutate.held=false;if(mutate.due)renderInTurns();}
+ mutate.held=true;mutate.due=false;try{for(const [i,line]of lines.entries()){if(writeInto(said(line)))continue;const at=S.selected;addTalk(false,{line:said(line)});if(S.selected===at){box.value=lines.slice(i).join('\n');box.dispatchEvent(new Event('input'));break;}}}finally{mutate.held=false;if(mutate.due)renderInTurns();}
  writeRole=before;renderWriter();box.focus();
 }
 $('#story-write').addEventListener('submit',e=>{e.preventDefault();writeLine().catch(fail);});
-$('#write-text').addEventListener('keydown',e=>{if(e.isComposing)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();e.stopPropagation();writeLine().catch(fail);}else if(e.key==='Tab'){e.preventDefault();nextWriteRole(e.shiftKey?-1:1);}});
+$('#write-text').addEventListener('keydown',e=>{if(e.isComposing)return;if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();e.stopPropagation();const tick=e.metaKey||e.ctrlKey;writeLine().then(()=>tick&&window.Desk.plot?.tick()).catch(fail);}else if(e.key==='Tab'){e.preventDefault();nextWriteRole(e.shiftKey?-1:1);}});
 $('#write-text').addEventListener('input',e=>{window.Desk?.save?.nudge();e.target.style.height='auto';e.target.style.height=Math.min(120,e.target.scrollHeight)+'px';});
 $('#write-who').addEventListener('click',e=>window.Desk.menu(e.currentTarget,writeCast().map(id=>({label:id===null?'旁白':personName(id),on:id===writeRole,run:()=>{writeRole=id;renderWriter();$('#write-text').focus();}})).concat(['-',{label:'其他人物…',icon:'people',run:async()=>{const picked=await STUDIO_ASSET_PICKER.pickRecords('portrait',{title:'选择说话人',projectId:S.project.id,rows:values(S.doc.persons).filter(r=>!S.goalImageIds?.includes(String(r.id)))});const row=Array.isArray(picked)?picked[0]:picked;if(row){writeRole=Number(row.id);renderWriter();}$('#write-text').focus();}}]),{side:'top'}));
 function renderFolder(d,depth,card){
@@ -2252,7 +2274,7 @@ function updateTalkTextCard(speakerChanged=false){
   // Text is already in the live row. Search across the entire mod only after a pause.
   if(S.search){clearTimeout(textSearchTimer);textSearchTimer=setTimeout(renderList,600);}
   const card=$('#talk-list .talk-card[data-id="'+S.selected+'"]');if(!card)return;const t=talk(),name=speaker(t);
-  card.querySelector('.talk-snippet').textContent=t.content||'空白对话';if(speakerChanged)card.querySelector('strong').innerHTML=StudentAgeRecordLabels.html(t.id,name);
+  card.querySelector('.talk-snippet').textContent=t.content||blankText(t);if(speakerChanged)card.querySelector('strong').innerHTML=StudentAgeRecordLabels.html(t.id,name);
 }
 
 
@@ -2277,10 +2299,10 @@ document.addEventListener('contextmenu',event=>{
  const at={x:event.clientX,y:event.clientY},{menu}=window.Desk;
  if(title){
   const key=title.dataset.folderKey,conditional=!!title.closest('.conditional-folder'),legacy=key.endsWith(':legacy'),f=S.branchFolders[key];
-  menu(at,[conditional&&(f||legacy)?{label:'触发条件',icon:'switch',run:()=>f?openConditionSettings('talks',f.routerId,'check','分支'+f.branchId+' · 触发条件'):openConditionSettings('talks',Number(key.split(':')[0]),'check','本句分支判定')}:null,legacy?null:{label:'添加对话',icon:'plus',run:()=>addFolderTalk(key)},'-',{label:conditional?'删除分支':'删除选项分支',icon:'trash',danger:true,run:()=>deleteFolder(key)}]);return;
+  menu(at,[conditional&&(f||legacy)?{label:'触发条件',icon:'switch',run:()=>f?openConditionSettings('talks',f.routerId,'check','分支'+f.branchId+' · 触发条件'):openConditionSettings('talks',Number(key.split(':')[0]),'check','本句分支判定')}:null,legacy?null:{label:'添加对话',icon:'plus',run:()=>addFolderTalk(key)},conditional?null:{label:'润色本项',icon:'spark',run:()=>window.DeskStory.polish('option',[Number(key.split(':')[1])])},'-',{label:conditional?'删除分支':'删除选项分支',icon:'trash',danger:true,run:()=>deleteFolder(key)}]);return;
  }
  selectTalk(card.dataset.id);const id=Number(S.selected);
- menu(at,[{label:'添加选项',icon:'branch',run:addOptionWithSettings},{label:'添加条件分支',icon:'switch',run:addConditionalBranch},{label:'设置去向',icon:'jump',run:()=>openJumpPicker(id)},{label:'创建副本',icon:'copy',run:()=>addTalk(true)},'-',renumberableEvent()?null:{label:'修改编号',icon:'edit',run:()=>askTalkId(id)},S.pinned.talks.has(id)?{label:'恢复自动编号',icon:'undo',run:()=>unpinId('talks',id)}:null,{label:'删除对话',icon:'trash',danger:true,run:()=>deleteTalk()}]);
+ menu(at,[{label:'添加选项',icon:'branch',run:addOptionWithSettings},{label:'添加条件分支',icon:'switch',run:addConditionalBranch},{label:'设置去向',icon:'jump',run:()=>openJumpPicker(id)},{label:'创建副本',icon:'copy',run:()=>addTalk(true)},{label:'润色本句',icon:'spark',run:()=>window.DeskStory.polish('line')},'-',renumberableEvent()?null:{label:'修改编号',icon:'edit',run:()=>askTalkId(id)},S.pinned.talks.has(id)?{label:'恢复自动编号',icon:'undo',run:()=>unpinId('talks',id)}:null,{label:'删除对话',icon:'trash',danger:true,run:()=>deleteTalk()}]);
 });
 document.addEventListener('input',e=>{if(e.target.matches('[data-speaker-name]'))setSpeakerName(e.target.value);});
 function clearTalkDrop(){document.querySelectorAll('.talk-drop-before,.talk-drop-after,.talk-drop-folder').forEach(n=>n.classList.remove('talk-drop-before','talk-drop-after','talk-drop-folder'));}
@@ -2316,15 +2338,15 @@ document.addEventListener('keydown',event=>{
   if(event.target.closest('#json-editor'))return;
   if(storyPreview){if((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='s'){event.preventDefault();save().catch(fail);}return;}
   if(window.STUDIO_WORKSHOP_NAV?.isOpen?.())return;   // 页面淡出的那一小会儿，按键已经归剧本
-  const command=event.metaKey||event.ctrlKey,key=event.key.toLowerCase(),editing=event.target.matches('input,textarea,[contenteditable=true]');
+  const command=event.metaKey||event.ctrlKey,key=event.key.toLowerCase(),editing=event.target.matches('input,textarea,[contenteditable=true]')&&!(command&&window.Desk.unused(event.target));
   if(event.target.closest('#large-scene')&&!editing&&!event.target.closest('button,select,[role=combobox]')){
     if(key===' '){event.preventDefault();$('[data-scene="play"]').click();return;}
   }
   if(command&&key==='s'){event.preventDefault();save().catch(fail);return;}
   if(command&&key==='f'){event.preventDefault();$('#talk-search').focus();$('#talk-search').select();return;}
   const untouched=event.target.matches('#scene-dialogue-content,#line-text,#write-text')&&!event.target.dataset.typed;
-  if(command&&key==='z'&&(!editing||untouched)){event.preventDefault();event.shiftKey?redo():undo();return;}
-  if(command&&key==='y'&&!editing){event.preventDefault();redo();return;}
+  if(command&&key==='z'&&(!editing||untouched)){event.preventDefault();window.Desk.save.step(!event.shiftKey).catch(fail);return;}   // 细纲、剧情线等另有记录，与按钮一样退回最近的一步
+  if(command&&key==='y'&&(!editing||untouched)){event.preventDefault();window.Desk.save.step(false).catch(fail);return;}
   if(!editing&&!document.querySelector('dialog[open]')&&(key==='delete'||key==='backspace')&&talk()){if(event.target.closest('#large-scene')&&S.previewRole!==null){event.preventDefault();removeStageRole(S.previewRole);}else if(storySelection.active){event.preventDefault();storySelection.remove();}else if(event.target.closest('#talk-list .talk-card')){event.preventDefault();deleteTalk();$('#talk-list .talk-card.selected')?.focus({preventScroll:true});toast('已删除本句，可以撤销。');}}
 });
 window.addEventListener('beforeunload',event=>{if(S.dirty){event.preventDefault();event.returnValue='当前模组存在未保存的修改。';}});
@@ -2332,7 +2354,7 @@ window.addEventListener('beforeunload',event=>{if(S.dirty){event.preventDefault(
 /* 去向可以按主角性别分成两条：[男, 女]。只改其中一条，另一条保留 */
 function aimed(old,value,sex=0){const list=ids(old),v=Number(value)||0;if(list.length<2)return v?[v]:[];const next=list.slice();next[sex]=v;return next.some(x=>x>0)?next[0]===next[1]?[next[0]]:next:[];}
 window.STUDIO_DOC={S,Remote,Timeline,Branches,idMapper,deadEnd,eventRoots,links,sameValue,values,ids,firstRound,mutate,history,updateTextDirty,undo,redo,save,editable,render,talk,talkText,speaker,personName,deleteEvents,normalizeTalk,renameEvent,configurePhone,phoneHome,exportAllStories,graphOrder,openStoryPreview:()=>{if(enteredAt&&enteredAt!==S.selected&&S.doc.talks[enteredAt])selectTalk(enteredAt);return openStoryPreview();},shownWith,
- visibleIds,inOrder,selectTalk,addTalk,writeCast,openSpeakerPicker,setSpeakerName,setSpeakers(list){mutate('设置说话人',()=>{const t=talk();t.roleIds=list;t.roleName='';if(list.length)S.previewRole=list[0];});},currentStage:(...v)=>currentStage(...v),presentRoles,selectStageRole,initialEntry,setInitialPosition,pickScenePerson,
+ visibleIds,inOrder,selectTalk,addTalk,layWritten,writeCast,openSpeakerPicker,setSpeakerName,setSpeakers(list){mutate('设置说话人',()=>{const t=talk();t.roleIds=list;t.roleName='';if(list.length)S.previewRole=list[0];});},currentStage:(...v)=>currentStage(...v),presentRoles,selectStageRole,initialEntry,setInitialPosition,pickScenePerson,
  addOption,addFolderTalk,addFailureTalk,deleteOption,deleteFolder,addConditionalBranch,setFolderContinuation,
  audioData,audioName,previewAudio,bgmDraft,applyBgmDraft,setSilentBgm,openAssetPicker,setTalkVideo,openVideoLibrary,showHistoryExport,showDialogueImport,audioNeedsPlugin,
  /* 只列人物当前服装实际拥有的表情；画好的带上缩略图 */
@@ -2347,7 +2369,7 @@ window.STUDIO_DOC={S,Remote,Timeline,Branches,idMapper,deadEnd,eventRoots,links,
  setLineEvent(id){mutate('设置接续事件',()=>{const t=talk();window.Desk.events.asFollower(id,S.event);t.nextTalk=[];t.option=[Branches.ending(t)||1];Branches.queueEvent(t,id);const folder=S.branchFolders[Branches.ownedBy(S.branchFolders,t.id)];if(folder&&ids(folder.talkIds).at(-1)===t.id)folder.continuation={kind:'event',eventId:Number(id)};});},
  setOptionEvent(oid,id){mutate('设置接续事件',()=>{const o=S.doc.options[oid];window.Desk.events.asFollower(id,S.event,oid);o.talkId=[];o.nextEvtId=0;Branches.queueEvent(o,id);for(const f of Object.values(S.branchFolders))if(Number(f.optionId)===Number(oid)&&!f.talkIds?.length)f.continuation={kind:'event',eventId:Number(id)};});},
  setEnding(v){mutate('设置结束时的亲密度',()=>{const t=talk();t.option=[...Branches.choices(t),Number(v)];});},
- warnings(){const t=talk(),blank=t&&!Remote.hasText(t);return [...new Set([...(blank?['本句没有文字，播放时将直接跳过，背景、登场与屏幕效果均不执行。']:[]),...(scenePlayer?.scene?.warnings||[]).filter(w=>!w.startsWith('本句没有文字')),...(S.assetWarnings||[])])];}};
+ warnings(){const t=talk(),blank=t&&!Remote.hasText(t);return [...new Set([...(blank?['本句没有文字，播放时将直接跳过，'+(Branches.choices(t).length?'选项不会显示。':'背景、登场与屏幕效果均不执行。')]:[]),...(scenePlayer?.scene?.warnings||[]).filter(w=>!w.startsWith('本句没有文字')),...(S.assetWarnings||[])])];}};
 window.STUDIO_CURRENT_PROJECT=()=>S.project?.id||null;
 window.STUDIO_BACKUP_PROJECT=async()=>{if(!editable())throw Error('请先打开可编辑的本地模组。');const result=await api('/api/backup',{projectId:S.project.id,kind:'manual',requestId:crypto.randomUUID()});toast(result.warning||'手动备份已完成，可在工坊设置中查看备份文件夹。',result.warning?'note':undefined);return result;};
 window.STUDIO_PROJECTS=()=>S.projects;
@@ -2585,7 +2607,7 @@ function syncExternal(beforeIds){
 }
 /* 事件外的一段对话在同一个舞台上编辑：只换范围，不搬动界面。返回 false 表示这段不在本模组里。 */
 window.STUDIO_DIALOGUE=()=>externalSession?{folder:externalSession.folder,name:S.doc?.externalDialogueFolders?.[externalSession.folder]?.name||'',from:externalSession.from}:null;
-window.STUDIO_LEAVE_DIALOGUE=()=>{if(!externalSession)return;externalSession=null;delete document.body.dataset.dialogue;scenePlayer?.dispose();scenePlayer=null;stageAudio?.stop();S.event=values(S.doc?.events)[0]?.id||'all';S.selected=null;S.activeFolder=null;S.search='';$('#talk-search').value='';S.undo=[];S.redo=[];invalidateStageMemo();S.selected=visibleIds()[0]??null;};
+window.STUDIO_LEAVE_DIALOGUE=()=>{if(!externalSession)return;externalSession=null;delete document.body.dataset.dialogue;scenePlayer?.dispose();scenePlayer=null;stageAudio?.stop();S.event=values(S.doc?.events)[0]?.id||'all';S.selected=null;S.activeFolder=null;S.search='';$('#talk-search').value='';S.undo=[];S.redo=[];invalidateStageMemo();if(S.doc)S.selected=visibleIds()[0]??null;};
 window.STUDIO_ENTER_DIALOGUE=async(id,{name='',from=''}={})=>{
  id=Number(id);window.STUDIO_LEAVE_DIALOGUE();await window.STUDIO_REFRESH_CURRENT_PROJECT(true);if(!S.doc?.talks||!(id in S.doc.talks))return false;
  const owner=ids(S.doc.talkOwners?.[id]).find(e=>S.doc.events[e]);
@@ -2599,7 +2621,7 @@ window.STUDIO_ENTER_DIALOGUE=async(id,{name='',from=''}={})=>{
  S.doc.externalDialogueFolders=folders;S.doc.externalDialogueIds=[...known].filter(t=>t in S.doc.talks);if(!S.dirty){parts[0].externalDialogueFolders=clone(folders);parts[0].externalDialogueIds=S.doc.externalDialogueIds.slice();}
  externalSession={folder:key,grade:1,from,projectId:S.project.id,renderFolders(){const n=$('#dialogue-name');if(n)n.textContent=S.doc?.externalDialogueFolders?.[externalSession?.folder]?.name||'未命名对话';}};
  document.body.dataset.dialogue='1';S.event='all';S.activeFolder=null;S.folderOpen={};S.search='';$('#talk-search').value='';S.listAnchor=null;S.listStart=0;S.undo=[];S.redo=[];S.saved=signatureFromParts(parts);updateDirty();invalidateStageMemo();
- S.selected=externalScope().includes(id)?id:externalScope()[0]??null;sceneMode='edit';syncFaceFromTalk();await window.STUDIO_SHOW_STAGE();$('#editor-scroll').scrollTo({top:0});return true;
+ S.selected=externalScope().includes(id)?id:externalScope()[0]??null;sceneMode='edit';syncFaceFromTalk();renderEvents();await window.STUDIO_SHOW_STAGE();$('#editor-scroll').scrollTo({top:0});return true;
 };
 
 window.STUDIO_INITIALIZE=async()=>{const preferences=await api('/api/project-preferences?startup=1');await refreshProjects(preferences.defaultProjectId||null,true);};

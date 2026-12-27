@@ -1,6 +1,7 @@
 """Read-only diagnosis and explicit, backed-up safe JSON separator repair."""
 import hashlib
 import json
+import re
 import asset_package_repair
 
 
@@ -58,6 +59,41 @@ def inspect(store, project_id, api):
     if revision != store.revision(project):
         raise api.ApiError('检查期间模组发生变化，请重新检查。',409,'conflict')
     return {'revision':revision,'scanToken':digest.hexdigest(),'filesChecked':len(files),'issues':issues,'repairable':len(changes),'readOnly':project.readonly}, changes
+
+
+def mend(text, api, limit=200):
+    """A damaged table made readable without guessing at its content: (text, what was done), or (None, []). A separator that is
+    missing before the next field or row, brackets that were never closed at the end, and closing ones too many."""
+    field, done, bom = re.compile(r'"(?:\\.|[^"\\])*"[ \t\r\n]*:'), [], text.startswith('\ufeff')
+    text = text.lstrip('\ufeff')
+    for _ in range(limit):
+        found = api.analyze_json_text(text)
+        if found['valid']:
+            return ('\ufeff' if bom else '') + text, done
+        error, plain = found['errors'][0], api.strip_json(text)  # every character of the copy stands where it stood
+        at, raw = error['pos'], error['raw']
+        start = len(plain[:at].rstrip())
+        if raw.startswith("Expecting ',' delimiter") and (field.match(plain, at) or plain[at:at + 1] in ('{', '[')) and at < len(plain):
+            text, done = text[:start] + ',' + text[start:], [*done, f'第 {error["fixLine"]} 行补上逗号']
+        elif raw.startswith('Extra data') and not plain[at:].strip(' \t\r\n}],'):
+            text, done = text[:at].rstrip() + '\n', [*done, f'第 {error["line"]} 行去掉多余的括号']
+        elif at >= len(plain.rstrip()):  # the end of the file came too early: close what is still open
+            open_, quoted, escaped = [], False, False
+            for c in plain:
+                if quoted:
+                    quoted, escaped = escaped or c != '"', not escaped and c == '\\'
+                elif c == '"':
+                    quoted = True
+                elif c in '{[':
+                    open_.append('}' if c == '{' else ']')
+                elif c in '}]' and open_:
+                    open_.pop()
+            if quoted or not open_:
+                return None, []
+            text, done = text.rstrip().rstrip(',') + ''.join(reversed(open_)) + '\n', [*done, '在文件结尾补上括号']
+        else:
+            return None, []
+    return None, []
 
 
 def check(store,payload,api):

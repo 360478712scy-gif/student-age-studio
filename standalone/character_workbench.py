@@ -1,6 +1,6 @@
 import save_review
 """Character workspace: related records are validated and committed together."""
-from plain import clone
+from plain import clone, same
 from pathlib import Path
 
 TABLES=('PersonCfg','PersonGrowCfg','ModFaceCfg','KZoneAvatarCfg','KZoneProfileCfg')
@@ -78,10 +78,10 @@ def save(store, payload, api):
             for slot,outfit in outfits[key].items():
                 if slot not in map(str,range(10)) or not isinstance(outfit,dict): raise api.ApiError('每个角色最多支持默认服装和九套其他服装。')
                 if not isinstance(outfit.get('name'),str) or len(outfit['name'])>120: raise api.ApiError('请填写有效的服装名称。')
-                if int(slot)>0 and str(int(key)*1000+int(slot)*100) not in rows['ModFaceCfg']: save_review.warn(api.ApiError, '新增服装尚未选择立绘。')
+                if int(slot)>0 and str(int(key)*1000+int(slot)*100) not in rows['ModFaceCfg'] and slot not in ((old_outfits.get(key) or {}) if isinstance(old_outfits,dict) else {}): save_review.warn(api.ApiError, f'新增的服装“{outfit["name"]}”尚无立绘。')
         # nicknames[0]/[1] mean normal/lover names. Empty and duplicate slots
         # are meaningful; never split, compact or deduplicate the user's array.
-        changes={'Cfgs/zh-cn/'+n+'.json':api.json_bytes(v) for n,v in rows.items() if v!=old[n]}
+        changes={'Cfgs/zh-cn/'+n+'.json':api.json_bytes(v) for n,v in rows.items() if not same(v,old[n])}
         if outfits!=old_outfits: changes[outfit_path]=api.json_bytes(outfits)
         from romance_settings import validate
         romance_path='StudentAgeStudio/character-romance.json'

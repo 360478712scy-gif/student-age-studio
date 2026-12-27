@@ -5,9 +5,12 @@
 .dialogue-selection-mark{position:absolute;left:24px;top:12px;pointer-events:none}
 .story-tools:has([data-dialogue-select=close]){flex-wrap:wrap;padding:6px 14px 8px 22px}
 .story-tools:has([data-dialogue-select=close]) .search-box{flex-basis:100%}
-/* 剧本栏很窄时三个按钮仍排在一行，全部点得到 */
+/* 剧本栏很窄时三个操作仍排在一行，全部点得到 */
 .story-tools:has([data-dialogue-select=close]) .list-meta{flex:1 1 100%;min-width:0}
 .story-tools:has([data-dialogue-select=close]) #talk-count{display:none}
 .story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools{flex:1;flex-wrap:wrap;gap:6px 4px}
-.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools [role=status]{flex:1 1 100%}
-.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools button{flex:1 1 auto;min-width:0;padding-inline:5px;white-space:nowrap}
+/* 上面一行是数量与退出，下面一行是对所选句子的操作 */
+.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools [role=status]{flex:1 1 calc(100% - 80px)}
+.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools button{order:1;flex:1 1 28%;min-width:0;padding-inline:5px;white-space:nowrap}
+.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools [data-dialogue-select=close]{order:0;flex:none;padding-inline:0;background:none;box-shadow:none;color:var(--ink2)}
+.story-tools:has([data-dialogue-select=close]) .dialogue-selection-tools [data-dialogue-select=close]:hover{color:var(--brass)}

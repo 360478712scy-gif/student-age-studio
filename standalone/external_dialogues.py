@@ -25,6 +25,21 @@ def folders(value,talks,api,issues=None):
             used.add(ident)
     return clone(value)
 
+def without(value,gone):
+    """Folders without the lines that have been deleted. One that has none left goes with them; it would keep every other
+    dialogue from being bound."""
+    if not isinstance(value,dict) or not gone:return value
+    out={}
+    for key,row in value.items():
+        lines=row.get('talkIds') if isinstance(row,dict) else None
+        if isinstance(lines,list) and any(str(i) in gone for i in lines):
+            left=[i for i in lines if str(i) not in gone]
+            if not left:continue
+            uses=row.get('uses')
+            row={**row,'talkIds':left,**({'uses':[{**u,'entryId':left[0]} if isinstance(u,dict) and str(u.get('entryId')) in gone else u for u in uses]} if isinstance(uses,list) else {})}
+        out[key]=row
+    return out
+
 def load(store,project_id,api,metadata=False):
     with store.lock,store.catalog_scope():
         project=store.project(project_id)

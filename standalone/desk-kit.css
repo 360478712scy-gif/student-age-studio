@@ -68,7 +68,9 @@
 .b-find .ico{width:15px;height:15px;color:var(--ink3)}
 .b-find input{flex:1;height:42px;padding:0;background:none;box-shadow:none}
 .li-box{position:relative;flex:1;min-height:0;margin:0 -8px;overflow:hidden auto;overscroll-behavior:contain;padding:0 0 14px}
-.li{position:relative;display:flex;justify-content:flex-start;gap:12px;width:100%;min-height:54px;padding:8px 26px 8px 30px;text-align:left;white-space:normal;background:linear-gradient(var(--fill),var(--fill)) 0 0/0% 100% no-repeat;box-shadow:none;font-weight:400;content-visibility:auto;contain-intrinsic-size:auto 54px}
+.li{position:relative;display:flex;justify-content:flex-start;gap:12px;width:100%;min-height:54px;padding:8px 26px 8px 30px;text-align:left;white-space:normal;background:linear-gradient(var(--fill),var(--fill)) 0 0/0% 100% no-repeat;box-shadow:none;font-weight:400;content-visibility:auto;contain-intrinsic-size:34px}
+/* 没露过面的行按这个高度占位（只算文字，内距另计），与实际高度一致，选中的行才停在该在的地方，回到这一页时也不挪动。改了行的字号要一起改 */
+.li:has(>.li-t>small){contain-intrinsic-size:40.5px}
 .li::after{content:"";position:absolute;left:30px;right:28px;bottom:0;height:1px;background:var(--edge2)}
 .li:hover{color:var(--ink);background:linear-gradient(var(--win3),var(--win3)) 8px 0/calc(100% - 16px) 100% no-repeat;box-shadow:none}
 .li:active{transform:none}
@@ -109,6 +111,10 @@ input.b-name:focus{box-shadow:inset 0 -2px 0 var(--fill)}
 .b-side .b-bd{padding:18px 20px 30px}
 .b-main>.b-bd>*{max-width:860px}
 .b-main.full>.b-bd>*,[data-wide] .b-main>.b-bd>*{max-width:none}
+/* 整页只有这一扇窗时内容用满宽度；有三张以上的表时两两并排 */
+.bench[data-cols=m]>.b-main{container:main/inline-size}
+.bench[data-cols=m]>.b-main>.b-bd>*{max-width:none}
+@container main (min-width:1180px){.bench[data-cols=m]>.b-main>.b-bd:has(>.gd:nth-child(3)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 44px;align-content:start;align-items:start}.bench[data-cols=m]>.b-main>.b-bd>.gd:nth-child(n+3):last-child:nth-child(odd){grid-column:1/-1}}
 .b-native{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:9px 20px;background:var(--brass-wash)}
 .b-native span{flex:1;min-width:130px}
 .b-empty .row{margin-top:10px}
@@ -122,16 +128,20 @@ input.b-name:focus{box-shadow:inset 0 -2px 0 var(--fill)}
 .fd-l{display:flex;align-items:center;gap:6px;margin-bottom:4px;font-size:13px;color:var(--ink2)}
 .fd-q{display:grid;place-items:center;width:14px;height:14px;font:500 10px/1 var(--num);color:var(--ink3);box-shadow:inset 0 0 0 1px var(--edge);border-radius:50%}
 .fd-c>input:not([type=checkbox]),.fd-c>textarea,.fd>input:not([type=checkbox]),.fd>textarea{width:100%}
+/* 多行的文本框随内容增高，--n 是空着时的行数 */
+.ta{field-sizing:content;min-height:calc(var(--n,3)*1lh + 16px)}
+@supports (field-sizing:content){.ta{resize:none}}
 .fd-n{margin-top:4px;font-size:12.5px;line-height:1.65;color:var(--ink3)}
 .fd-n.solo{margin:4px 0 8px}
 .fd-n.bad,.bad{color:var(--rose)}
 .sec small{font-weight:400;letter-spacing:0}
-.fd.hot>.fd-l,.lg.hot .lg-hd>span{color:var(--brass)}
+:is(.fd,.lg,.sr-r).hot>.fd-l{color:var(--brass)}
 .flash{animation:desk-flash 1.1s ease}
 @keyframes desk-flash{30%{background:var(--brass-wash)}}
 .tg{display:flex;align-items:flex-start;gap:12px;padding:9px 0;cursor:pointer}
 .tg input{margin-top:2px}
 .tg b{display:block;font-weight:500}
+.tg b:has(>.fd-q){display:flex;align-items:center;gap:6px}
 .tg small{display:block;line-height:1.6}
 .nb{display:inline-flex;align-items:center;height:34px;background:var(--pit);box-shadow:inset 0 -1px 0 var(--edge)}
 .nb:focus-within{box-shadow:inset 0 -2px 0 var(--fill)}
@@ -139,6 +149,7 @@ input.b-name:focus{box-shadow:inset 0 -2px 0 var(--fill)}
 .nb>button:hover{background:none;color:var(--brass)}
 .nb>button .ico{width:12px;height:12px;stroke-width:3}
 .nb>small{padding:0 12px 0 2px}
+.nb+small{margin-left:12px;color:var(--ink3)}
 .nb-i{width:66px;padding:0 4px;text-align:center;background:none;box-shadow:none;font-family:var(--num);font-size:15px;color:var(--brass)}
 .nb .nb-i:focus,.nb .nb-i:hover{box-shadow:none}
 .sl{display:flex;align-items:center;gap:12px}
@@ -169,7 +180,7 @@ button.chip:hover{color:var(--on-fill);background:var(--fill);box-shadow:none}
 .ln{display:grid;gap:6px}
 .ln-r{display:flex;align-items:flex-start;gap:8px}
 .ln-r>i{flex:none;padding-top:7px;font-size:13px;color:var(--brass)}
-.ln-r textarea{flex:1;min-height:34px;padding:6px 11px;resize:none;overflow:hidden;line-height:1.6}
+.ln-r textarea{flex:1;min-width:0;field-sizing:content;min-height:34px;padding:6px 11px;resize:none;overflow:hidden;line-height:1.6}
 .ln-add{justify-self:start;color:var(--ink3)}
 .im{display:inline-grid;grid-template-columns:minmax(0,auto);max-width:100%;gap:4px;justify-items:center}
 .fd-c>.seg{flex-wrap:wrap;max-width:100%}
@@ -211,23 +222,127 @@ img[data-live-lost]{visibility:hidden}
 .gd-r .bar::before{content:"";position:absolute;left:0;bottom:-5px;width:var(--bar);height:2px;background:var(--fill)}
 .gd-r>span>input:not(.nb-i):not([type=checkbox]):not([type=color]){width:100%}
 
-/* ── 条件与效果的句子 ── 有底色的词能点 */
+/* ── 一项一行 ── 全部页面的表单共用这一组（D.sr）：名称在左侧一栏，内容从同一条竖线开始，行高、间距与名称的字重一致，各行之间一条线。
+   一行可以是 D.sr(键, 名称, 内容)，也可以直接是 F 的一个字段或一组条件；F.group 的两项同在一行，第二项的名称也对齐。
+   名称较长的页面用 D.sr.all({ name: 宽度 }, …) 放宽整页的名称栏；加上 full 的一行名称在上，内容占满宽度 */
+.sr{--name:92px;container:sr/inline-size}
+.b-main>.b-bd:has(>.sr)>*{max-width:980px}
+.b-bd>.sr:first-child{margin-top:-8px}
+.sr>*{border-bottom:1px solid var(--edge2)}
+.sr>:is(:last-child,.sec,:has(+.sec),:has(>.fd-c>.gr):not(:last-child)):not(.lvs){border-bottom:0}
+.sr>:is(.sr-r,.fd,.lg),.sr>.fg>.fd{position:relative;display:grid;grid-template-columns:var(--name) minmax(0,1fr);gap:0 18px;align-items:start;margin:0;padding:8px 0}
+.sr>.fg{grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}
+.sr>.fg>.fd:nth-child(even){--name:78px;column-gap:10px}
+.sr>:is(.sr-r,.fd,.lg)>.fd-l,.sr>.fg>.fd>.fd-l,.sr>.pg .fd-l{margin:0;font:560 13px/20px var(--head);letter-spacing:.06em;color:var(--ink3)}
+.sr>:is(.sr-r,.fd,.lg)>.fd-l,.sr>.fg>.fd>.fd-l{flex-wrap:wrap;align-content:flex-start;gap:0 6px;min-height:34px;padding-top:7px}
+.sr>*>.fd-l>small{font-weight:400;font-size:12.5px;line-height:18px;letter-spacing:0}
+.sr>*>.fd-l>small>b{font-weight:400;letter-spacing:.06em;color:var(--brass)}
+.sr>*>:is(.sr-c,.fd-c,.fd-n),.sr>.fg>.fd>:is(.fd-c,.fd-n){grid-column:2;min-width:0}
+.sr>.full,.sr>.fd.full{display:block}
+.sr>.full>.fd-l{min-height:28px;padding-top:3px}
+.sr>.sec{margin:20px 0 4px}
+.sr>.sec:first-child{margin-top:8px}
+.sr-c>*+*{margin-top:8px}
+.sr>* .fd,.sr>* .tg{padding:0}
+/* 同一件事的几项排在一行：名称在控件左侧。wide 与一组条件独占一行，grow 占满余下的宽度，w4 是四个字的输入框，end 靠右 */
+.sr-in{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px 20px;min-height:34px}
+.sr-in>:is(.fd,.tg){display:flex;align-items:center;gap:10px;min-width:0;min-height:34px}
+.sr-in>.fd>.fd-l{flex:none;margin:0}
+.sr-in>.fd>.fd-c{min-width:0}
+.sr-in>.fd>.fd-n{margin:0}
+.sr-in>:is(.wide,.lg,.say,.sr-bad){flex:1 0 100%}
+.sr-in>.grow{flex:1 1 240px}
+.sr-in>:is(.wide,.grow)>.fd-c{flex:1;min-width:0}
+.sr-in>.w4>.fd-c{width:80px}
+.sr-in>.end{margin-left:auto}
+.sr-in>.fd:not(.wide,.grow) .sl{width:270px}
+.sr-c .tg b{font-weight:400}
+.sr-in.two,.two>.sr-c>.sr-in{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.three>.sr-c>.sr-in{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px}
+:is(.two,.three)>.sr-c>.sr-in>.fd>.fd-c{flex:1;min-width:0}
+/* 一行里的小数字，与单位连在一起；sr-p 把两个控件并在一起 */
+.sr-n{display:inline-flex;align-items:center;gap:8px}
+.sr-n>.nb-i{width:56px;background:var(--pit);box-shadow:inset 0 -1px 0 var(--edge)}
+.sr-n>.nb-i:focus{box-shadow:inset 0 -2px 0 var(--fill)}
+.sr-p{display:flex;gap:6px}
+/* 说明与提示的文字，首行与右侧的控件对齐 */
+.sr :is(.sr-c,.sr-in,.fd-c)>.note{display:block;padding:7px 0;line-height:20px}
+.sr .fd-n.solo{margin:0;padding:7px 0;line-height:20px}
+.sr-say{padding:6px 0;font-size:13px;line-height:22px;color:var(--ink3)}
+.sr-say b{margin-right:12px;font-size:14px;font-weight:500;color:var(--ink)}
+.sr-say .text-button{min-height:22px}
+.sr-at{white-space:nowrap}
+.sr-c>.sr-say:not(:first-child){margin-top:4px;padding:0}
+.sr-bad{display:flex;align-items:center;gap:8px;font-size:13px;line-height:20px;color:var(--rose)}
+.sr-bad .ico{flex:none;width:14px;height:14px}
+.sr-new{justify-content:flex-start;width:min(100%,520px);min-height:34px;padding:0 11px;font-weight:400;color:var(--ink3);background-color:transparent;box-shadow:inset 0 -1px 0 var(--edge)}
+/* 行里的控件：高度一致，下拉只占需要的宽度，标签紧凑 */
+.sr .seg{flex-wrap:wrap}
+.sr .seg>button{min-height:34px}
+.sr :is(.fd-c,.sr-c,.sr-in)>.dp{width:auto;min-width:180px;max-width:100%}
+.sr .sr-in .dp{min-width:126px}
+.sr>.fg .dp{width:100%;min-width:0}
+.sr .chips{gap:5px;align-items:center;min-height:34px}
+.sr .mk{min-height:28px;padding:0 9px;font-size:13px;background:none}
+.sr .mk:is(.on,.on:hover,.on:disabled){color:var(--brass);background:var(--brass-wash);box-shadow:inset 0 0 0 1px var(--brass)}
+.sr .gr{grid-template-columns:repeat(7,minmax(0,1fr))}
+.sr .mb .nb-i{width:64px}
+.sr .sl>small{min-width:18px}
+.sr:has(.sl>small) .fd-c>.sl:not(:has(>small))::after{content:"";flex:0 0 18px}
+.sr .im{grid-auto-flow:column;align-items:center}
+.sr .fd-c>.tb>.tb-h{display:none}
+.sr .fd-c>.tb>.tb-r>span:not(.tb-x){flex:none!important}
+.sr .fd-c>.tb>.tb-r .dp{width:148px}
+.sr .fd-c>.tb>.tb-r .nb-i{width:72px;padding:0 4px;text-align:center}
+.sr .tb-add{margin-top:0}
+.sr .fd-c>.tb>.tb-add:not(:first-child){margin-top:2px}
+/* 几句话：添加按钮收在最后一句的右端，回车同样添加 */
+.sr>.fd>.fd-c>.ln{position:relative;padding-right:36px}
+.sr>.fd>.fd-c>.ln>.ln-add{position:absolute;right:0;bottom:0;width:32px;min-height:34px;padding:0;gap:0;font-size:0}
+/* 首行的名称一栏放图片，大图占满一行；移除按钮在指到图片时出现 */
+.sr>.it-top>.fd{min-width:0}
+:is(.it-top,.as-hero,.as-face) .im{position:relative;display:block}
+:is(.it-top,.as-hero,.as-face) .im>.quiet{position:absolute;left:0;right:0;bottom:0;min-height:26px;font-size:12.5px;opacity:0;background:var(--solid);box-shadow:inset 0 0 0 1px var(--edge2)}
+:is(.it-top,.as-hero,.as-face) .im:is(:hover,:focus-within)>.quiet{opacity:1}
+/* 对话只有一两句时，按钮放在台词右侧 */
+.slim .dg{display:flex;align-items:flex-start}
+.slim .dg-b{flex:1;min-width:0;padding:8px 0 8px 12px;line-height:28px}
+.slim .dg-b p{grid-template-columns:auto minmax(0,1fr);line-height:1.6;padding:3px 0}
+.slim .dg-f{flex:none;padding:6px}
+/* 右侧窗的名称栏较窄 */
+.b-side .sr{--name:62px}
+.b-side .sr>:is(.sr-r,.fd,.lg){gap:0 12px}
+.b-side .sr>*>.fd-l>.fd-q{display:none}
+/* 编辑区变窄时收紧间距，再窄时一行只放一项 */
+@container sr (max-width:570px){.sr>.fg{grid-template-columns:minmax(0,1fr)}.sr>.fg>.fd:nth-child(even){--name:inherit;column-gap:18px}.sr-in{gap:8px 14px}.sr .seg>button{padding:0 9px}.sr .sr-in .dp{min-width:112px}.sr .sr-in .nb-i,.sr .mb .nb-i{width:54px}}
+@container sr (max-width:430px){.sr>:is(.sr-r,.fd,.lg),.sr>.fg>.fd{column-gap:10px}.sr:not([style],.b-side .sr)>*{--name:80px}.sr .seg>button{padding:0 8px}.sr .sl{gap:8px}}
+
+/* ── 条件与效果的句子 ── 有底色的词能点。写好的各条在上，下面一行依次为尚无内容时的说明、添加、常用的几种，整组操作在右端 */
 .lg{margin:8px 0 12px}
-.lg-hd{display:flex;align-items:baseline;gap:9px;margin-bottom:3px;font-size:13px;color:var(--ink2)}
-.lg-hd>span:first-child{flex:none}
-/* 右侧窗窄：说明另起一行，省略号按钮留在标题这一行 */
-.b-side .lg-hd{flex-wrap:wrap;gap:0 9px}
-.b-side .lg-hd>small{order:1;flex:1 0 100%}
-.lg-hd .lg-more{flex:none;align-self:center;min-height:22px;margin-left:auto}
+:is(.sr-c,.sr-in,.lf-d,.fw-d,.fw-t)>.lg,:is(.lf-d,.fw-t)>div>.lg{margin:0}
+.lg>.fd-c{position:relative}
 .lg-list{display:grid}
-.lg-row{display:flex;align-items:center;gap:6px;min-height:40px;padding:4px 0;border-bottom:1px solid var(--edge2)}
+.lg-row{display:flex;align-items:center;gap:6px;min-height:36px;padding:3px 0;border-bottom:1px solid var(--edge2)}
+.lg-row:last-child{border-bottom:0}
+.lg-row:first-child{margin-top:-1px}
 .lg-say{flex:1;min-width:0;line-height:30px}
-.lg-none{padding:5px 0;font-size:13px;color:var(--ink3)}
-.lg-more{width:30px;min-height:28px;padding:0;background:none;box-shadow:none;color:var(--ink3)}
+.lg-none{display:inline-block;padding:7px 0;font-size:13px;line-height:20px;color:var(--ink3)}
+.lg-more{flex:none;width:30px;min-height:28px;padding:0;background:none;box-shadow:none;color:var(--ink3)}
 .lg-more:hover{background:none;color:var(--brass)}
-.lg-add{display:flex;gap:4px;margin-top:6px}
-.lg-add>button:first-child{padding:0 12px 0 8px;font-weight:400}
-.lg-add .ico{width:12px;height:12px;stroke-width:3}
+.lg-add{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:5px;min-height:34px;padding-right:34px}
+.lg-list+.lg-add{margin-top:3px}
+.lg-add>.lg-none{margin-right:8px}
+.lg-add>[data-do=lg-add]{padding:0 12px 0 8px;font-weight:400}
+.lg-add>.quiet{font-size:13px;font-weight:400;color:var(--ink2);box-shadow:inset 0 0 0 1px var(--edge2)}
+.lg-add>.quiet:hover{color:var(--brass);box-shadow:inset 0 0 0 1px var(--brass)}
+.lg-add>[data-do=lg-add] .ico{width:12px;height:12px;stroke-width:3}
+.lg-add>.lg-more{position:absolute;right:0;bottom:3px}
+.lg-list+.lg-more{position:absolute;right:0;top:4px}
+.lg-list:has(+.lg-more)>.lg-row{padding-right:34px}
+/* 名称在上方的一组（选项的条件、右侧窗）：整组操作放在名称右端，下面的一行全部留给常用做法 */
+:not(.sr)>.lg>.fd-l+.fd-c>.lg-add{position:static;padding-right:0}
+:not(.sr)>.lg>.fd-l+.fd-c>.lg-list>.lg-row{padding-right:0}
+:not(.sr)>.lg>.fd-l+.fd-c>.lg-more,:not(.sr)>.lg>.fd-l+.fd-c>.lg-add>.lg-more{position:absolute;right:0;top:auto;bottom:100%}
 .tk{display:inline-flex;vertical-align:middle;max-width:100%;min-height:27px;margin:0 3px;padding:0 9px 0 6px;gap:5px;font-weight:500;color:var(--brass);background-color:var(--brass-wash);box-shadow:none;white-space:normal;text-align:left}
 .tk-n{width:4ch;height:27px;margin:0 3px;padding:0 5px;text-align:center;vertical-align:middle;font:500 14.5px/1 var(--num);color:var(--brass);background:var(--brass-wash);box-shadow:none}
 .tk-n.up{color:var(--teal);background:var(--teal-wash)}
@@ -496,6 +611,11 @@ dialog.tw{width:min(820px,94vw);grid-template-columns:minmax(0,1fr)}
 .sv-pop footer{display:flex;align-items:center;padding:10px 14px;border-top:1px solid var(--edge2)}
 .sv-pop .note{padding:0 18px 14px}
 .b-bad{flex:none;margin:12px 24px 0}
+/* 标题栏里的未完成标记：高度不变，不挪动下面的表单。放不下五个字时文字折到看不见的第二行，只剩图标，全文在悬停提示里 */
+.b-lack{display:inline-flex;flex-flow:wrap;align-content:flex-start;justify-content:flex-start;flex:0 1 auto;gap:0 8px;min-width:34px;max-width:min(56%,380px);height:30px;min-height:0;padding:0 9px;overflow:hidden;font-size:13px;font-weight:400;white-space:nowrap;color:var(--rose);background-color:var(--rose-wash);box-shadow:none}
+.b-lack>span{flex:1 1 5em;min-width:0;overflow:hidden;line-height:30px;text-align:left;text-overflow:ellipsis}
+.b-lack>.ico{flex:none;width:15px;height:30px}
+.b-lack>span+.ico{width:11px}
 
 /* 合并模组 */
 .mg{grid-template-columns:300px minmax(0,1fr)}

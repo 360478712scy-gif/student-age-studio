@@ -8,6 +8,7 @@ events show their dialogue and can be edited as overrides.
 """
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import time
@@ -210,6 +211,29 @@ class OriginalDialogue:
         except (sqlite3.Error, ValueError):
             self.close()
         return result
+
+    @serialized
+    def prose(self):
+        """Everything that is said in the original as one text, for looking up how its words are used."""
+        connection, out = self._open(), []
+        for name in TABLES.values() if connection else ():
+            try:
+                out += [text for text, in connection.execute(f"SELECT json_extract(body, '$.content') FROM {name}") if isinstance(text, str)]
+            except sqlite3.Error:  # built without the functions for JSON
+                out += [str(row.get('content') or '') for row in self.holding(next(t for t, n in TABLES.items() if n == name), '"content"').values()]
+        return re.sub('<[^>]*>', '', '\n'.join(out))
+
+    @serialized
+    def holding(self, table, piece):
+        """Rows whose JSON contains this piece: what is asked for by a code and not by its words, as “[100” for the switches."""
+        connection, name = self._open(), TABLES.get(table)
+        if connection is None or not name:
+            return {}
+        try:
+            return {key: json.loads(body) for key, body in connection.execute(f'SELECT id, body FROM {name} WHERE instr(body, ?)', (piece,))}
+        except (sqlite3.Error, ValueError):
+            self.close()
+            return {}
 
     def reachable(self, talk_seeds, option_seeds, local_talks, local_options, limit=MAX_ROWS):
         """Original rows reachable from the seeds without stepping onto local overrides.

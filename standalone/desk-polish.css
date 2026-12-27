@@ -1,0 +1,66 @@
+/* 润色对话：左边范围与程度，右边逐句的修改 */
+.pick.po{grid-template-columns:296px minmax(0,1fr)}
+.po-side{gap:0;padding:6px 22px 20px;overflow:hidden auto;overscroll-behavior:contain}
+.po-side>section{padding:12px 0 14px;border-bottom:1px solid var(--edge2)}
+.po-side>section:last-of-type{border-bottom:0}
+.po-side h4{display:flex;align-items:center;gap:7px;margin-bottom:7px;font:560 13px/1.45 var(--head);letter-spacing:.06em;color:var(--ink3)}
+.po-side textarea{min-height:58px;max-height:150px;resize:none;line-height:1.6;field-sizing:content}
+/* 规矩可能是一整句，在菜单里换行显示 */
+.po-m-rules .desk-menu>button{height:auto;padding-block:7px;line-height:1.55;white-space:normal}
+.po-m-rules .desk-menu>button>span{overflow:visible;white-space:normal}
+.po-o{display:grid;margin:0 -10px}
+.po-o>button{display:grid;grid-template-columns:auto minmax(0,1fr);justify-content:stretch;justify-items:start;align-items:baseline;gap:0 12px;min-height:34px;padding:6px 10px 6px 13px;text-align:left;white-space:normal;color:var(--ink2);background:none;box-shadow:none}
+.po-o strong{font-weight:500}
+.po-o small{color:inherit;opacity:.82;line-height:1.55}
+.po-o>button:hover:not(:disabled){color:var(--ink);background:var(--win3);box-shadow:none}
+.po-o>button[aria-pressed=true],.po-o>button[aria-pressed=true]:hover:not(:disabled){color:var(--brass);background:var(--brass-wash);box-shadow:inset 3px 0 0 var(--fill);opacity:1}
+.po-o>[aria-pressed=true]>strong{font-weight:620}
+.po-o>[data-degree]{grid-template-columns:minmax(0,1fr)}
+.po-side h4>.quiet{min-height:22px;margin:-2px -6px -2px auto;padding:0 6px;gap:5px;font:400 13px/1.45 var(--sans);letter-spacing:0;color:var(--ink2)}
+.po-side h4>.quiet:hover{color:var(--brass)}
+.po-side h4>.quiet>.ico{width:10px;height:10px;stroke-width:3}
+.po-go{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.po-go>button{min-width:0;min-height:38px;padding:0 6px}
+.po-h{flex:none}
+.po-l{overflow:hidden auto;overscroll-behavior:contain;padding:4px 22px 22px 18px}
+.po .w-ft progress{flex:none;width:132px}
+/* 一句一行：序号、说话人、上面原文下面新文字、行尾选择是否采用 */
+.po-r{display:grid;grid-template-columns:26px 78px minmax(0,1fr) 132px 32px;align-items:start;gap:0 12px;padding:4px 0 13px;border-bottom:1px solid var(--edge2)}
+.po-r>.num{padding-top:5px;font-weight:500;line-height:24px;text-align:right;color:var(--ink3)}
+.po-w{min-width:0;padding-top:5px;overflow:hidden;font:560 13px/24px var(--head);text-overflow:ellipsis;white-space:nowrap;color:var(--ink2)}
+.po-t{min-width:0}
+.po-a,.po-n>*{margin:0;padding:5px 11px;font:400 14px/24px var(--sans);font-variant-numeric:lining-nums tabular-nums;letter-spacing:.01em;word-spacing:0;text-align:start;text-indent:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;tab-size:4}
+.po-a{color:var(--ink2)}
+.po-a del{color:var(--rose);text-decoration-thickness:1px;background:var(--rose-wash)}
+/* 可编辑的文字叠在同样排版的标记上面，标记随输入更新 */
+.po-n{display:grid;background:var(--pit)}
+.po-n>*{grid-area:1/1;min-width:0}
+.po-n>p{color:transparent;-webkit-user-select:none;user-select:none}
+.po-n ins{text-decoration:none;background:var(--teal-wash);box-shadow:inset 0 -1.5px 0 var(--teal)}
+.po-n>textarea{width:100%;height:0;min-height:100%;overflow:hidden;resize:none;color:var(--ink);background:none}
+.po-r.off .po-n{opacity:.48}
+.po-r.off .po-n:focus-within{opacity:1}
+.po-r.busy .po-n,.po-r.busy .po-q{opacity:.4}
+/* 没有修改的句子只留一行原文，行尾注明结果；范围以外的前后句颜色更浅 */
+.po-p{padding:4px 0 5px}
+.po-p.busy>.po-t,.po-p.wait>.po-t{opacity:.5}
+.po-p.same .po-a{color:var(--ink3)}
+.po-p.side{opacity:.6}
+.po-p>.po-e{padding:5px 0 0 9px;font-size:13px;line-height:24px;color:var(--ink3)}
+.po-p>.icon-button:not(:has(.spinner)){opacity:0}
+.po-p:hover>.icon-button,.po-p>.icon-button:focus-visible{opacity:1}
+.po-q{display:flex;align-items:flex-start;gap:8px;margin:0;padding:3px 11px;font-size:13px;line-height:22px;color:var(--ink3)}
+.po-q .ico{width:14px;height:14px;margin-top:4px}
+.po-r>.po-s{justify-self:start;margin-top:1px}
+.po-s>button{padding:0 9px;font-size:13px}
+.po-r>.icon-button{margin-top:1px}
+.po-r .icon-button .ico{width:15px;height:15px}
+.po-m{display:flex;align-items:center;gap:12px;margin:0;padding:16px 0 16px 38px;color:var(--ink3)}
+.po-z{border-bottom:1px solid var(--edge2)}
+.po-z>summary{min-height:43px;padding-left:12px;color:var(--ink3);cursor:pointer}
+.po-z>.po-r:last-child{border-bottom:0}
+.po-z>summary:hover{color:var(--brass)}
+.po-lit{position:relative;animation:po-lit 2.3s ease-out var(--lit,0ms) both}
+@keyframes po-lit{0%{box-shadow:inset 0 0 0 0 var(--fill)}12%{box-shadow:inset 0 0 0 2px var(--fill);background-color:var(--brass-wash)}70%{box-shadow:inset 0 0 0 1px var(--fill);background-color:var(--brass-wash)}100%{box-shadow:inset 0 0 0 0 transparent}}
+@media (max-height:780px){.po-side textarea{max-height:82px}}
+@media (max-width:1240px){.pick.po{grid-template-columns:256px minmax(0,1fr)}.po-side{padding:2px 18px 16px}.po-side>section{padding:9px 0 11px}.po-l{padding:2px 14px 18px 12px}.po-r{grid-template-columns:22px 62px minmax(0,1fr) 124px 28px;gap:0 9px}.po-s>button{padding:0 7px}.po-p>.po-e{padding-left:7px}}

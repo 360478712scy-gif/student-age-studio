@@ -337,6 +337,12 @@ class RecordIds:
                             for field in ('link','original','after','not_after','then'):
                                 if field in e:e[field]=moved('EvtCfg',e[field])
                             if 'after_option' in e:e['after_option']=moved('OptionCfg',e['after_option'])
+                            lines=mappings.get('TalkCfg',{})
+                            for mark in e.get('marks') or [] if lines and isinstance(e.get('marks'),list) else ():
+                                # A line that is gone leaves its number to another one: the mark stays, but no longer leads there.
+                                if isinstance(mark,dict) and 'line' in mark:
+                                    if str(mark['line']) in lines or mark['line'] not in lines.values():mark['line']=m('TalkCfg',mark['line'])
+                                    else:del mark['line']
                             if isinstance(e.get('condition'),list):e['condition']=self.rewrite('EvtCfg',{'0':{'id':0,'condition':e['condition']}},mappings)['0']['condition']
             elif filename=='message-state.json':
                 for field in ('titles','previewDelays'):

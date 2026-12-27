@@ -37,7 +37,7 @@ function run(options = {}) {
   clearTimeout(retry); running = go(id, options); const mine = running; mine.finally(() => { running = null; tell(); soon(); }).catch(() => {}); return mine;
 }
 async function go(id, { quiet = false }) {
-  tell(); if (!quiet) D.commit(); story()?.flush?.();
+  tell(); const taken = quiet ? [] : D.commit(true); story()?.flush?.();
   if (away(id)) { const rest = leftover.get(id); if (!rest.landing) { rest.held ||= rest.story; rest.story = null; } try { await window.STUDIO_REFRESH_CURRENT_PROJECT?.(true, true); await land(id); } catch { /* 剧情读不到时，其他内容照常写入 */ } }
   const bad = away(id) ? [{ table: 'EvtCfg', message: '上次未保存的剧情修改暂时无法读入，仍保留在草稿中。', story: true }] : [], said = [], more = [], w = work(id); if (w.doubt) await settle(id, w).catch(() => {});
   for (const [key, c] of [...chores]) { if (c.project !== id) { chores.delete(key); continue; } try { await c.fn(); } catch (e) { said.push({ message: e.message }); } }
@@ -61,7 +61,7 @@ async function go(id, { quiet = false }) {
   }
   failed = bad; notes = said; await keep(true).catch(() => {}); const told = replacedBy(id, more, !bad.length);
   if (bad.length) { again(id); if (!quiet) fail(Error((draftBad ? '部分修改尚未写入磁盘，草稿也未能写入。请保持编辑器开启，正在继续尝试。\n' : '部分修改尚未写入磁盘，已保留在草稿中，稍后自动重试。\n') + [...new Set(bad.map(x => x.message))].slice(0, 3).join('\n'))); }
-  else if (!quiet && !told) toast(said.length ? `已保存。${said.length} 处内容需要检查，可在总览中查看。` : '已保存。', said.length ? 'note' : undefined);
+  else if (!quiet && !told) toast('已保存。' + taken.join('') + (said.length ? `${said.length} 处内容需要检查，可在总览中查看。` : ''), said.length || taken.length ? 'note' : undefined);
   dispatchEvent(new CustomEvent('desk-saved', { detail: { project: id, notes: said, failed: bad } })); return !bad.length;
 }
 /* 新增的行与别处同时新增的撞了编号，后端已换成空号：正在看的那一条也跟着换 */
@@ -134,14 +134,17 @@ async function manifest(id) { const r = await api('manifest?projectId=' + encode
 /* ── 撤销 ── 剧情和其他页面各有记录，按发生的先后一步步退回，必要时先回到那一页 */
 async function step(back) {
   const id = pid(); if (!id || locked(id)) return; if (running) await running.catch(() => {}); if (syncing) await syncing.catch(() => {});   // 正在接别处的修改时剧情不能退回，接好再退
-  const box = document.activeElement, w = work(id), S = window.STUDIO_DOC?.S, a = w[back ? 'past' : 'future'].at(-1), b = S?.doc && S[back ? 'undo' : 'redo'].at(-1); if (!a && !b) return; box?.blur?.();   // 正在输入的框也要换成退回后的内容，换好以后光标还给它
+  const box = document.activeElement, w = work(id), S = window.STUDIO_DOC?.S, mine = w[back ? 'past' : 'future'], theirs = S?.doc ? S[back ? 'undo' : 'redo'] : [];
+  while (mine.at(-1)?.where?.join && !theirs.some(e => e.time === mine.at(-1).where.join)) mine.pop();   // 剧情重新读入过，连在一起的另一半已经不在，只退这一半会对不上
+  const a = mine.at(-1), b = theirs.at(-1); if (!a && !b) return; box?.blur?.();   // 正在输入的框也要换成退回后的内容，换好以后光标还给它
   const again = () => requestAnimationFrame(() => requestAnimationFrame(() => { if (box?.isConnected && document.activeElement === document.body && box.matches('input,textarea')) box.focus({ preventScroll: true }); }));
+  // 舞台上的步骤在舞台上直接退，不离开舞台；其他页面的步骤先回到那一页
+  const host = window.DeskHost, stage = !window.STUDIO_WORKSHOP_NAV.isOpen(), away = page => page && (stage ? page !== 'story' : host.feature !== page);
   // 同一步写在两处的（例如新建事件并放进剧情线），一起退回或重做
-  if (a && b && a.where?.join && a.where.join === b.time) { if (window.DeskHost.feature !== 'story') await window.STUDIO_WORKSHOP_NAV.openFeature('story'); window.STUDIO_DOC[back ? 'undo' : 'redo'](); w.step(back); window.DeskHost.page?.s?.onChange?.(true); link(); tell(); soon(); again(); return; }
-  const useStory = !a || b && (back ? (b.time || 0) > a.time : (b.time || 0) < a.time), host = window.DeskHost, page = useStory ? 'story' : a.where?.page, stage = !window.STUDIO_WORKSHOP_NAV.isOpen();
-  // 剧情的步骤在舞台上直接退，不离开舞台
-  if (page && !(useStory && stage) && host.feature !== page && !(useStory && host.feature === 'external-dialogues')) await window.STUDIO_WORKSHOP_NAV.openFeature(page);
-  if (!useStory && page === 'story') { const e = w.step(back); host.page?.s?.onChange?.(true); if (e) toast((back ? '已撤销：' : '已重做：') + e.label); } else host.step?.(back); link(); tell(); soon(); again();
+  if (a && b && a.where?.join && a.where.join === b.time) { const page = a.where.page || 'story'; if (away(page)) await window.STUDIO_WORKSHOP_NAV.openFeature(page); window.STUDIO_DOC[back ? 'undo' : 'redo'](); w.step(back); window.DeskHost.page?.s?.onChange?.(true); link(); tell(); soon(); again(); return; }
+  const useStory = !a || b && (back ? (b.time || 0) > a.time : (b.time || 0) < a.time), page = useStory ? 'story' : a.where?.page;
+  if (away(page) && !(useStory && host.feature === 'external-dialogues')) await window.STUDIO_WORKSHOP_NAV.openFeature(page);
+  if (!useStory && (page === 'story' || !page)) { const e = w.step(back); host.page?.s?.onChange?.(true); if (e) toast((back ? '已撤销：' : '已重做：') + e.label); } else host.step?.(back); link(); tell(); soon(); again();
 }
 
 /* ── 另一版 ── 两处改过同一段文字时采用后保存的一版。没有留下的那一版由后端留存，在保存明细中查看、换回，重启后仍在 */
@@ -267,7 +270,8 @@ addEventListener('studio-events-renumbered', e => {
       const out = { ...c }; for (const k of ['link', 'original', 'after', 'not_after', 'then']) if (k in out) out[k] = put(events, out[k]); if ('after_option' in out) out.after_option = put(options, out.after_option);
       if (Array.isArray(out.condition)) out.condition = out.condition.map(x => Array.isArray(x) ? [...x.slice(0, 2), ...put(both, x.slice(2))] : x); return out;
     }) };
-    const rows = Object.fromEntries(Object.entries(w.now[T]).map(([k, r]) => { const next = { ...part(r), ...(r.next ? { next: part(r.next) } : {}) }; return [k, JSON.stringify(next) === JSON.stringify(r) ? r : next]; }));
+    const turn = r => { if (!r) return r; const next = { ...part(r), ...(r.next ? { next: part(r.next) } : {}) }; return JSON.stringify(next) === JSON.stringify(r) ? r : next; }, rows = Object.fromEntries(Object.entries(w.now[T]).map(([k, r]) => [k, turn(r)]));
+    for (const steps of [w.past, w.future]) for (const s of steps) for (const r of s.rows) if (r[0] === T) for (const i of [2, 3]) r[i] = turn(r[i]);   // 撤销记录里的也一样，退回时不会指回原来的编号
     if (Object.keys(rows).some(k => rows[k] !== w.now[T][k])) w.edit(() => { w.now = { ...w.now, [T]: rows }; }, null);
   });
 });
@@ -286,5 +290,5 @@ addEventListener('pagehide', () => {
 const forget = () => { const id = pid(); D.Work.drop(id); restored.delete(id); sent.delete(id); };
 /* 模组已删除：放下它的全部内容，不再询问保存 */
 const abandon = () => { const id = pid(), S = window.STUDIO_DOC?.S; if (S) { S.dirty = false; S.doc = null; } forget(); kept.delete(id); leftover.delete(id); failed = []; tell(); };
-D.save = { run, begin, replaced, adopt, land, dirty, count, forget, abandon, list, show, step, park, leave, drop, manifest, sync, link, wrote, hold, take, nudge: soon, loose: looseRows, chore: (key, fn) => chores.set(key, { fn, project: pid() }), get busy() { return !!running; }, get failed() { return failed; }, get notes() { return notes; }, get draftBad() { return draftBad; }, get pending() { return pending(); }, get revision() { return story()?.revision || work(pid())?.revision; }, flush: () => keep(true), restored: id => restored.has(id) };
+D.save = { run, begin, replaced, adopt, land, dirty, count, forget, abandon, list, show, step, park, leave, drop, manifest, sync, link, wrote, hold, take, nudge: soon, loose: looseRows, chore: (key, fn) => chores.set(key, { fn, project: pid() }), get busy() { return !!running; }, get syncing() { return !!syncing; }, get failed() { return failed; }, get notes() { return notes; }, get draftBad() { return draftBad; }, get pending() { return pending(); }, get revision() { return story()?.revision || work(pid())?.revision; }, flush: () => keep(true), restored: id => restored.has(id) };
 })();

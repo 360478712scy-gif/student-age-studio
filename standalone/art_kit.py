@@ -1667,7 +1667,7 @@ def icon_file(raw, kind='icon'):
         image.load()
         figure = image.convert('RGBA') if transparent(image) else key_out(image, flat_key(image)) if flat_key(image) is not None else cut(image)
     if not transparent(figure):
-        raise ValueError('图标需要透明或纯色背景，请先用 cut_out 去底。')
+        raise ValueError('图标需要透明或纯色背景，这张图片无法去底。整张图直接使用时，as 写 picture。')
     out = io.BytesIO()
     (icon(figure) if kind == 'icon' else icon(figure, 150, 137, 3, '#543221')).save(out, 'PNG')
     return out.getvalue()

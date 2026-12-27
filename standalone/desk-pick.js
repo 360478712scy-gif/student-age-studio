@@ -13,12 +13,18 @@ const PICS = {
   PersonCfg: headOf, ItemCfg: r => [first(r.icon)], BookCfg: r => [first(r.icon)], BgCfg: r => [first(r.url)], CGCfg: r => [first(r.urls)], KZoneAvatarCfg: r => [first(r.icon) || first(r.url)], PersonStateCfg: r => [first(r.icon)], ActionCfg: r => [first(r.icon)],
   PersonAttrCfg: (r, s) => { if (Number(r.tag) === 13) { const st = s?.ref('PersonStateCfg', r.order); if (st?.icon) return [st.icon]; } return Array.isArray(r.sprite) && r.sprite.length ? ['icon4/' + r.sprite[0]] : []; },
 };
+/* 开关的名称另存一份，原版开关的名称来自条件与效果目录 */
+let toggles = null;
+const switchName = (r, s, id) => {
+  if (!toggles && D.logic?.templates('cond').length) { toggles = new Map(); for (const kind of ['effect', 'cond']) for (const t of D.logic.templates(kind)) for (const p of t.parameters || []) if (p.range?.table === 'ToggleCfg') for (const [k, text] of p.suggest || []) toggles.set(Number(k), text); }
+  return strip(s?.ref('SwitchNoteCfg', id)?.name) || strip(r?.name) || toggles?.get(Number(id)) || (s?.native('ToggleCfg', id) ? '原版开关 ' : '开关 ') + id;
+};
 /* 商品和手工作品没有自己的名字和图，用同编号的物品 */
-const itself = (r, s) => s?.ref('ItemCfg', r.id) || s?.ref('BookCfg', r.id);
-const NAMES = { ShopCfg: (r, s) => nameOf(itself(r, s)), DIYCfg: (r, s) => nameOf(itself(r, s)) };
-PICS.ShopCfg = PICS.DIYCfg = (r, s) => [first(itself(r, s)?.icon)];
-const titleOf = (t, r, s) => NAMES[t]?.(r, s) || nameOf(r);
-const pathsOf = (store, spec, id) => { for (const t of String(spec).split(/\s*\/\s*/)) { const r = store?.ref(t, id); if (r && PICS[t]) return PICS[t](r, store).filter(Boolean); } return []; };
+const itself = (r, s, id = r.id) => s?.ref('ItemCfg', id) || s?.ref('BookCfg', id);   // 引用数据里的一条不带编号，由调用处给出
+const NAMES = { ShopCfg: (r, s, id) => nameOf(itself(r, s, id)), DIYCfg: (r, s, id) => nameOf(itself(r, s, id)), ToggleCfg: switchName };
+PICS.ShopCfg = PICS.DIYCfg = (r, s, id) => [first(itself(r, s, id)?.icon)];
+const titleOf = (t, r, s, id) => NAMES[t]?.(r, s, id) || nameOf(r);
+const pathsOf = (store, spec, id) => { for (const t of String(spec).split(/\s*\/\s*/)) { const r = store?.ref(t, id); if (r && PICS[t]) return PICS[t](r, store, id).filter(Boolean); } return []; };
 const img = (paths, cls = '', small = true) => { const list = paths.filter(Boolean); return list.length ? `<img class="${cls}" src="${esc(asset(list[0], small))}" ${list.length > 1 ? `data-next="${esc(JSON.stringify(list.slice(1)))}"` : ''} alt="" loading="lazy" decoding="async">` : ''; };
 const pic = (store, spec, id, cls = '') => img(pathsOf(store, spec, id), cls);
 document.addEventListener('error', e => { const n = e.target; if (n?.tagName !== 'IMG' || !n.isConnected) return; const next = n.dataset.next && JSON.parse(n.dataset.next); if (!n._all) n._all = [n.getAttribute('src'), next || []]; if (next?.length) { n.dataset.next = JSON.stringify(next.slice(1)); if (next.length === 1) delete n.dataset.next; if (!n.dataset.from) n.dataset.from = n.getAttribute('src'); n.src = asset(next[0], /thumbnail=face/.test(n.dataset.from) ? 'face' : true); } else n.setAttribute('data-live-lost', ''); }, true);
@@ -58,7 +64,7 @@ function pickRecord(store, spec, opt = {}) { return once('record ' + spec + (opt
 function pickRecord_(store, spec, { title, value, many = false, filter = null, allowZero = false, none = false, off = 0, max = 0, extra = null } = {}) {
   const tables = String(spec).split(/\s*\/\s*/); if (tables[0] === 'TalkCfg') return pickTalk(store, { title, value }); if (tables[0] === 'OptionCfg') return pickTalk(store, { title, value, option: true });
   return new Promise((done, no) => {
-    const d = document.createElement('dialog'); d.className = 'pick fw'; const nameOf = r => titleOf(at, r, store), name = title || '选择' + tables.map(t => LABEL[t] || '内容').join('或'); d.setAttribute('aria-label', name);
+    const d = document.createElement('dialog'); d.className = 'pick fw'; const nameOf = (r, id) => titleOf(at, r, store, id), name = title || '选择' + tables.map(t => LABEL[t] || '内容').join('或'); d.setAttribute('aria-label', name);
     const chosen = new Set((many ? value || [] : value !== undefined && value !== null && value !== '' ? [value] : []).map(String)); let q = '', at = tables.find(t => [...chosen].some(id => store.ref(t, id))) || tables[0], group = '', shown = [];
     const recentKey = 'pick:' + tables.join('/');
     d.innerHTML = `<header class="pane w-hd"><h2>${esc(name)}</h2><label class="pick-find">${ico('search')}<input type="search" placeholder="搜索名称或编号" autocomplete="off" spellcheck="false"></label>${tables.length > 1 ? `<span class="seg pick-tabs">${tables.map(t => `<button type="button" data-t="${t}">${esc(LABEL[t] || t)}</button>`).join('')}</span>` : ''}${NEW[tables[0]] && !store.readOnly ? `<button type="button" class="primary" data-new>${ico('plus')}${NEW[tables[0]][0]}</button>` : ''}<button type="button" class="icon-button bare" data-x aria-label="关闭">${ico('x')}</button></header><nav class="pane pick-groups"></nav><div class="pane pick-list"></div>${many || none ? `<footer class="pane w-ft"><span class="note"></span><span class="sp"></span>${none ? `<button type="button" data-none>${typeof none === 'string' ? esc(none) : '不设置'}</button>` : ''}${many ? '<button type="button" class="primary" data-ok>确定</button>' : ''}</footer>` : ''}`;
@@ -67,7 +73,7 @@ function pickRecord_(store, spec, { title, value, many = false, filter = null, a
     /* 每张表只整理一次：名称、分组、是否属于本模组；本模组的排在前面 */
     const tidy = new Map(), feed = D.feed(list), sorted = () => {
       let t = tidy.get(at); if (t) return t; const rows = store.refRows(at), mine = store.own[at] || new Set(Object.keys(store.now[at] || {})), of = GROUPS[at] || (() => ''), all = [], size = new Map(); let own = 0;
-      for (const id in rows) { const r = rows[id]; if (!allowZero && Number(id) === 0 || filter && !filter(r, Number(id), at)) continue; const x = { id, r, n: nameOf(r), g: of(r), own: mine.has(id) }; if (x.g) size.set(x.g, (size.get(x.g) || 0) + 1); if (x.own) own++; all.push(x); }
+      for (const id in rows) { const r = rows[id]; if (!allowZero && Number(id) === 0 || filter && !filter(r, Number(id), at)) continue; const x = { id, r, n: nameOf(r, id), g: of(r), own: mine.has(id) }; if (x.g) size.set(x.g, (size.get(x.g) || 0) + 1); if (x.own) own++; all.push(x); }
       t = { all: own && own < all.length ? [...all.filter(x => x.own), ...all.filter(x => !x.own)] : all, by: new Map(all.map(x => [x.id, x])), size, own }; tidy.set(at, t); return t;
     };
     const cell = x => { const { id, r, n } = x, wide = WIDE.has(at), note = extra?.(r, id, at) ?? (r.desc && !wide ? '' : strip(first(r.desc || r.content)).slice(0, 60)); return `<button type="button" data-id="${esc(id)}" data-key="${at}${esc(id)}" class="${chosen.has(id) ? 'on' : ''}">${img((PICS[at] || (() => []))(r, store), 'pick-pic') || (wide ? '' : `<i class="pick-pic">${esc((n || '？').slice(0, 1))}</i>`)}<span><strong>${esc(n || '未命名')}</strong>${note && note !== n ? `<small>${esc(note)}</small>` : ''}</span><small class="num id">${esc(id)}</small></button>`; };
@@ -159,5 +165,5 @@ D.talkNames = (store, kind, rows) => {
   const want = { TalkCfg: new Set(), OptionCfg: new Set() }; for (const row of rows) { const t = D.logic.find(kind, row); for (const p of t?.parameters || []) if (want[p.range?.table] && Number(row[p.index]) && !(p.range.table + row[p.index] in store.talkNames)) want[p.range.table].add(row[p.index]); }
   for (const [table, ids] of Object.entries(want)) if (ids.size) { for (const id of ids) store.talkNames[table + id] = '…'; api('bench-talks?' + new URLSearchParams({ projectId: store.project.id, kind: table === 'OptionCfg' ? 'option' : 'talk', ids: [...ids].join(',') })).then(r => { for (const id of ids) store.talkNames[table + id] = '#' + id; for (const x of r.rows) store.talkNames[table + x.id] = (x.who ? x.who + '：' : '') + (x.text || '空白对话').slice(0, 24); store.onChange(true); }).catch(() => {}); }
 };
-Object.assign(D, { titleOf, pickEmoji, peekTalk, writeTalk, readTalk, strip, first, nameOf, pic, img, pathsOf, headOf, faceSet, pickRecord, pickTalk, tableLabel: t => LABEL[t] || t, useName: u => u.label || (u.table ? `未命名的${LABEL[u.table] || '内容'} ${u.id}` : String(u.text || '').replace(/ #(?=\d)/g, ' ')), PICS });
+Object.assign(D, { titleOf, pickEmoji, peekTalk, writeTalk, readTalk, strip, first, nameOf, pic, img, pathsOf, headOf, faceSet, pickRecord, pickTalk, NAMES, tableLabel: t => LABEL[t] || t, useName: u => u.label || (u.table ? `未命名的${LABEL[u.table] || '内容'} ${u.id}` : String(u.text || '').replace(/ #(?=\d)/g, ' ')), PICS });
 })();

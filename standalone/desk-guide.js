@@ -18,27 +18,27 @@ const side = r('.b-side'), tabs = r('.b-tabs button'), list = r('.b-list');
 const G = {
   home: { next: 'story', steps: [['mod', g('.hub-mod,.hub-act')], ['time', g('.hub-m'), on('.hub-m [data-by]')], ['check', g('.hub-b')], ['rail', g('#desk-rail')], ['find', g('.desk-find')], ['save', g('.desk-save,#studio-save-state')]] },
   story: { next: 'stage', steps: [['tree', list], ['when', r('.ev-when,.ev-kinds'), { ...on('.ev-when button'), set: view('set') }], ['cond', f('condition'), { set: view('set') }], ['rel', r('.ev-rel'), { set: view('set') }], ['script', r('.ev-cast,.ev-script,.b-hd [data-do=ev-write]'), { set: view('set') }], ['views', tabs, { mark: P => P.ui.view || 'set' }]] },
-  stage: { next: 'base', stage: true, steps: [['list', g('.dialogue-sidebar')], ['write', g('#story-write')], ['scene', g('.stage-frame')], ['line', g('.scene-dialogue')], ['dock', g('.stage-add')], ['panel', g('.preview-column'), on('#story-side-tabs button')], ['play', g('.stage-play')]] },
+  stage: { next: 'base', stage: true, steps: [['list', g('.dialogue-sidebar')], ['plot', g('#story-plot')], ['write', g('#story-write')], ['scene', g('.stage-frame')], ['line', g('.scene-dialogue')], ['dock', g('.stage-add')], ['panel', g('.preview-column'), on('#story-side-tabs button')], ['polish', g('#event-more')], ['play', g('.stage-play')]] },
   base: { page: 'goals', next: 'persons', title: '通用操作', steps: [['source', r('.b-lh .seg'), { mark: P => P.source() }], ['native', r('.b-native'), { set: native }], ['more', r('.b-hd [data-do=rename-id],.b-hd [data-do=record-menu]')], ['cond', f('demand', 'condition'), { set: native }], ['effect', f('reward'), { set: native }], ['draft', g('.desk-save,#studio-save-state')]] },
 
   manifest: { steps: [['info', r('.b-main')], ['view', side]] },
   'global-text': { steps: [['find', r('.b-find')], ['edit', any(f('text'), r('.tx-h'))]] },
   advanced: { steps: [['table', list], ['form', r('.b-bd')], ['json', side]] },
-  'external-dialogues': { steps: [['tabs', tabs, tab], ['pair', any(f('item'), r('.card'), r('.tb-add')), { tab: 'gift' }], ['chat', f('npc', 'text', 'talkId'), { tab: 'chat' }], ['odds', side, { tab: 'chat' }]] },
+  'external-dialogues': { steps: [['tabs', tabs, tab], ['pair', any(f('item'), r('.gf-r'), r('.tb-add')), { tab: 'gift' }], ['chat', f('npc', 'text', 'talkId'), { tab: 'chat' }], ['odds', side, { tab: 'chat' }]] },
   goals: { steps: [['get', f('condition')], ['demand', f('demand', 'finishType')], ['reward', any(f('reward', 'finishTalk'), r('[data-do=gl-next]'))], ['view', side, { mark: P => P.ui.goal || 0 }],
     ['pool', f('before', 'weight'), { set: hunt((x, P) => Number(x.group) > 0 && ![100, 999].includes(Number(x.group)) && Object.values(P.s.all('IntentCfg')).some(y => Number(y.next) === Number(x.group))) }], ['plan', f('renshengguan'), { set: hunt(x => Number(x.group) === 100) }]] },
-  outline: { steps: [['list', list], ['card', r('.ol-c'), { mark: P => P.ui.open || '' }], ['order', one('.ol-c .ol-n')], ['write', one('.ol-c .ol-do', '.ol-c .ol-go')], ['state', r('.b-hd [data-do=ol-agree],.b-hd [data-do=ol-state],.b-hd [data-do=ol-write]')], ['whole', side]] },
+  outline: { steps: [['list', list], ['card', r('.ol-c'), { mark: P => P.ui.open || '' }], ['order', one('.ol-c .ol-n')], ['write', one('.ol-c .ol-do', '.ol-c .ol-go')], ['state', one('.b-hd [data-do=ol-agree]', '.b-hd [data-do=ol-state]', '.b-hd [data-do=ol-write]', '.b-hd [data-do=record-menu]')], ['whole', side]] },
   switches: { steps: [['list', list], ['auto', f('cond')], ['uses', side]] },
   persons: { next: 'messages', steps: [['parts', r('.b-part button'), { mark: P => P.ui.part || 'info' }], ['social', f('init'), { set: part('info') }], ['grow', r('.b-main .b-bd'), { set: part('grow') }], ['look', r('.b-main .b-bd'), { set: part('wear') }], ['size', r('.b-main .b-bd'), { set: part('size') }], ['love', r('.love-own'), { set: part('love') }], ['view', side]] },
   traits: { steps: [['effect', f('effect')], ['who', r('.b-bd .chips,.b-bd .fd-n')]] },
   states: { steps: [['kind', f('hide', 'desc')], ['time', f('duration', 'effect')], ['flow', side]] },
   attributes: { steps: [['kind', f('tag', 'desc')], ['range', f('min', 'max', 'valueInUI')], ['change', f('consume', 'uiType', 'onlyValueInUI')], ['view', side]] },
   love: { steps: [['tabs', tabs, tab], ['rate', f('favorParms', 'attrParms'), { tab: 'rate' }], ['event', r('.b-bd .chips,.b-bd [data-do=lv-event]'), { tab: 'rate' }], ['odds', side, { tab: 'rate' }], ['gate', r('.gate'), { tab: 'gate' }]] },
-  messages: { steps: [['chat', r('.ms')], ['add', r('.ms [data-do=ms-add]')], ['send', side], ['play', r('.b-hd [data-do=ms-play]'), { mark: P => !!P.ui.play }]] },
+  messages: { steps: [['chat', r('.ms')], ['add', r('.ms-n')], ['send', side], ['play', r('.b-hd [data-do=ms-play]'), { mark: P => !!P.ui.play }]] },
   space: { steps: [['post', r('.kz'), { tab: 'post', set: feed(false) }], ['set', side, { tab: 'post', set: feed(false) }], ['play', r('.b-hd [data-do=kz-play]'), { tab: 'post', mark: P => !!P.ui.feed }], ['order', side, { tab: 'post', set: feed(true) }], ['tabs', tabs, { ...tab, tab: 'post', set: feed(false) }], ['home', any(f('desc', 'isVip', 'bgm'), side), { tab: 'profile' }]] },
-  news: { steps: [['time', r('.b-bd>:first-child'), { tab: 'news' }], ['text', f('type', 'content'), { tab: 'news' }], ['paper', side, { tab: 'news' }], ['types', r('.gd'), { tab: 'types' }]] },
-  items: { steps: [['card', r('.it-top'), { tab: 'item' }], ['use', f('usingEffect', 'subType', 'btn'), { tab: 'item' }], ['gift', f('value', 'sell', 'itemTag'), { tab: 'item' }], ['shop', f('price', 'time', 'talkId'), { tab: 'item' }], ['view', side, { tab: 'item' }]] },
-  shops: { steps: [['tabs', tabs, tab], ['stock', f('price', 'maxcount', 'time'), { tab: 'store' }], ['group', r('.b-bd [data-do=ware-solo],.b-bd [data-do=ware-group],.b-bd [data-do=ware]'), { tab: 'store' }], ['shelf', side, { tab: 'store' }], ['flea', r('.gd'), { tab: 'flea' }]] },
+  news: { steps: [['time', r('.b-bd .nw-t'), { tab: 'news' }], ['text', f('type', 'content'), { tab: 'news' }], ['paper', side, { tab: 'news' }], ['types', r('.gd'), { tab: 'types' }]] },
+  items: { steps: [['card', r('.it-top'), { tab: 'item' }], ['use', f('usingEffect', 'effect', 'btn', 'talkId'), { tab: 'item' }], ['shop', r('.b-main [data-key=sr-shop],.b-main [data-key=sr-sell]'), { tab: 'item' }], ['gift', f('value', 'itemTag'), { tab: 'item' }], ['view', side, { tab: 'item' }]] },
+  shops: { steps: [['tabs', tabs, tab], ['stock', f('price', 'discountRound', 'time'), { tab: 'store' }], ['group', r('.b-main [data-do=ware-solo],.b-main [data-do=ware-group],.b-main [data-do=ware]'), { tab: 'store' }], ['shelf', side, { tab: 'store' }], ['flea', r('.gd'), { tab: 'flea' }]] },
   crafts: { steps: [['work', f('lv', 'cost', 'unlock', 'demand'), { tab: 'work' }], ['kit', r('.b-bd'), { tab: 'kit' }], ['puzzle', r('.b-bd'), { tab: 'puzzle' }]] },
   actions: { steps: [['place', f('map', 'type', 'funcId')], ['show', f('unlock', 'interactable')], ['card', side]] },
   explorations: { steps: [['node', f('lv', 'need')], ['effect', f('effect', 'effectDesc')], ['cond', f('appearCond', 'unlockCond')], ['tree', side, { mark: P => P.id }]] },
@@ -55,9 +55,9 @@ const G = {
   'birthday-party': { steps: [['tabs', tabs, tab], ['paint', any(r('.b-bd>:first-child'), f('tips', 'value')), { tab: 'paint' }], ['odds', side, { tab: 'paint' }], ['match', r('.bp-link'), { tab: 'match' }], ['prize', r('.bp-pod'), { tab: 'prize' }]] },
   expo: { steps: [['site', f('hour', 'points'), { tab: 'site' }], ['evt', f('evt'), { tab: 'site' }], ['view', side, { tab: 'site' }], ['days', r('.gd'), { tab: 'evt' }]] },
   endings: { steps: [['step', f('step')], ['line', r('.ed-line')], ['view', side, { mark: P => [P.ui.seg, !!P.ui.girl].join() }]] },
-  jobs: { steps: [['rate', r('.b-bd>.sec:first-child+*')], ['star', f('result', 'weight')], ['unlock', f('cond', 'tips')], ['try', side]] },
-  dating: { steps: [['card', f('gender', 'age', 'job', 'personal', 'motto')], ['need', f('cond', 'attrs')], ['after', f('jump')], ['view', side]] },
-  memories: { steps: [['photo', f('type', 'url', 'desc'), { tab: 'memory' }], ['cond', f('cond'), { tab: 'memory' }], ['view', r('.b-bd'), { tab: 'type' }]] },
+  jobs: { steps: [['unlock', any(f('unlock', 'cond', 'tips'), r('[data-do=job-way]'))], ['rate', r('.jb-a')], ['star', r('.jb')], ['try', side]] },
+  dating: { steps: [['card', r('.dt')], ['need', r('.b-side [data-hot$="|cond"]')], ['after', r('.b-side [data-hot$="|jump"]')], ['view', r('.dt-p')]] },
+  memories: { steps: [['photo', r('.mem'), { tab: 'memory' }], ['cond', r('.b-side [data-hot$="|type"],.b-side [data-hot$="|cond"]'), { tab: 'memory' }], ['view', r('.b-bd'), { tab: 'type' }]] },
   images: { steps: [['tabs', tabs, tab], ['add', r('.b-lh .b-add'), { tab: 'bg' }], ['set', f('url', 'audio', 'cloth', 'gaozhongUrl'), { tab: 'bg' }], ['uses', side, { tab: 'bg' }], ['files', r('.b-main'), { tab: 'item' }]] },
   audio: { steps: [['add', r('.b-lh .b-add'), { tab: 'music' }], ['set', f('volumn', 'group'), { tab: 'music' }], ['uses', side, { tab: 'music' }]] },
   videos: { steps: [['add', r('.b-hd [data-do=vd-add]')], ['use', r('.b-bd')]] },
@@ -123,7 +123,7 @@ async function step(i, dir = 1) {
 }
 /* 助手现写的教程：每步写明页面，以及要看的地方——本页引导里的位置、字段名或按钮文字。找不到时说明窗停在中间 */
 const said = n => (n.innerText || n.getAttribute('aria-label') || n.placeholder || n.dataset.tip || '').replace(/\s+/g, '').replace(/\d+$/, '');
-function named(text) { const want = text.replace(/[\s“”"]+/g, ''), set = all('button,label,summary,input,textarea,.sec,h2,h3,.fd-l').filter(n => !n.closest('#desk-guide,#desk-ai') && shown(n)); return [set.find(n => said(n) === want) || set.find(n => said(n).startsWith(want)) || set.find(n => said(n).includes(want) && said(n).length < want.length + 8)].filter(Boolean); }
+function named(text) { const want = text.replace(/[\s“”"]+/g, ''), set = all('button,label,summary,input,textarea,.sec,h2,h3,h4,.fd-l').filter(n => !n.closest('#desk-guide,#desk-ai') && shown(n)); return [set.find(n => said(n) === want) || set.find(n => said(n).startsWith(want)) || set.find(n => said(n).includes(want) && said(n).length < want.length + 8)].filter(Boolean); }
 const aim = s => P => { const hit = s.at && G[s.page]?.steps.find(x => x[0] === s.at)?.[1](P) || []; return hit.length ? hit : s.field && P?.root ? f(s.field)(P) : s.button ? named(s.button) : []; };
 async function play(t, done) {
   const list = (t?.steps || []).filter(s => s.text && G[s.page]); hush(); stop(); if (!list.length) return done?.(); await load(); if (!memo().welcome) note({ welcome: 1 });
@@ -174,7 +174,7 @@ async function welcome() {
 }
 
 /* ── 操作说明 ── 全部引导的文字版，可以搜索，也可以从任意一页开始引导 */
-const KEYS = [['保存', '⌘S'], ['撤销', '⌘Z'], ['重做', '⇧⌘Z'], ['搜索页面与内容', '⌘K'], ['打开 AI 助手', '⌘J'], ['在当前列表中搜索', '⌘F'], ['切换分区', '⌥1 至 ⌥9'], ['后退与前进', '⌥← ⌥→'], ['删除列表中选中的内容', 'Delete'], ['多选事件', '⌘ 单击，⇧ 单击'], ['缩放剧情线图', '⌘ 滚动'], ['收起或展开左侧面板', '⌘B'], ['收起或展开右侧面板', '⇧⌘B'], ['收起全部面板，再按一次恢复', '⌘\\'], ['添加一句对话', '在底部输入框中按回车'], ['切换说话人', '在底部输入框中按 Tab'], ['完成舞台上的文字修改', '⌘ 回车'], ['按住说话，松开发送', '⇧⌘空格']];
+const KEYS = [['保存', '⌘S'], ['撤销', '⌘Z'], ['重做', '⇧⌘Z'], ['搜索页面与内容', '⌘K'], ['打开 AI 助手', '⌘J'], ['在当前列表中搜索', '⌘F'], ['切换分区', '⌥1 至 ⌥9'], ['后退与前进', '⌥← ⌥→'], ['删除列表中选中的内容', 'Delete'], ['多选事件', '⌘ 单击，⇧ 单击'], ['缩放剧情线图', '⌘ 滚动'], ['收起或展开左侧面板', '⌘B'], ['收起或展开右侧面板', '⇧⌘B'], ['收起全部面板，再按一次恢复', '⌘\\'], ['添加一句对话', '在底部输入框中按回车'], ['切换说话人', '在底部输入框中按 Tab'], ['标记细纲中已写的一段', '在底部输入框中按 ⌘ 回车'], ['完成舞台上的文字修改', '⌘ 回车'], ['按住说话，松开发送', '⇧⌘空格']];
 /* 全屏预览时的按键与游戏相同，和编辑时的快捷键互不影响 */
 const PLAY = [['下一句', '回车、空格、滚轮向下'], ['日志', 'Tab、滚轮向上'], ['自动播放', 'Shift'], ['快进', 'Ctrl'], ['隐藏或显示对话框', '\\'], ['预览菜单，可从头播放或退出', 'Esc'], ['记录当前位置', 'F5'], ['返回记录的位置', 'F8']];
 const key = s => /Mac/.test(navigator.platform) ? s : s.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+').replace(/⌥/g, 'Alt+').replace(/⇧/g, 'Shift+');

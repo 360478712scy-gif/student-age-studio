@@ -19,12 +19,13 @@
     <aside class="dialogue-sidebar w" data-pane="stage.list">
       <header class="w-hd story-hd">
         <button class="icon-button bare event-list-back" data-action="event-list" aria-label="返回事件列表" data-tip="返回事件列表"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M27.4 16H5M12.6 8.4 5 16 12.6 23.6"/></svg></button>
-        <strong id="dialogue-name" class="dialogue-name"></strong><div class="event-controls"><button type="button" id="event-switch" class="ev-sw" aria-haspopup="dialog" data-tip="切换事件"><span></span><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 12.4 16 21 25 12.4"/></svg></button><button type="button" class="icon-button bare" id="event-prev" data-tip="剧情线中的上一个事件" aria-label="上一个事件"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M20.4 7 12 16 20.4 25"/></svg></button><button type="button" class="icon-button bare" id="event-next" data-tip="剧情线中的下一个事件" aria-label="下一个事件"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M11.6 7 20 16 11.6 25"/></svg></button></div>
+        <strong id="dialogue-name" class="dialogue-name"></strong><div class="event-controls"><button type="button" id="event-switch" class="ev-sw" aria-haspopup="dialog" data-tip="切换事件"><span></span><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 12.4 16 21 25 12.4"/></svg></button><button type="button" class="icon-button bare" id="event-prev" data-tip="剧情线中的上一个事件" aria-label="上一个事件"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M20.4 7 12 16 20.4 25"/></svg></button><button type="button" class="icon-button bare" id="event-next" data-tip="剧情线中的下一个事件" aria-label="下一个事件"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M11.6 7 20 16 11.6 25"/></svg></button></div><button type="button" class="icon-button bare" id="event-more" data-tip="更多操作" aria-label="更多操作" aria-haspopup="menu"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 16H7.02M16 16H16.02M25 16H25.02"/></svg></button>
       </header>
       <div class="story-tools">
         <label class="search-box"><svg class="ico" viewBox="0 0 32 32" aria-hidden="true"><path d="M13.8 5.4A8.4 8.4 0 1 0 13.81 5.4M20 20 27 27"/></svg><input id="talk-search" type="search" placeholder="搜索对话" aria-label="搜索对话"></label>
         <div class="list-meta"><span id="talk-count">尚未打开模组</span></div>
       </div>
+      <section id="story-plot" class="so" aria-label="细纲" hidden></section>
       <div id="talk-list" class="talk-list" aria-label="对话列表"></div>
       <div id="story-next" class="story-next" hidden></div>
       <form id="story-write" class="story-write" autocomplete="off">

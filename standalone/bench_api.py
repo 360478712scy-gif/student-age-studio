@@ -6,7 +6,7 @@ small per-user interface state. Everything goes through StudioStore, so revision
 warnings and backups are the editor's own.
 """
 import functools
-from plain import clone
+from plain import clone, same
 import hashlib
 import json
 import os
@@ -286,7 +286,7 @@ def _switch_names(rows, api):
 
 
 def _event_notes(name, rows, api):
-    """Storylines: {id: {name, color, order, note, events}}. Remarks: {event id: {state, note}}."""
+    """Storylines: {id: {name, color, order, note, events}}. Remarks: {event id: {state, note, called}}, called: the author says that something else plays it."""
     if not isinstance(rows, dict) or len(rows) > 20000:
         raise api.ApiError('事件分组的格式无效。')
     if name == 'StoryOutlineCfg':
@@ -297,7 +297,7 @@ def _event_notes(name, rows, api):
         if not str(key).isdigit() or not isinstance(row, dict):
             continue
         if name == 'EventNoteCfg':
-            value = {k: str(row.get(k) or '')[:n] for k, n in (('state', 20), ('note', 200000)) if row.get(k)}
+            value = {**{k: str(row.get(k) or '')[:n] for k, n in (('state', 20), ('note', 200000)) if row.get(k)}, **({'called': 1} if row.get('called') else {})}
             if value:
                 out[str(key)] = value
             continue
@@ -381,15 +381,17 @@ def switches(store, project_id, api):
         project = store.project(project_id)
         stamp = store.table_stamp()
         if _switch_cache.get('stamp') != stamp:
-            tables = store.catalog().get('tables') or {}
-            _switch_cache.update(stamp=stamp, uses=_switch_scan(((n, tables[n]) for n in tables), lambda name: _given(store, name)))
-        native = _switch_cache['uses']
+            tables, said = store.catalog().get('tables') or {}, {n: store.original_dialogue.holding(n, '[100') for n in ('TalkCfg', 'OptionCfg')}  # lines and options lie beside the catalogue
+            uses = _switch_scan([*((n, tables[n]) for n in tables if n not in said), *said.items()], lambda name: _given(store, name))
+            _switch_cache.update(stamp=stamp, uses=uses, said={(name, key): said[name][key] for found in uses.values() for _, name, key, _ in found if name in said})
+        native, lines = _switch_cache['uses'], _switch_cache['said']
         here = {name: _live(store, project, name, api) for name in _names_of(store, project, api)}
         mine = _switch_scan(here.items(), lambda name: _given(store, name))
         titles = functools.lru_cache(None)(lambda name: {f.get('name'): f.get('label') for f in store.table_schema(name).get('fields', []) if isinstance(f, dict)})
 
         def show(found, own):
-            return [{'how': how, 'table': name, 'id': key, 'label': label((here[name] if own else store.catalog_rows(name)).get(key) or {}), 'field': titles(name).get(field) or field, 'own': own} for how, name, key, field in found[:80]]
+            return [{'how': how, 'table': name, 'id': key, 'label': label((here[name].get(key) if own else store.catalog_rows(name).get(key) or lines.get((name, key))) or {}), 'field': titles(name).get(field) or field, 'own': own} for how, name, key, field in found[:400]]
+        native = {k: kept for k, found in native.items() if (kept := [u for u in found if u[2] not in here.get(u[1], ())])}  # what the mod has rewritten counts as the mod's
         return {'uses': {k: show(mine.get(k, []), True) + show(native.get(k, []), False) for k in sorted(set(mine) | set(native), key=int)}}
 
 
@@ -514,7 +516,7 @@ def save(store, payload, api):
             # Unknown fields written by other tools survive an edit here.
             revised = clone(rows) if payload.get('complete') else {key: {**old.get(key, {}), **clone(row)} for key, row in rows.items()}
             removals[name] = (set(old) - set(revised) - set(inherited), {**inherited, **revised})
-            if revised != old:
+            if not same(revised, old):
                 changes['Cfgs/zh-cn/' + filename] = api.json_bytes(revised)
             proposed[filename] = revised
         if any(removed for removed, _ in removals.values()):
@@ -939,9 +941,9 @@ def event_links(store, project_id, api):
     for key, row in talks.items():
         if not isinstance(row, dict):
             continue
-        holders = home.get(key, ())
+        holders, told = home.get(key, ()), bool(_plain(row.get('content')))
         for event in holders:
-            lines[event] = lines.get(event, 0) + 1
+            lines[event] = lines.get(event, 0) + told  # a line that is still empty has not been written
             for who in _whole(row.get('roleIds')):
                 if who:
                     voices.setdefault(event, {}).setdefault(who, 0)
@@ -981,6 +983,13 @@ def event_links(store, project_id, api):
                         add(event, key, 'record' if sub > 0 else 'below', at=here)
     found = list(links.values())
     return {'links': found, 'lines': lines, 'who': {k: sorted(v, key=lambda w: -v[w])[:4] for k, v in voices.items()}, 'names': {str(l['from']): label(native[str(l['from'])]) for l in found if str(l['from']) not in events and str(l['from']) in native}}
+
+
+def event_page(store, project_id, api):
+    """What the pages of events show of one another: the links, and who plays an event that does not come by itself."""
+    import event_callers
+    with store.lock, store.catalog_scope():
+        return {**event_links(store, project_id, api), 'led': event_callers.of_mod(store, store.project(project_id), api)}
 
 
 def event_search(store, project_id, text, api):

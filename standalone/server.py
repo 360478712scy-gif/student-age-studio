@@ -5,7 +5,7 @@ from storage_paths import game_cache, auxiliary_cache
 
 import argparse
 import base64
-from plain import clone
+from plain import clone, same
 import gc
 import hashlib
 import hmac
@@ -1454,7 +1454,7 @@ class StudioStore:
                     original_value = read_json(path, {})  # Fail closed if this target is unreadable.
                     incoming_value = json.loads(data)
                     ordered_talks = relative == 'Cfgs/zh-cn/TalkCfg.json' and isinstance(original_value,dict) and isinstance(incoming_value,dict) and list(original_value) != list(incoming_value)
-                    if original_value == incoming_value and not ordered_talks: continue
+                    if same(original_value, incoming_value) and not ordered_talks: continue
             elif not raw and relative.startswith('Cfgs/zh-cn/') and json.loads(data) == {}:
                 continue
             normalized[relative] = (path, data)
@@ -2048,14 +2048,14 @@ class StudioStore:
                     # above is the independent rollback/comparison snapshot. Reuse
                     # unchanged working rows instead of deep-copying every dialogue
                     # again when the user changed only one line in a large table.
-                    if key in old and row == old[key] and not (filename == "TalkCfg.json" and row.get("roleName") == ""):
+                    if key in old and same(row, old[key]) and not (filename == "TalkCfg.json" and row.get("roleName") == ""):
                         revised[key] = old[key]
                     else:
                         revised[key] = clone(row) if payload.get('complete') else {**old.get(key, {}), **clone(row)}
                     if filename == "TalkCfg.json" and revised[key].get("roleName") == "":
                         revised[key]["roleName"] = None
                 all_maps[filename] = revised
-                if revised != old: touched.add(filename)
+                if revised != old or any(row is not old[key] and not same(row, old[key]) for key, row in revised.items()): touched.add(filename)
             if 'events' in payload:
                 from map_events import sync as sync_map_events
                 sync_map_events(payload['events'], all_maps, touched, self.catalog_rows('MapCfg'), self.catalog_rows('EvtTypeCfg'), unreadable)
@@ -2274,6 +2274,8 @@ class StudioStore:
                 from audio_drafts import save as save_audio_draft
                 audio_changes, audio_touched, audio_notes = save_audio_draft(
                     self, project, incoming_cues, previous_audio, all_maps, original_talks, sys.modules[__name__])
+                if previous_audio != prior_cues:  # lines with other numbers: the file still names the old ones, although nothing else about the sounds has changed
+                    audio_changes.setdefault('StudentAgeStudio/audio-cues.json', json_bytes(previous_audio))
                 changes.update(audio_changes); touched.update(audio_touched)
                 save_warnings.extend(audio_notes)
                 for issue in audio_notes: save_review.note(issue)
@@ -2291,9 +2293,11 @@ class StudioStore:
                 shared_external={str(i) for f in (previous_external.values() if isinstance(previous_external, dict) else []) if isinstance(f, dict) and f.get('uses') for i in (f.get('talkIds', []) if isinstance(f.get('talkIds', []), list) else [])} | {str(i) for i in (state.get('externalDialogueIds', []) if isinstance(state.get('externalDialogueIds', []), list) else [])}
                 external_rows={k:v for k,v in all_maps.get('TalkCfg.json',{}).items() if not external_owners.get(k) or k in shared_external}
                 external_notes=[]
-                groups=external_folders(payload['externalDialogueFolders'],external_rows,sys.modules[__name__],external_notes)
+                from external_dialogues import without as without_deleted
+                gone_external={k for k in redirects if k not in all_maps.get('TalkCfg.json',{})}
+                groups=external_folders(without_deleted(payload['externalDialogueFolders'],gone_external),external_rows,sys.modules[__name__],external_notes)
                 if 'externalDialogueIds' in payload:
-                    external_ids=payload['externalDialogueIds']
+                    external_ids=[i for i in payload['externalDialogueIds'] if str(i) not in gone_external] if isinstance(payload['externalDialogueIds'],list) else payload['externalDialogueIds']
                     if not isinstance(external_ids,list) or any(type(i)!=int or str(i) not in external_rows for i in external_ids):
                         external_notes.append('事件外对话归属尚未完成，已保留草稿。')
                     state['externalDialogueIds']=clone(external_ids)
@@ -4483,7 +4487,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             if route in ("/api/bench-event-links", "/api/bench-event-search"):
                 import bench_api
                 project = query.get("projectId", [""])[0]
-                return self.send_json(bench_api.event_links(self.server.store, project, sys.modules[__name__]) if route.endswith("links") else bench_api.event_search(self.server.store, project, query.get("q", [""])[0], sys.modules[__name__]))
+                return self.send_json(bench_api.event_page(self.server.store, project, sys.modules[__name__]) if route.endswith("links") else bench_api.event_search(self.server.store, project, query.get("q", [""])[0], sys.modules[__name__]))
             if route == "/api/bench-switches":
                 import bench_api
                 return self.send_json(bench_api.switches(self.server.store, query.get('projectId', [''])[0], sys.modules[__name__]))

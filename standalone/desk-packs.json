@@ -77,6 +77,7 @@
    "page-home.js",
    "page-events.js",
    "page-flow.js",
+   "story-plot.js",
    "page-story.js",
    "desk-host.js",
    "app-updates.js",
@@ -168,6 +169,14 @@
   ],
   "css": [
    "page-outline.css"
+  ]
+ },
+ "polish": {
+  "js": [
+   "desk-polish.js"
+  ],
+  "css": [
+   "desk-polish.css"
   ]
  },
  "pinyin": {
