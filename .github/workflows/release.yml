@@ -29,13 +29,10 @@ jobs:
           base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --status success --limit 1 --json headSha --jq '.[0].headSha // ""' || true)
           echo "base=${base:-origin/main~1}" >> "$GITHUB_OUTPUT"
   validate:
+    # Windows only: check.yml runs the same on Linux, with the browser tests, for every push. Nobody uses it there, so no release waits for it.
     needs: passed
     if: needs.passed.outputs.done != 'true'
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-latest]  # Mac is tested on the author's own machine: its runners queue for a quarter of an hour
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'ubuntu-latest' }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,14 +41,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
-      - name: Prepare browser checks
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          npm install --prefix "$RUNNER_TEMP/studio-browser-checks" --no-save --package-lock=false playwright@1.62.1
-          "$RUNNER_TEMP/studio-browser-checks/node_modules/.bin/playwright" install --with-deps chromium
-          echo "PLAYWRIGHT_MODULE=$RUNNER_TEMP/studio-browser-checks/node_modules/playwright" >> "$GITHUB_ENV"
-      # Only what belongs to the change; browser tests run on Linux, which nobody uses: it never holds up a release.
       - name: Tests of what has changed
         run: python -B tools/affected_tests.py "${{ needs.passed.outputs.base }}"
   publish:

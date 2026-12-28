@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from test_studio_tools import Tools  # first: it puts the modules of the editor on the path
 import scoring
-from test_studio_tools import Tools
 
 
 def beat(line, mood, scene, strength=2, lines=10, **more):

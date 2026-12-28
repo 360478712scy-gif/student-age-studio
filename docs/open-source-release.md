@@ -15,7 +15,7 @@
 
 1. 修改版本号：`standalone/error_logs.py` 的 `APP_VERSION`；新建 `docs/releases/v<版本号去掉小数点>.md`，例如 2.0.0 对应 `v200.md`。
 2. 需要完整客户端时，修改 `.github/desktop-release.json`：`version` 与 `APP_VERSION` 一致，`platforms` 写明平台，两端都要时为 `["windows","mac"]`。只写 `windows` 时不构建 Mac 客户端。
-3. 推送到其他分支，由 `Check updater` 在 Linux、Windows 与 macOS 上运行全部测试。
+3. 推送到其他分支，由 `Check updater` 在 Windows 与 Linux 上运行与改动有关的测试，以 Windows 的结果为准；Mac 的测试在本机运行。多组测试同时运行，未通过的一组再单独运行一次，仍未通过才算失败。同一提交在分支上通过后，合并到 `main` 时不再重复测试；没有先推送分支时，由 `Publish code update` 在 Windows 上补做，不等待 Linux。
 4. 在该分支手动运行 `Build desktop clients`，不勾选“发布到 Releases”。安装包在本次运行的 Artifacts 中，下载后在真实电脑上按下文“需要真机确认”逐项检查。
 5. 合并到 `main`。更新包与完整客户端分别发布，先后不定。
 
