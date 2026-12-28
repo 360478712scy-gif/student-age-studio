@@ -12,6 +12,7 @@ const tables={
  JobCfg:rows({id:9200001,name:'宇航员',unlock:0,needAttrs:[[1,1],[2,1],[4,0]],scoreRate:8,result:[[0,910301,1],[3000,910401,2]],scoreRankLv:7,weight:[300,1500,2000],effect:[],effectTips:''}),
  EndingDatingCfg:rows({id:9300001,name:'许知秋',gender:2,age:30,job:'教师',personal:'无车无房',motto:'',icon:0,cond:[],attrs:[[2,1000]],jump:910501,momTalk:'',fix:1}),
  RenshengguanMemoryCfg:rows({id:9400001,title:'晚霞',type:1,cond:[],desc:'',url:[],npcId:[],sceneId:0}),
+ PersonAttrCfg:rows({id:0,name:['心情'],tag:10,order:0,sprite:[6]},{id:1,name:['智力'],tag:11,order:1,sprite:[1]}),
  TVCfg:rows({id:9500001,name:'节目',sub:'',groupName:'综合频道',cond:[[1,12,101,1,6],[2,4,1]],effect:[],talks:['']}),
  EvtCfg:rows({id:901001,title:'相遇',type:0,npc:0,mapId:0,rate:1,maxcount:1,talkId:[],condition:[[2,0,5]],effect:[]}),
  MinigameCfg:rows({id:24,name:'弹钢琴',bgm:0}),MinigameActionCfg:rows({id:2401,mode:9600001,needRelation:3,cost:5,effect:[],startTalk:0,winTalk:0,loseTalk:0}),PianoCfg:rows({id:9600001,name:'曲子',time:.6,datas:[[8,1]],words:[]}),
@@ -43,6 +44,10 @@ const tables={
  await open('jobs',9200001);assert(await page.evaluate(()=>{const b=document.querySelector('[data-do=job-way]');return /无法选择该职业/.test(b.parentNode.textContent)&&b.getBoundingClientRect().bottom<innerHeight;}));
 
  // The grades stand on the buttons; the sentences show the other conditions, and clearing those keeps the grades.
+ // The mood has the number 0 and stands in the list of attributes like any other, on the way every effect is added.
+ await open('television',9500001);await page.click('.lg[data-hot="TVCfg|9500001|effect"] [data-do=lg-add]');await page.waitForSelector('.lg-menu input');await page.fill('.lg-menu input','增减属性');await rest();await page.locator('.lg-menu [data-t]').first().click();
+ await page.waitForFunction(()=>document.querySelector('dialog[open].pick button[data-id="0"]'),null,{timeout:15000});assert.match(await page.$eval('dialog[open].pick button[data-id="0"]',n=>n.innerText),/心情/);await page.evaluate(()=>document.querySelector('dialog[open].pick button[data-id="0"]').click());await rest();
+ assert.deepEqual((await value('TVCfg',9500001,'effect')).map(r=>r.slice(0,3)),[[1,1,0]]);assert.match(await page.$eval('.lg[data-hot="TVCfg|9500001|effect"] .lg-row',n=>n.innerText),/心情/);await page.evaluate(()=>DeskHost.page.s.set('TVCfg',9500001,'effect',[]));await rest();
  await open('television',9500001);assert.deepEqual(await page.$$eval('.lg[data-hot="TVCfg|9500001|cond"] .lg-row',l=>l.map(n=>n.dataset.key)),['1']);await page.click('.lg[data-hot="TVCfg|9500001|cond"] [data-do=lg-set]');await page.locator('.desk-menu button').filter({hasText:'清空条件'}).click();await rest();assert.deepEqual(await value('TVCfg','9500001','cond'),[[1,12,101,1,6]]);
  // How often an event happens: a number is asked for only when a number is wanted, and stays while “12” is typed.
  await open('story',901001,{view:'set'});const box='[data-set="EvtCfg|901001|maxcount"]';assert.equal(await count(box),0);await page.click('[data-do=ev-times][data-v="0"]');await rest();assert.equal(await focus(),'maxcount');await page.keyboard.type('1');await rest();assert.equal(await count(box),1);await page.keyboard.type('2');await rest();assert.equal(await page.evaluate(()=>DeskHost.page.s.get('EvtCfg',901001).maxcount),12);

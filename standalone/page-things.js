@@ -59,7 +59,7 @@ D.page('items', {
       on: { type(P, id, v) { const t = arr(P.s.get('BookCfg', id).itemTag).map(num); if (t.includes(8) !== t.includes(9)) P.s.set('BookCfg', id, 'itemTag', t.map(x => x === 8 || x === 9 ? v === 3002 ? 8 : 9 : x)); } },
       edit: (P, r, F) => sr.all({ key: 'form' }, sr.top(F.image('icon', '', { w: 86, h: 112, prefix: 'book/' }), F.seg('type', '', [[3001, '故事'], [3002, '知识']]), F.area('desc', '', { rows: 3, ph: '书籍说明，悬停时显示' })),
         sr('size', '页数', F.num('capacity', '', { slider: true, min: 10, max: 600, step: 10, unit: '页', cls: 'wide' }), { tip: '每回合按主角的阅读速度自动推进' }), sr('themes', '主题', F.marks('themes', '', THEME), { tip: '用于主题阅读' }),
-        arr(r.need).length ? sr('need', '阅读消耗', [F.pick('need.0', '', 'PersonAttrCfg'), F.num('need.1', '数量', { min: 0 })]) : '', arr(r.need).length || arr(r.precondition).length ? sr('gate', '阅读条件', F.cond('precondition', '')) : '',
+        arr(r.need).length ? sr('need', '阅读消耗', [F.pick('need.0', '', 'PersonAttrCfg', { zero: true }), F.num('need.1', '数量', { min: 0 })]) : '', arr(r.need).length || arr(r.precondition).length ? sr('gate', '阅读条件', F.cond('precondition', '')) : '',
         sr('use', '读完效果', F.effect('effect', '', { quick: QUICK.book })), sr('talk', '读后感', F.text('talk', '', { ph: '读完后显示的一句话', cls: 'wide' })), selling(P, F, 3), giving(P, F)),
       side: (P, r) => card(P, r, 3) },
   ],

@@ -153,8 +153,8 @@ check('a picture that is missing gives way to the next one of its list',()=>{
 });
 
 /* ── Conditions and effects ── Menus are pressed by icon, so the wording of their items may change. */
-let wanted=()=>null;const troubles=[],trouble=e=>troubles.push(e.message);
-const W=desk(['desk-store.js','desk-doc.js','desk-logic.js'],{fail:trouble,talkNames(){},ask:async()=>'一组',pickRecord:async()=>77,
+let wanted=()=>null,offered=null;const troubles=[],trouble=e=>troubles.push(e.message);
+const W=desk(['desk-store.js','desk-doc.js','desk-logic.js'],{fail:trouble,talkNames(){},ask:async()=>'一组',pickRecord:async(_,spec,o)=>{offered={spec,...o};return 77;},
  menu:async(_,items)=>{const it=wanted(items.filter(Boolean));try{await it?.run?.();}catch(e){trouble(e);}return it;}}),L=W.Desk.logic;
 const page=rows=>{const s=new W.Desk.Store({id:'l'+(++clock.now)});s.w.take('T',rows);return {s,def:{},root:{querySelector:()=>null}};};
 const press=async(P,act,at,kind,icon,i=0,nth=0)=>{wanted=items=>items.filter(x=>x.icon===icon)[nth];await L.acts[act](P,{dataset:{at,kind,i:String(i)},hasAttribute:()=>false,closest:()=>null});await settle();};
@@ -168,6 +168,18 @@ check('every command is recognised, and said without stopping whatever stands in
     assert.equal(typeof L.sentence(kind,t.template.with(k,odd),names,{plain:words,path:'T|1|c.0'}),'string',t.label+' '+k+' '+odd);
   }
  }
+});
+check('what the game has under the number 0 can be chosen: the mood, a stranger, the start of a round',async()=>{
+ const P=page({1:{id:1,c:[]}});P.s.all=()=>({0:{},1:{}});P.s.need=async()=>{};const zero={},pressed=async(kind,t,p)=>{offered=null;let listed=null;P.s.set('T',1,'c',[t.template.slice()]);wanted=items=>{listed=items.map(x=>x.v);return null;};
+   await L.acts['lg-pick'](P,{dataset:{at:'T|1|c.0',i:String(p.index)},closest:()=>({querySelector:at=>at.includes('cond')&&kind!=='cond'?null:{dataset:{kind}}})});return {offered,listed};};
+ for(const kind of ['cond','effect'])for(const t of L.templates(kind))for(const p of t.parameters||[]){
+  if(!p.range?.table||/TalkCfg|OptionCfg/.test(p.range.table))continue;const got=await pressed(kind,t,p),start=p.range.startId;
+  if(got.listed){assert.deepEqual([...got.listed].map(Number),p.options.map(o=>Number(Array.isArray(o)?o[0]:o.value)),t.label);if(got.listed.map(Number).includes(0))zero[t.label]=1;continue;}
+  assert.equal(!!got.offered.allowZero,start===undefined?p.range.table!=='PersonCfg'||kind==='cond':start===0,t.label+' '+p.label);
+  if(start>1)assert.deepEqual([start-1,start].map(id=>got.offered.filter({},id)),[false,true]);if(got.offered.allowZero)zero[t.label]=1;
+ }
+ for(const label of ['增减属性','按学段单位增加属性','属性 ≥ 不低于','人物关系','设置人物关系','按类型立即检查事件','生日派对积分变化','指定来源赠送物品'])assert(zero[label],label);
+ for(const label of ['认识人物','获得状态（使用状态默认时长）','增减人物好感'])assert(!zero[label],label);
 });
 check('a command nobody knows stays readable and editable as it is',()=>{
  for(const row of [[9999,1,2.5,-3],[7,1,3,30,9],[7,1],[]]){

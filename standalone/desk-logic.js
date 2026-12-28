@@ -22,7 +22,9 @@ const copy = v => JSON.parse(JSON.stringify(v));   // 剧本里的行是代理�
 function tables(kind, rows) { const out = new Set(); for (const row of Array.isArray(rows) ? rows : []) { const t = find(kind, row); for (const p of t?.parameters || []) if (p.range?.table) p.range.table.split(/\s*\/\s*/).forEach(x => out.add(x)); } if (out.has('ShopCfg') || out.has('DIYCfg')) out.add('ItemCfg').add('BookCfg'); return [...out]; }   // 商品没有自己的名称，取同编号的物品
 
 /* 知识、学习方法、价值观和成就不在游戏的数据表里，名称取自目录（p.options） */
-const nameOf = (store, table, id, p) => { for (const t of table.split(/\s*\/\s*/)) { const r = store.ref(t, id); if (r) return D.titleOf(t, r, store, id) || '未命名'; } const known = p && optionOf(p, id); if (known) return known[1]; if (table.includes('TalkCfg') || table.includes('OptionCfg')) return store.talkNames[table + id] || (Number(id) ? '#' + id : '请选择'); return Number(id) ? (table.split(/\s*\/\s*/).every(t => store.refs[t] || store.now[t]) ? '已删除的内容 ' + id : '…') : table === 'PersonCfg' ? '主角' : '请选择'; };
+/* 取值由游戏写死的几张表：只列目录里的几种，名称也以目录为准（“不认识”“朋友及以上”），其余的编号写了也不起作用 */
+const CLOSED = new Set(['OtherRelationCfg', 'RelationCfg', 'SeasonTypeCfg', 'ItemTypeCfg']);
+const nameOf = (store, table, id, p) => { const fixed = CLOSED.has(table) && p && optionOf(p, id); if (fixed) return fixed[1]; for (const t of table.split(/\s*\/\s*/)) { const r = store.ref(t, id); if (r) return D.titleOf(t, r, store, id) || '未命名'; } const known = p && optionOf(p, id); if (known) return known[1]; if (table.includes('TalkCfg') || table.includes('OptionCfg')) return store.talkNames[table + id] || (Number(id) ? '#' + id : '请选择'); return Number(id) ? (table.split(/\s*\/\s*/).every(t => store.refs[t] || store.now[t]) ? '已删除的内容 ' + id : '…') : table === 'PersonCfg' ? '主角' : '请选择'; };
 const fix = v => String(Math.round(Number(v) * 1e4) / 1e4);
 const signed = v => (Number(v) > 0 ? '+' : Number(v) < 0 ? '−' : '') + fix(Math.abs(Number(v) || 0));
 const optionOf = (p, v) => (p.options || []).map(o => Array.isArray(o) ? o : [o.value, o.label]).find(o => Number(o[0]) === Number(v));
@@ -91,7 +93,9 @@ const put = (table, list, t, row) => { for (const need of table === 'PhoneMsgCfg
 const split = at => { const [t, id, ...rest] = at.split('|'); return [t, id, rest.join('|')]; };
 async function pickParam(store, t, at, i, p, anchor) {
   const [table, id, path] = split(at), now = store.value(table, id, path + '.' + i), from = p.range?.table?.split(/\s*\/\s*/) || []; if (from.length && p.options?.length) await store.need(...from);
-  if (from.length && !(p.options?.length && from.every(t => !Object.keys(store.all(t) || {}).length))) { const v = await D.pickRecord(store, p.range.table, { title: '选择' + p.label.replace(/（.*?）/g, ''), value: now, allowZero: p.range.startId === 0 || (p.range.table === 'PersonCfg' && t.kind === 'cond') }); if (v !== undefined && v !== null) store.set(table, id, path + '.' + i, Number(v), { key: null }); return v; }
+  /* startId 是能选的最小编号；没有写的，编号 0 也是正式内容（心情、回合开始触发）。效果里的人物例外：0 是主角，只在写明 startId 为 0 的几种里能选 */
+  const start = p.range?.startId;
+  if (from.length && !(p.options?.length && from.every(t => CLOSED.has(t) || !Object.keys(store.all(t) || {}).length))) { const v = await D.pickRecord(store, p.range.table, { title: '选择' + p.label.replace(/（.*?）/g, ''), value: now, allowZero: start === undefined ? p.range.table !== 'PersonCfg' || t.kind === 'cond' : !start, filter: start > 1 ? (r, id) => id >= start : null }); if (v !== undefined && v !== null) store.set(table, id, path + '.' + i, Number(v), { key: null }); return v; }
   if (p.options?.length) { const it = await menu(anchor, p.options.map(o => Array.isArray(o) ? o : [o.value, o.label]).map(([v, l]) => ({ label: l, on: Number(v) === Number(now), v }))); if (it) store.set(table, id, path + '.' + i, Number(it.v), { key: null }); return it?.v; }
 }
 const acts = {
