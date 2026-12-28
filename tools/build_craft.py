@@ -306,20 +306,29 @@ CODES = {'沉': {3001}, '晃': {3002}, '转': {3005}, '移': {3004}, '竖': {300
 
 
 def verbs(rows):
-    """{class of verbs: {'words', 'narr': {'n', movement: how often}, 'said': …}}, each text once."""
-    out, seen = {}, set()
+    """({class of verbs: {'words', 'narr': {'n', movement: how often, 'any': the share of the lines with no other such verb on which there is one}, 'said': …}},
+    {'deed' somebody does something there is no verb for, 'idle' is not spoken of, '' and the ways to end words: the share on which they move}), each text once."""
+    out, seen, alone, rest = {}, set(), defaultdict(list), defaultdict(list)
     bring = {**PEOPLE}
     for r in rows:
         if r['kind'] == 'other' or (key := (r['w'], r['x'], r['kind'])) in seen:
             continue
         seen.add(key)
         text = '，'.join(craft.directions(r['line']['x'])) if r['kind'] == 'self' else '，'.join(craft.doing(r['line']['x'], r['w'], r['line']['on'], bring))
-        for name, pattern in given['verbs'].items() if text else ():
-            if re.search(pattern, text):
-                part = out.setdefault(name, {'words': pattern, 'narr': Counter(), 'said': Counter()})['said' if r['kind'] == 'self' else 'narr']
-                part['n'] += 1
-                part.update(g for g, codes in CODES.items() if codes & r['moves'])
-    return {k: {'words': v['words'], 'narr': dict(v['narr']), 'said': dict(v['said'])} for k, v in out.items()}
+        moved, side = any(codes & r['moves'] for codes in CODES.values()), 'said' if r['kind'] == 'self' else 'narr'
+        hit = [name for name, pattern in given['verbs'].items() if text and re.search(pattern, text)]
+        for name in hit:
+            part = out.setdefault(name, {'words': given['verbs'][name], 'narr': Counter(), 'said': Counter()})[side]
+            part['n'] += 1
+            part.update(g for g, codes in CODES.items() if codes & r['moves'])
+        if len(hit) == 1:
+            alone[hit[0], side].append(moved)
+        elif not hit:
+            rest[craft.ending(r['line']['x']) if side == 'said' else 'deed' if text else 'idle'].append(moved)
+    share = lambda v: round(float(np.mean(v)), 2)
+    for (name, side), v in alone.items():
+        out[name][side]['any'] = share(v) if len(v) >= 10 else round(min(1, sum(out[name][side][g] for g in CODES) / out[name][side]['n']), 2)
+    return {k: {'words': v['words'], 'narr': dict(v['narr']), 'said': dict(v['said'])} for k, v in out.items()}, {k: share(v) for k, v in sorted(rest.items())}
 
 
 # ── who is there when a scene begins ──
@@ -573,11 +582,11 @@ def gather(rows, keys, starts, walked):
     care = careful(rows)
     weights = model(rows, care)
     usual, limits = habits(keys, walked)
-    lasts, sparse = lasting(rows), few(rows, weights)
+    lasts, sparse, (deeds, stirs) = lasting(rows), few(rows, weights), verbs(rows)
     names = {str(w): {'names': [n for n in dict.fromkeys([P[str(w)]['name'] if w else '主角', *(PEOPLE[w]['names'] if w else [])]) if n], 'gender': P[str(w)].get('gender')} for w in MAIN}
     some = [s for s in starts if s[0] in keys]
     return {'about': '原版全部事件的演出、效果与时机统计，由 tools/build_craft.py 算出。只含编号、数量与短线索，不含台词。',
-            'faces': {'people': given['faces'], 'names': names}, 'model': weights, 'lasts': lasts, 'verbs': verbs(rows), 'bubbles': given['bubbles'], 'grounds': grounds(given['places']), 'near': grounds(given['near']), 'maps': maps(), 'hours': hours(),
+            'faces': {'people': given['faces'], 'names': names}, 'model': weights, 'lasts': lasts, 'verbs': deeds, 'stirs': stirs, 'bubbles': given['bubbles'], 'grounds': grounds(given['places']), 'near': grounds(given['near']), 'maps': maps(), 'hours': hours(),
             'present': logistic(np.array([s[1] for s in some]), np.array([s[2] for s in some], float)), 'habits': usual, 'few': sparse, 'limits': {**limits, 'held': {k: v[2] for k, v in lasts.items()}, 'opposed': .8},
             'effects': {'tables': rewards(keys, walked), 'attitudes': {k: {'words': v} for k, v in given['attitudes'].items()}, 'ranges': {'amount': amounts(keys)}, 'unit': given['facts']['unit'], 'recommended': given['facts']['recommended']}, 'times': times()}
 
@@ -638,7 +647,8 @@ def staging(k, n, told=False):
     look when the feelings are given."""
     kind, lover, stage, sex = ABOUT[k]
     e, talks = E[str(k)], bare(k)
-    out = craft.arrange(ids(e.get('talkId')), talks, O, BG, people=PEOPLE, main=int(craft.num(e.get('npc'))), lover=lover, stage=stage, sex=sex, feelings=feelings(k) if told else None)
+    usual = craft.data()['habits'].get(craft.season(kind, stage or '初中')) or craft.data()['habits'].get(kind) or {}
+    out = craft.arrange(ids(e.get('talkId')), talks, O, BG, people=PEOPLE, main=int(craft.num(e.get('npc'))), lover=lover, stage=stage, sex=sex, feelings=feelings(k) if told else None, least=(usual.get('动作') or (0, 0))[1])
     mine, real, plain = {}, {}, {}
     alone = by_itself(k)
     for girl in (0, 1) if sex is None and (len(ids(e.get('talkId'))) > 1) else (sex or 0,):
@@ -687,6 +697,14 @@ def staging(k, n, told=False):
             n['faces: the original changes it here'] += w in faces(b)
             n['faces: here or on the next line'] += any(w in q for q in near)
         n['faces of the original'] += sum(w in MAIN for w in faces(b))
+        for source, x in (('tool', a), ('original', b)):       # how much there is to see, and where: GAPS that were once closed stay closed
+            codes, side = [int(v[1]) for v in craft.acts(x.row)], 'narration' if x.narr else 'words'
+            n[source, side] += 1
+            n[source, side, 'a movement'] += any(c in (1001, 2001, *craft.SORTS['动作']) for c in codes)
+            n[source, side, 'a face'] += 3000 in codes
+            n[source, 'slides'] += sum(c in (1001, 2001) for c in codes)
+            n[source, 'comes'] += sum(c in (1001, 1002) for c in codes)
+            n[source, 'comes sliding'] += codes.count(1001)
         moved = lambda x: {(int(v[0]), int(v[1])) for v in craft.acts(x.row) if int(v[1]) in (3001, 3002, 3004, 3005, 3008)}
         n['movements written'] += len(moved(a))
         n['movements: the same in the original'] += len(moved(a) & moved(b))
@@ -857,6 +875,8 @@ def check(said, starts, walked):
     for a, b in (('on stage: both', 'on stage: tool'), ('on stage: both', 'on stage: original'), ('lines with the same people', 'lines'), ('by itself: both', 'by itself: tool'), ('by itself: both', 'on stage: original'), ('by itself: lines', 'lines'), ('side: same', 'side'), ('speaker: same face', 'speaker'), ('speaker: default in the original', 'speaker'), ('speaker: both have the same', 'speaker: both have one'),
                  ('faces written', 'faces of the original'), ('faces: the original changes it here', 'faces written'), ('faces: here or on the next line', 'faces written'), ('feelings told: same face', 'feelings told: speaker'), ('feelings told: the same one', 'feelings told: original has one'), ('movements written', 'movements of the original'), ('movements: the same in the original', 'movements written'), ('movements: the original moves this person', 'movements written')):
         print(f'  {a} / {b}:', r(n[a], n[b]))
+    for source in ('tool', 'original'):
+        print(f'  {source}: slides per 100 lines {100 * n[source, "slides"] / max(1, n["lines"]):.1f}, of those who come', r(n[source, 'comes sliding'], n[source, 'comes']), *[f"| {side}: {what} {r(n[source, side, what], n[source, side])}" for side in ('narration', 'words') for what in ('a movement', 'a face')])
     firm, every = set().union(*[v for (c, s), v in said_so.items() if s]), set().union(*said_so.values())
     print(f'Original events left out that the review objects to: {r(len(firm), events)} with a problem, {r(len(every), events)} with a problem or a hint')
     for (c, s), v in sorted(said_so.items(), key=lambda x: -len(x[1])):
@@ -880,7 +900,7 @@ def _guess(r):
 if __name__ == '__main__':
     began = time.time()
     if not TARGET.exists():                            # the module reads its own numbers while they are being made
-        TARGET.write_text(json.dumps({'model': {}, 'times': {k: {} for k in ('rounds', 'triggers', 'codes', 'places', 'persons', 'seasonTypes', 'seasonOrder', 'events', 'festivals')}, 'faces': {'people': {}, 'names': {}}, 'verbs': {}}), 'utf-8')
+        TARGET.write_text(json.dumps({'model': {}, 'times': {k: {} for k in ('rounds', 'triggers', 'codes', 'places', 'persons', 'seasonTypes', 'seasonOrder', 'events', 'festivals')}, 'faces': {'people': {}, 'names': {}}, 'verbs': {}, 'stirs': {}}), 'utf-8')
     data = craft.data()
     data['faces'] = {'people': given['faces'], 'names': data['faces']['names']}
     said, starts = acting(), beginnings()

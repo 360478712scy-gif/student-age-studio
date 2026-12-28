@@ -165,7 +165,9 @@ SAID = {'title': '名称', 'name': '名称', 'storyline': '剧情线', 'when': '
         'speaker': '说话人', 'displayName': '显示名称', 'text': '内容', 'enter': '登场', 'cast': '登场人物', 'expression': '表情', 'expressions': '表情', 'feelings': '情绪', 'outfit': '服装', 'exit': '退场', 'background': '背景', 'sound': '音效', 'music': '背景音乐', 'cg': 'CG', 'screen': '屏幕效果', 'actions': '动作', 'effect': '效果', 'reward': '奖励', 'check': '成功判定', 'next': '下一句', 'next_if_failed': '判定失败后的下一句', 'after_line': '须听过的台词', 'favor': '好感要求', 'exclude': '互斥事件', 'before': '插在此事件之前', 'then': '结束后播放', 'copy_of': '复制自', 'replace': '替换文字', 'split_at': '拆分起点', 'merge': '并入本事件', 'add_condition': '增加条件', 'remove_condition': '去掉条件',
         'switch_as': '各处按开关一直', 'off': '不再出现', 'instead': '由此事件代替', 'fit': '理顺年级与好感', 'only': '只保留这些事件', 'remove': '删除', 'add_note': '补写备注', 'order': '先后', 'year': '年份', 'season': '季节', 'month': '月份', 'round': '回合', 'holiday': '寒暑假', 'event': '事件', 'any': '其一',
         'love_nickname': '恋爱后的称呼', 'social': '社交', 'personality': '性格', 'gifts': '送礼喜好', 'grow_like': '成长参照', 'start': '初始属性', 'speciality': '初始特性', 'trait': '至交特质', 'focus': '欣赏的属性', 'minigame': '共同游玩', 'space': '企鹅空间', 'signature': '签名', 'outfits': '服装', 'option': '按钮文字', 'uses': '播放位置', 'switch': '原开关',
-        'person': '人物', 'gender': '性别', 'introduction': '介绍', 'nickname': '昵称', 'birthday': '生日', 'telephone': '电话', 'sender': '发送人', 'by': '发布人', 'comments': '评论', 'pictures': '图片', 'likes': '点赞', 'replies': '回复', 'note': '备注', 'state': '状态', 'rename': '新名称', 'file': '文件', 'from': '自', 'to': '至', 'grade': '年级', 'volume': '音量', 'loop': '循环', 'views': '浏览次数', 'leads': '走向', 'path': '文件'}
+        'person': '人物', 'gender': '性别', 'introduction': '介绍', 'nickname': '昵称', 'birthday': '生日', 'telephone': '电话', 'sender': '发送人', 'by': '发布人', 'comments': '评论', 'pictures': '图片', 'likes': '点赞', 'replies': '回复', 'note': '备注', 'state': '状态', 'rename': '新名称', 'file': '文件', 'from': '自', 'to': '至', 'grade': '年级', 'volume': '音量', 'loop': '循环', 'views': '浏览次数', 'leads': '走向', 'path': '文件',
+        'mood': '气氛', 'staging': '演出', 'highlights': '点亮人物', 'paper': '纸条', 'time_limit': '限时', 'seconds': '秒数', 'choose': '到时自动选择', 'max_options': '显示的选项数', 'fail_effect': '未通过时的效果', 'next_event': '接着的事件', 'state_id': '状态', 'copy_from': '复制自', 'always': '必须配乐'}
+NAMED = {'place': 'MapCfg', 'item': 'ItemCfg', 'background': 'BgCfg', 'music': 'AudioCfg', 'sound': 'AudioCfg', 'cg': 'CGCfg', 'state_id': 'PersonStateCfg', **dict.fromkeys(('who', 'speaker', 'person', 'sender', 'by'), 'PersonCfg')}  # what may be written as a number
 ASSETS = {'background': '背景', 'cg': 'CG', 'icon': '物品图标', 'action_icon': '行动图标', 'avatar': '头像', 'picture': '图片', 'music': '背景音乐', 'sound': '音效', 'ambient': '环境音', 'portrait': '立绘', 'video': '视频'}
 RULES = {'condition': 'condition', 'add_condition': 'condition', 'remove_condition': 'condition', 'check': 'condition', 'effect': 'effect', 'reward': 'effect'}
 
@@ -188,19 +190,27 @@ def told(assistant, session, name, given, limit=60):
 
     def short(value):
         if isinstance(value, dict):
-            return '、'.join(f'{SAID.get(k, k) if re.fullmatch(r"[a-z_A-Z]+", str(k)) else k} {short(v)}' for k, v in value.items() if v not in (None, '', [], {}))
+            return '、'.join(f'{SAID.get(k, k) if re.fullmatch(r"[a-z_A-Z]+", str(k)) else k} {short(title(NAMED[k], v) if k in NAMED and not isinstance(v, (dict, list)) else v)}' for k, v in value.items() if v not in (None, '', [], {}))
         if isinstance(value, list):
             return '、'.join(filter(None, map(short, value)))
         return '是' if value is True else '否' if value is False else str(value)
 
+    def line(ident, event):
+        """A line by its words: its number says nothing to an author. “12” is the twelfth line of the event."""
+        if not re.fullmatch(r'\d+', str(ident).strip()):
+            return f'“{ident}”'
+        rows, ident = store.editing_rows(store.project(project), 'TalkCfg'), int(ident)
+        row = rows.get(str(ident)) or rows.get(str(int(event) * 1000 + ident) if str(event).isdigit() else '') or {}
+        text, who = re.sub(r'<[^>]*>|\s+', ' ', str(row.get('content') or '')).strip(), [w for w in row.get('roleIds') or [] if w >= 0]
+        return ('、'.join(str(row.get('roleName') or title('PersonCfg', w)) for w in who) or '旁白') + f'“{text[:24]}{"……" if len(text) > 24 else ""}”' if text else f'第 {ident % 1000} 句'
+
     def walk(value, deep):
         pad = '　' * deep
         for k, v in value.items():
-            if v in (None, '', [], {}) or k in ('mod', 'expect', 'key', 'id', 'talk_id', 'line_ids', 'root', 'post', 'rejoin', 'rejoin_to', 'goto', 'goto_if_failed'):
+            if v in (None, '', [], {}) or k in ('mod', 'expect', 'key', 'id', 'talk_id', 'line_ids', 'root', 'post', 'rejoin', 'rejoin_to', 'goto', 'goto_if_failed', 'apply'):
                 continue
-            if k in ('who', 'speaker', 'person', 'sender', 'by', 'place', 'item'):
-                table = {'place': 'MapCfg', 'item': 'ItemCfg'}.get(k, 'PersonCfg')
-                out.append(f"{pad}{SAID[k]}：{'、'.join(str(title(table, x)) for x in (v if isinstance(v, list) else [v]))}")
+            if k in NAMED and not isinstance(v, dict):
+                out.append(f"{pad}{SAID[k]}：{'、'.join(str(title(NAMED[k], x)) for x in (v if isinstance(v, list) else [v]))}")
             elif k == 'time' and isinstance(v, dict):
                 import studio_logic
                 out.append(f"{pad}时间：" + '，'.join(filter(None, [f"{SAID[n]}{studio_logic.round_text(int(v[n]))}" if str(v.get(n) or '').isdigit() else f"{SAID[n]}{short(v[n])}" if v.get(n) else '' for n in ('from', 'to')] + [short({n: x for n, x in v.items() if n not in ('from', 'to')})])))
@@ -224,6 +234,7 @@ def told(assistant, session, name, given, limit=60):
             elif k in RULES and isinstance(v, list) and all(isinstance(x, (list, str)) for x in v):
                 out.append(f"{pad}{SAID[k]}：{rule(RULES[k], v) or '共 ' + str(len(v)) + ' 项'}")
             elif k in ('lines', 'then', 'fail_lines', 'messages') and isinstance(v, list):
+                out.extend([f'{pad}未通过时：'] if k == 'fail_lines' else [])
                 for x in v:
                     if isinstance(x, dict) and set(x) == {'replies'}:
                         walk(x, deep)
@@ -235,10 +246,20 @@ def told(assistant, session, name, given, limit=60):
             elif isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
                 for x in v:
                     head = next((n for n in ('title', 'name', 'text', 'file') if x.get(n)), None)
-                    out.append(f"{pad}{ {'events': '事件', 'options': '选项', 'replies': '回复', 'storylines': '剧情线', 'comments': '评论', 'add_comments': '添加评论', 'add': '添加短信', 'uses': '播放位置', 'items': '素材', 'beats': '配乐段落'}.get(k, '内容')}：{short(x[head]) if head else ''}")
+                    out.append(f"{pad}{ {'events': '事件', 'options': '选项', 'replies': '回复', 'storylines': '剧情线', 'comments': '评论', 'add_comments': '添加评论', 'add': '添加短信', 'uses': '播放位置', 'items': '素材'}.get(k, '内容')}：{short(x[head]) if head else ''}")
                     walk({n: y for n, y in x.items() if n != head}, deep + 1)
             else:
-                out.append(f"{pad}{SAID.get(k, '其他设置')}：{short(v)}")
+                out.append(f"{pad}{SAID.get(k, '其他设置')}：{'不自动编排' if v == 'manual' else short(v)}")
+    if name in ('suggest_staging', 'score_event'):
+        event, felt = given.get('event'), given.get('feelings') or {}
+        out = [f"事件：{'、'.join(str(title('EvtCfg', x)) for x in (event if isinstance(event, list) else [event]))}" if event else f"剧情线：{given.get('storyline')}"]
+        for b in given.get('beats') or []:
+            said = [f'{label} {short(b[k])}' for k, label in (('mood', '情绪'), ('scene', '场面'), ('strength', '强度')) if b.get(k)] + ([f"曲目 {title('AudioCfg', b['music'])}"] if b.get('music') else [])
+            out.append(f"从{line(b.get('from'), event)}起：{'，'.join(said)}")
+        out += ['情绪：'] * bool(felt) + [f'　{line(k, event)}：{short(v)}' for k, v in felt.items()]
+        if name == 'score_event':
+            return '\n'.join([*out, '替换已有的配乐' if given.get('replace') else '已有的配乐不变', *(['必须配乐'] if given.get('always') else [])])
+        return '\n'.join([*out, '补上登场、站位、表情、动作与退场，' + ('替换这些句子已有的表情' if given.get('replace') else '已有的演出不变')])
     if name == 'json_file':
         if given.get('repair'):
             return '修复 JSON 文件的格式错误，原文件先备份'
@@ -287,7 +308,8 @@ def tools(assistant, session):
     import assistant_memory
     import assistant_story
     import assistant_web
-    return out + assistant_story.tools() + assistant_memory.tools() + assistant_art.tools() + assistant_media.tools(assistant) + assistant_web.tools(session.data['link'])
+    import assistant_writer
+    return out + assistant_story.tools() + assistant_writer.tools() + assistant_memory.tools() + assistant_art.tools() + assistant_media.tools(assistant) + assistant_web.tools(session.data['link'])
 
 
 CALLS = {'open_in_editor': {'run': open_in_editor}, 'ask_user': {'run': ask_user, 'free': True}, 'view_picture': {'run': view_picture, 'free': True}, 'show_tutorial': {'run': show_tutorial, 'free': True}, 'read_errors': {'run': read_errors, 'free': True}}
@@ -297,6 +319,8 @@ def find(name):
     import assistant_art
     import assistant_media
     import assistant_memory
+    import assistant_reader
     import assistant_story
     import assistant_web
-    return next((c[name] for c in (CALLS, assistant_story.CALLS, assistant_memory.CALLS, assistant_art.CALLS, assistant_media.CALLS, assistant_web.CALLS) if name in c), None)
+    import assistant_writer
+    return next((c[name] for c in (CALLS, assistant_story.CALLS, assistant_memory.CALLS, assistant_art.CALLS, assistant_media.CALLS, assistant_web.CALLS, assistant_reader.CALLS, assistant_writer.CALLS) if name in c), None)

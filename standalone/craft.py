@@ -140,7 +140,9 @@ class Stage:
     def __init__(self, bgs, bg=0):
         self.bgs, self.bg, self.cloth, self.wear, self.roles, self.slots = bgs, bg, None, {}, {}, {}
         self.side, self.cg, self.eyes, self.blur, self.tone, self.phone, self.n = 2, None, 0, False, None, None, 0
-        self.shown = {}  # for `arrange`: {person with one picture, or None for anybody: (line, feeling)} the last time a feeling was shown
+        # What `arrange` keeps on its way: {person with one picture, or None for anybody: (line, feeling)} the last time a feeling was shown; who has spoken in this
+        # scene; {person: the line they have turned round on}; how many movements and faces the original would have had on the words so far that are not there yet.
+        self.shown, self.said, self.away, self.owed = {}, set(), {}, dict.fromkeys(('narr', 'said', 'face', 'words'), .5)
         self.dress()
 
     def key(self):
@@ -499,6 +501,12 @@ def punct(s, pre):
     return out
 
 
+def ending(x):
+    """How somebody's words are said, as far as their end tells it: “！！” shouted, or a startled “？！”."""
+    t = re.sub(r'[”"』」）)\s]+$', '', body(x))
+    return '！！' if re.search('[？?][！!]|[！!][？?]|[！!].*[！!]$', t) else {'!': '！', '?': '？', '…': '……', '~': '～'}.get(t[-1:], t[-1:] if t[-1:] in ('！', '？', '～') else '')
+
+
 def own(x):
     """The signs of somebody's own words."""
     x, out = TAG.sub('', x or ''), set()
@@ -539,6 +547,8 @@ def clauses(x, w, on, people):
 
 SEES = re.compile('(.*?(?:看见|看到|发现|听见|听到|望见|瞧见|瞥见|只见)了?)(.+)')
 KIN = '妈|爸|爷爷|奶奶|外公|外婆|哥|姐|弟|妹|姑|舅|叔|婶|伯|父|母|家人|同学|同桌|朋友|老师|们'  # “他哥哥弯下腰” is about somebody else
+BODY = '手|头(?!发)|脚(?!步)|脸|眼|目光|视线|肩|身|嘴|拳|胳膊|臂|指|背|腿|膝|额|眉|耳|鼻|下巴|动作'  # “他的手” does what he does, “他的影子” and “他的脚步声” go their own way
+THING = re.compile('(?:[一两几半]|好几|[这那](?=[^你我他她]))(?:枚|只|张|阵|条|颗|滴|辆|位|名|群|道|股|束|片|本|封|根|块|双|对|扇|盏|声|件|串|堆|排|团|缕|杯|碗|袋|盒|叠|辆|架|台|部|首|行|个(?!箭步|劲|人|激灵|踉跄|趔趄|转身|翻身))(?!不吭)')  # “一枚硬币从你肩后递了过来” is about the coin
 
 
 def doing(x, w, on, people, last=None):
@@ -550,13 +560,16 @@ def doing(x, w, on, people, last=None):
     lead = None
 
     def named(head):
-        """(who these words begin with, whether that is somebody of theirs who has no name here)"""
+        """(who these words begin with, whether that is somebody or something of theirs that has no name here, the words behind)"""
         other = re.match(f'[你他她]的?(?={KIN})', head)
-        first = next((v for v, names in called.items() if any(head[other.end() if other else 0:].startswith(n) for n in names)), None)
-        if first is None and not other and head[0] in '他她':
+        head = head[other.end():] if other else head
+        first, rest = next(((v, head[len(n):]) for v, names in called.items() for n in names if head.startswith(n)), (None, head[1:]))
+        if first is None and not other and head[:1] in ('他', '她'):
             same = [v for v in called if v and pronoun(v) == head[0]]
             first = lead if lead in same else same[0] if len(same) == 1 else last if last in same else None
-        return first, bool(other) and first is None
+        if first is not None and re.match(f'的(?!{BODY})', rest):
+            return None, True, rest
+        return first, bool(other) and first is None, rest
     for sentence in re.split(r'[。！？!?…]+', text):
         begins = True
         for c in re.split(r'[，；,;：:]+', sentence):
@@ -564,13 +577,17 @@ def doing(x, w, on, people, last=None):
             if not head:
                 continue
             seen = SEES.fullmatch(c)
-            first, other = named(head)
-            lead = first if first is not None or other or begins else lead  # “你推开窗。麻雀蹲在电线上”: a new sentence without a known name is about something else
+            first, other, _ = named(head)
+            lead = first if first is not None or other or begins or THING.match(head) else lead  # “你推开窗。麻雀蹲在电线上”: a new sentence without a known name is about something else
             begins = False
             if lead == w:
                 out.append(seen[1] if seen else c)
             if seen:
-                first, other = named(seen[2])
+                first, other, rest = named(seen[2])
+                goes_on = first == 0 and re.match('们?(?:就|才|便|时|后|立刻|连忙|赶紧|马上)', rest)
+                if first is not None and (goes_on or not rest.strip('们')):  # “他看见你就跑了过来”, “他看见你，咧了咧嘴”: it is he who goes on
+                    out += [rest] if goes_on and lead == w else []
+                    continue
                 lead = first if first is not None or other else lead
                 if first == w is not None:
                     out.append(seen[2])
@@ -692,19 +709,55 @@ def drawn():
 
 
 # ── movements ──
-MOVES = {'沉': '跳动', '晃': '摇晃', '转': '转身', '移': '移动', '竖': '上下', '泡': '气泡'}
+# What a deed looks like on the stage, the first of these that can be done where people stand: 近 goes over to the other one, 给 the same when it is done to them, 退 steps back from
+# where they look, 走 comes (近) or goes (远) by the words, 转 turns round, 看 turns to whoever is looked at, 坐 蹲 起 goes down and up again, 沉 is the little dip of somebody whose
+# hands are busy, 晃 the shake of a fright or a blow. What is only a face, a laugh among them, has none. How often there is one at all was counted (`verbs` in craft.json).
+FITS = {'转身': '转', '看向': '看', '点头': '沉', '鞠躬': '沉', '递东西': '近沉', '拿起接过': '给沉', '放下收起': '给沉', '翻看写字': '沉', '拍、戳、揉': '给沉', '挠头': '沉', '指': '沉', '举手': '沉', '挥手': '沉', '拥抱': '近沉', '拉手': '近沉', '伸手': '近沉', '搭肩': '近沉',
+        '靠近': '近沉', '走动': '走', '跑': '走', '后退': '退沉', '躲开、松开': '退沉', '挡拦': '近沉', '坐下': '坐', '蹲下': '蹲', '起身': '起沉', '低头': '沉', '抬头': '沉', '跳': '沉', '碰撞摔倒': '晃', '发抖': '晃', '吓一跳': '晃', '拍桌跺脚': '晃', '叹气': '沉', '瞪': '沉', '深呼吸': '沉', '鼓掌欢呼': '沉'}
+NEARER = re.compile('[过回进出上下]来|[向朝往到][^，。]{0,4}[你他她]|跟前|面前|身[边旁侧后]|凑|近|上前|跟[着上在]')
+BACK = re.compile('回头|回过[头身]|转[过了]?[身头]来')  # back to where the others are: who looks at them already stays as he is in 40 of 70 lines, who does not turns in 61 of 79
+NOT = re.compile('(?:没有?再?|不再?|别|未|不肯|没能)$')
 
 
-def gestures(line, w, people=None):
-    """[(share, movement, the verb, its class)]: the movements the original most often gives with the verbs of this line."""
-    side = 'said' if w in line['who'] else 'narr'
-    text = '，'.join(directions(line['x'])) if side == 'said' else '，'.join(doing(line['x'], w, line.get('on') or [w], people or NAMES()))
-    out = []
-    for name, v in data()['verbs'].items():
-        m = next((m for m in re.finditer(v['words'], text) if not re.search('(?:没有?再?|不再?|别|未|不肯|没能)$', text[max(0, m.start() - 3):m.start()])), None)
-        if m and v[side].get('n', 0) >= 12:
-            out += [(n / v[side]['n'], g, m[0], name) for g, n in v[side].items() if g in MOVES]
-    return sorted(out, reverse=True)
+def deeds(clauses, side):
+    """[(how often the original moves somebody who does nothing but this, the class of the verb, the clause)], the likeliest first. `side`: said or narr."""
+    out = {}
+    for c in clauses:
+        for name, v in data()['verbs'].items():
+            if name not in out and v[side].get('n', 0) >= 12 and any(not NOT.search(c[max(0, m.start() - 3):m.start()]) for m in re.finditer(v['words'], c)):
+                out[name] = (v[side]['any'], name, c)
+    return sorted(out.values(), reverse=True)
+
+
+def performed(w, name, clause, text, at, people):
+    """The movement for a deed of somebody on the stage, or None when there would be nothing to see. `at`: {person: (x, y, which way they look: 1 left, -1 right)}."""
+    if w not in at:
+        return None
+    (x, y, face), others = at[w], [k for k in at if k != w]
+    near = min(others, key=lambda k: abs(at[k][0] - x), default=None)
+    gap = at[near][0] - x if near is not None else 0
+    named = lambda k: k == 0 and '你' in clause or any(n in clause for n in (people.get(k) or {}).get('names') or ())
+    for g in FITS.get(name, ''):
+        g = ('近' if NEARER.search(clause) and others else '远') if g == '走' else '近' if g == '给' and (any(map(named, others)) or re.search('[^他她][他她](?!们)', clause)) else g
+        if g == '近' and abs(gap) > 400:
+            return [w, 3004, (300 if abs(gap) >= 700 else 200 if abs(gap) >= 500 else 100) * (1 if gap > 0 else -1), 0]
+        if g in '远退':
+            step = 100 * face if g == '退' else (-100 if gap > 0 else 100) if others else -200 * face  # alone they go where they look
+            if abs(x + step) <= 1000:
+                return [w, 3004, step, 0]
+        if g == '转' and not (gap and BACK.search(clause) and (1 if gap < 0 else -1) == face) and turns(text, w, {k: (v[0], v[2]) for k, v in at.items()}, people):
+            return [w, 3005, 0]
+        if g == '看' and any(named(k) and (1 if at[k][0] < x else -1) != face for k in others):
+            return [w, 3005, 0]
+        if g in '坐蹲' and y >= 0:
+            return [w, 3008, -100 if g == '坐' else -150, 0]
+        if g == '起' and y < 0:
+            return [w, 3008, -y, 0]
+        if g == '沉':
+            return [w, 3001, 1, 0, 5 if name in ('鞠躬', '跳') else 0]
+        if g == '晃':
+            return [w, 3002, .4, 0]
+    return None
 
 
 # ── who is there ──
@@ -716,9 +769,9 @@ GONE = r'(?:离开了|走了出去|走远|跑远|跑开了|跑了出去|离去|�
 LEFT = re.compile('|'.join((GONE, '(?<![带拉拿叫赶])(?:走|跑|溜|离开|撤|闪|滚|散)了$', '(?:走|跑|冲|溜|钻)?出了?(?:家|房|院|店|后|前|大)?门(?:去|外)?了?$|[走跑冲溜钻赶奔]了?出去$|出去了$', '(?:回|进)了?(?:自己的?|[他她]的?)?(?:房间?|里?屋里?|卧室|厨房|书房|洗手间|厕所|浴室|后厨|办公室)里?去?了?$',
                             '告辞|告别|道别|挥手再见', '被[^，。]{0,8}[拉拖拽带叫喊架扶接](?:走|出去|进|回)', '转身[^，。]{0,6}[走跑离进出上下回]', '[走跑冲溜滑骑飘踱晃挪逃][^，。]{0,3}[开远掉](?:了|$)', '[走跑冲溜钻奔追挤滑骑踱晃挪逃]了?出(?:去|了|[^，。来]{1,6}$)',
                             '(?<![憋收缩咽吞塞放推送退抽拿])回(?:家|宿舍|教室|座位|班里|班上|学校|老家)?去了$|回(?:了|到)?(?:教室|座位)[里上]?$|[走跑冲溜赶奔][^，。]{0,6}去了$',
-                            '一溜烟|扬长|逃之夭夭|落荒', '离开(?!了?你)', '[上进]了?[^，。你]{0,4}(?:车|船|巴士|校门)了?$')))
+                            '一溜烟|扬长|逃之夭夭|落荒', '往外[走跑冲]', '离开(?!了?你)', '[上进]了?[^，。你]{0,4}(?:车|船|巴士|校门)了?$')))
 PARTED = re.compile('(?:[客来]人|亲戚|[他她]们|大家|众人|人群|其他人|别人|家长|同学们?|[两三四五几]人|俩)[^，。]{0,6}(?:走后|走了|离开|散去|散了|告辞|回去了|走光|走远)|送走了?')  # somebody has gone, and it does not say who
-WALKS = re.compile('走|跑|冲|赶|奔')
+WALKS = re.compile('走(?!廊|神|运|红|漏|私|调|样|眼|失)|跑|冲(?!动)|赶|奔')
 GROUP = re.compile(r'你们|大家|同学们|一行人|众人|三人|两人|俩|一起|全班|一家')
 FOUND = '找到|遇见|遇到|碰见|碰到|撞见|偶遇'  # nobody stands there before they are found. With 看见 and 发现, of 136 who had not spoken yet 105 come in on that line
 FAMILY, TABLE = (1, 5, 338), re.compile('饭|餐桌|桌上|围坐|吃|夹菜|端上|电视|沙发')  # whoever sits at home is there from the beginning
@@ -752,6 +805,8 @@ def scene(lines, names, *, carried=(), main=None, opening=False, lover=False):
         p = 1 if n == 0 or close and w in pair else 1 / (1 + math.exp(-sum(a * b for a, b in zip(data()['present'], f))))
         calls = names.get(w, ()) if w else ('你',)
         told = [i for i in range(1, n) if lines[i]['who'] in ([-1], []) and any(x in lines[i]['x'] for x in calls)]
+        if w and lines[n].get('chosen') and not any(x in l['x'] for l in lines[:n] for x in calls):  # known to one answer only: 53 of 75 come behind the question
+            p = min(p, .4)
         met = next((i for i in told if w and p < 1 and any(re.search(f'(?:{FOUND}|看见|发现)了?[^，。]{{0,8}}{re.escape(x)}', lines[i]['x']) for x in calls)), None)
         if p >= .5 and met is None:
             first.append((w, p))
@@ -839,7 +894,7 @@ CLOSE = re.compile('并排|并肩|紧挨|挨着|依偎|搂住|抱住|拥抱|十�
 LEAVING = re.compile('^(?:（[^）]*）)?(?:好[，。！]?)?(?:那)?(?:我们|咱们|咱|快)?走(?:吧|啦|咯|，|！|。)|我送你(?:回|到|去)|跟我(?:来|走)|^出发')  # said before people go somewhere: of 186 such scenes that went on, 112 had another picture within three lines
 UNREAL = re.compile('想|要是|如果|仿佛|好像|似的|没有|没能|不能|不敢|恨不得|打算|准备|差点|正要')
 OFF = re.compile('(?:扎进|冲进|钻进|跑进|消失在)了?[^，。]{0,3}(?:雨|夜色|人群|人流|黑暗)|跑开了|跑远了|夺门而出|落荒而逃|(?:转身|扭头|拔腿|撒腿|头也不回地?)[就便]?(?:跑|走|离开|跑开|走开|离去)了?$')
-LOW = re.compile('蹲[在着坐下]|缩[在成着]|蜷|抱着膝盖|抱膝|抱住膝盖|埋[在进到]了?膝|瘫坐|跌坐|靠着墙坐|坐在(?:地上|台阶|石阶|墙[角边根]|草地|沙滩|路边|楼梯|石头|花坛)(?!.{0,2}[椅沙])')
+LOW = re.compile('蹲[在着坐下]|(?:缩|蜷)缩?[在成进][^，。]{0,4}(?:角落?|一团|墙[角根边]?|地上|底下|下面)|抱着膝盖|抱膝|抱住膝盖|埋[在进到]了?膝|瘫坐|跌坐|靠着墙坐|坐在(?:地上|台阶|石阶|墙[角边根]|草地|沙滩|路边|楼梯|石头|花坛)(?!.{0,2}[椅沙])')  # “缩着脖子” walks on: of 72 lines with 缩 the original puts somebody down on 5
 MEANT = re.compile('[你他她]|^(?:一个人|整个人|[^，]{0,5}[地着]|[就便又也还都正直]|慢慢|默默|直接|顺势|干脆|赶紧|连忙|立刻|立即|只好|索性|重新|再次|缓缓|轻轻|随手|一屁股|两腿|双腿|身子|腿一软|[往在把跟][^，]{1,8})*$')  # nobody else's name before the verb
 LOOKS = re.compile('看|望|瞪|盯|瞥|瞄|瞧|对视|凝视')
 OTHERS = re.compile('你们|两人|俩|彼此|互相')
@@ -878,7 +933,7 @@ def low(text, on, people):
             continue
         pronoun = next(iter(re.findall(f'([他她])(?!的?(?:{KIN}))', c[:m.start()])), '')
         them = [k for k in on if k and pronoun and (people.get(k) or {}).get('gender') in ({'她': 2, '他': 1}[pronoun], None)]
-        behind = re.match('[^，]{0,6}的', c[m.end():])
+        behind = re.match('[^，]{0,14}的', c[m.end():])
         who = last(c[m.end():], [k for k in on if k]) if behind else last(c[:m.start()], on)
         if who is None or pronoun and not who:
             who = last(whole[:whole.find(c)], them) or (them[0] if len(them) == 1 else None) if pronoun else theirs.get(c) if not behind and MEANT.search(c[:m.start()]) else None
@@ -913,8 +968,48 @@ def leavers(text, some, people, last=None):
     for w in some:
         for c in doing(text or '', w, [0, *some], people, last) if w else ():
             if LEFT.search(c) and not UNREAL.search(c) and not re.search('你们|[将把送接请叫]你|[跟和陪拉带拽拖扯]着?你|一起|一同|有人|若|^[让叫请等]|目送|不肯|不走', c):
-                out += [w, *[v for v in some if v not in (0, w) and any(re.search(f'[带拉领扶牵拽抱背推和跟同][着上起了]?{re.escape(n)}', c) for n in (people.get(v) or {}).get('names') or ())]]
+                out += [w, *[v for v in some if v not in (0, w) and any(re.search(f'[带拉领扶牵拽拎抱背推和跟同][着上起了]?(?:[^，。]{{0,5}}的)?{re.escape(n)}', text) for n in (people.get(v) or {}).get('names') or ())]]
     return list(dict.fromkeys(out))
+
+
+GOING = re.compile('离开(?!了?你)|离去|走[出远开]|走进了?[^，。]{0,4}(?:雨|雾|夜|人群|黑暗|暮色)|[走跑奔冲]向[^，。你他她]{0,6}(?:口|门|楼|家|车|站|船|校|教室|宿舍|操场|远处)|走了出去|往外[走跑冲]|(?:出了?[^，。]{0,3}门|[上下]了?楼|回了?家)(?![时的前后里口梯道])|(?<![憋收缩咽吞塞放推送退抽拿坐躺])回去|[往向朝][^，。]{1,9}(?:走(?!廊)|[跑去赶奔冲])|奔去|赶去|赶往|跑去|走去|逃[离出走跑]|出发|动身|启程|踏上|告别|道别|分别|分开|分头|散去|散开|跟上|跟着[^，。]{0,8}[走离出去]|冲[出下]|跑[出开掉下远]|溜[走出了]|撤|拐[进出]|回到?了?(?:家|宿舍|教室|座位)|放学回|上了?车|骑上?车')
+QUIETLY = re.compile('回[^，。]{0,4}去了|告辞|[道告]别')  # that somebody has gone, not how they walk off
+ALL_OF_THEM = re.compile('你们|两人|俩|一行人|众人|大家|三人|(?:一起|一同|结伴)')
+
+
+def goers(text, on, people, last=None):
+    """Whoever goes in the narration a scene ends with, the protagonist too, and those they take along. Where the words say it the original sends off half of
+    them on that very line, five of six sliding out, though the new background would clear the stage by itself."""
+    out = {w for w in on for c in doing(text or '', w, on, people, last) if GOING.search(c) and not UNREAL.search(c)}
+    for c in re.split('[，。；！？…]+', body(text)):
+        if GOING.search(c) and not UNREAL.search(c):
+            out |= set(on) if ALL_OF_THEM.search(c) else {v for v in on if v and out and any(re.search(f'[带拉领扶牵拽拎抱背推和跟同送][着上起了]?(?:[^，。]{{0,5}}的)?{re.escape(n)}', body(text)) for n in (people.get(v) or {}).get('names') or ())}
+    led = re.search('[带拉领扶牵拽背搀][着上起了到]?([他她])|把([他她])(?:的[^，。]{1,4})?[^，。]{0,2}[架扶背抱搀拉带]', text or '')  # “你把他的胳膊架到肩上，往教学楼走”: both go
+    out |= {v for v in on if led and v and 0 in out and (led[1] or led[2]) == ('她' if (people.get(v) or {}).get('gender') == 2 else '他')} if len(on) == 2 else set()
+    return [w for w in on if w in out]
+
+
+COMING = re.compile('(?:走(?!廊)|[跑冲赶奔追跟凑围迎踱迈挤钻闯窜溜闪拐绕穿骑爬滑飞扑跳])[^，。]{0,4}[来到进入回向往上下出过去]|来到|回到|回了|到了|进了|[进出过回上下]来|赶到|出现|现身|推门|推开|敲[门开]|探出|钻|闯|走(?!廊|神|运|红|漏|私|调|样|眼|失)|跑|冲(?!动)|赶|奔|追|跟[上着在]|带着|领着|拉着|拽|出门|出发|上学|到校|回家|离开|登|踏|迎|凑')
+STAYING = re.compile('坐|站|躺|睡|趴|靠[在着]|蹲|等[着在了]|守|[托支枕]着|撑着(?!伞)|早就|早已|已经|倚|待在|留在|剩|醒|排队|[做写看忙]着|正在|正[^好要巧确常式眼面门中]')
+
+
+def strolls(w, line, place, company, people):
+    """Whether somebody slides in from the side or is simply there. Of the entrances of the original 59 in 100 slide, in the first line of a scene as well, and which ones is
+    more the habit of whoever staged the chapter than a matter of the words. Here the words decide, and come to the same share: whoever is told to come slides, whoever sits,
+    stands or waits does not, and whoever is not told of comes to them (59 of 91); two who go on in another `place` come there together, somebody alone is there. None where the
+    words leave it open. `place`: event | scene | same (a scene where the last one was) | mid."""
+    if line['who'] != [-1]:
+        return (w in line['who'] or w == 0) and (place == 'scene' or place == 'mid' and w in drawn()) or None
+    told = {v: '，'.join(c for c in doing(line['x'], v, line['on'], people) if not UNREAL.search(c) and not re.search('没[来去到走进出回]|不[在来去走]', c)) for v in {w, *line['on']}}
+    stays, about = {v: x for v, x in told.items() if STAYING.search(x) and not COMING.search(x)}, told[w]
+    if COMING.search(about):
+        return True
+    beside = lambda c: ALL_OF_THEM.search(c) or any(n in c for n in (['你'] if w == 0 else (people.get(w) or {}).get('names') or ()))
+    if any(v == w or beside(x) for v, x in stays.items()) or any(ALL_OF_THEM.search(c) and STAYING.search(c) and not COMING.search(c) for c in re.split('[，。；！？!?…]+', body(line['x']))):
+        return False
+    if place in ('event', 'scene'):
+        return bool(stays) or (bool(about) if place == 'event' else company > 1 and (bool(about) or not STAYING.search(body(line['x'])))) or None
+    return place == 'mid' and not re.search(f'{FOUND}|看见|看到|发现|只见', line['x'])
 
 
 def doer(text, pattern, some, people):
@@ -923,43 +1018,57 @@ def doer(text, pattern, some, people):
 
 
 # ── staging for lines that have none ──
-WRITES, SPOKEN, DESCRIBED = .55, .5, .42  # how sure a face has to be to be written without being asked for; how likely the change, on the person's own line and in narration
+WRITES, SPOKEN = .55, .5                  # how sure a face has to be to be written without being asked for, and how likely the change on the person's own line
+HINTS, GUESSED = .7, .6                   # how sure it has to be where faces are put as often as the original has them; for words a writer has given no feeling at all six of ten are enough
 ASKS = .33                                # from here on the original changes the face often enough to ask which feeling it is
 BUBBLES = {'高兴': 64, '微笑': 30, '惊讶': 43, '认真': 23, '担心': 96, '难过': 45, '害羞': 37, '生气': 50, '得意': 61, '尴尬': 93}  # the little picture over somebody who has no faces
 OVER = {2: 50, 3: 45, 4: 37, 7: 16, 8: 43, 9: 61, 10: 30, 11: 102, 12: 96, 13: 39, 14: 45, 15: 49, 16: 93, 17: 58, 18: 28, 19: 59, 20: 41}  # the same by the number of a face somebody has been given who has none
 QUIET_FOR = 4                             # lines before the same person with one picture shows a feeling again: the original does it on one line in ten
 
 
-def onward(t, talks, options, girl, bg, bgs, most=300):
-    """The lines from here to the next change of the background, always by the first way on."""
-    out, seen = [], set()
-    while t and str(t) in talks and t not in seen and len(out) < most:
+def onward(t, talks, options, girl, bg, bgs, most=300, every=False):
+    """The lines from here to the next change of the background, always by the first way on, or on `every` way. `chosen`: it stands behind a question."""
+    out, seen, todo = [], set(), [(t, bg, False)]
+    while todo and len(out) < most:
+        t, bg, chosen = todo.pop()
+        if not t or str(t) not in talks or t in seen:
+            continue
         seen.add(t)
         row = talks[str(t)]
-        new = int(num(row.get('bg')))
-        if out and words(row) and (new == -1 or new > 0 and new != bg and new in bgs):
-            break
-        bg = new if new > 0 else bg
+        if out and _new_scene(row, bg, bgs):
+            continue
+        bg = int(num(row.get('bg'))) if num(row.get('bg')) > 0 else bg
         if words(row):
             says = ints(row.get('roleIds'))
-            out.append({'t': t, 'who': [w for w in says if w >= 0] or [-1], 'x': str(row.get('content') or ''), 'acts': acts(row)})
-        after = follow(row, options, girl)
-        t = after[0][0] if after else None
+            out.append({'t': t, 'who': [w for w in says if w >= 0] or [-1], 'x': str(row.get('content') or ''), 'acts': acts(row), 'chosen': chosen})
+        chosen = chosen or len(ints(row.get('option'))) > 1
+        todo += [(x, bg, chosen) for x, _ in reversed(follow(row, options, girl)[:None if every else 1])]
     return out
 
 
-def arrange(starts, talks, options, bgs, *, people, main=None, lover=False, stage='', sex=None, feelings=None, pick=None, hints=None, least=0):
+def _new_scene(row, bg, bgs):
+    new = int(num((row or {}).get('bg')))
+    return bool(words(row)) and (new == -1 or new > 0 and new != bg and new in bgs)
+
+
+def arrange(starts, talks, options, bgs, *, people, main=None, lover=False, stage='', sex=None, feelings=None, pick=None, hints=None, least=0, fresh=(), plain=False):
     """{line: {'enter': [(person, side, slides in)], 'turn': […], 'face': {person: (number, how sure)}, 'move': [[person, code, …]],
     'leave': [(person, side or None, turns first)], 'ask': {person: (how likely a change is, [(number, how sure)…])}, 'mild': the same where
-    it is less likely, and 'call' or 'hang' where somebody telephones} for every line on every way.
+    it is less likely, 'come', 'off' and 'drop' for what stands on the line already (see `fresh`), and 'call' or 'hang' where somebody telephones}
+    for every line on every way.
 
     `people` {number: {'names', 'gender'}} are those the text may name; `feelings` {line: {person: feeling}} what the caller knows
     of the story; `pick`(person, feeling) finds the number for people the original does not know. `hints` are the numbers of faces written for
     people with one picture, of which only the strongest are shown as bubbles and shakes. Movements a line already has stay, and a scene somebody has been brought
-    into by hand keeps its entrances. `least`: on how many lines of a hundred somebody should move, see `enliven`."""
+    into by hand keeps its entrances. `least`: on how many lines of a hundred somebody should move, see `enliven`. `fresh`: lines a script has just been written
+    with, which says who comes and goes but not how, and may name the same feeling again and again: there entrances and exits get their manner, and a face that
+    changes nothing is taken off. `plain`: nobody slides in."""
     names, out, feelings, hints = {w: [n for n in p['names'] if len(n) > 1] for w, p in people.items()}, {}, feelings or {}, hints or {}
     cast = {w for r in talks.values() for w in ints(r.get('roleIds')) if w > 0} | {int(a[0]) for r in talks.values() for a in acts(r) if a[0] > 0}
     girls = [sex] if sex is not None else [0, 1] if len(starts) > 1 or any(len(ints(r.get(f))) > 1 for r in talks.values() for f in ('nextTalk', 'nextTalk2')) else [0]
+    # Whoever has been given faces with their own words has a writer who looks after that: a line of theirs without one leaves them as they were.
+    told = {w for t in fresh for w in ints((talks.get(str(t)) or {}).get('roleIds')) if w >= 0 and any(int(a[0]) == w and int(a[1]) == 3000 for a in acts(talks[str(t)]))}
+    known = {'people': people, 'names': names, 'cast': cast, 'lover': lover, 'stage': stage, 'pick': pick, 'fresh': fresh, 'plain': plain, 'told': told}
     for girl in girls:
         todo, been = [(starts[1] if girl and len(starts) > 1 else starts[0], Stage(bgs), None, {})], set()
         while todo:
@@ -968,19 +1077,30 @@ def arrange(starts, talks, options, bgs, *, people, main=None, lover=False, stag
                 been.add(t)
                 row = talks[str(t)]
                 if words(row):
-                    if t not in out:
-                        if prev is None or st.cuts(row) in ('new', 'same', 'first'):
+                    if prev is None or st.cuts(row) in ('new', 'same', 'first'):
+                        st.said = set()
+                        if t not in out:
                             way = onward(t, talks, options, girl, st.bg, bgs)
                             plan = {} if any(int(a[1]) in ENTER for l in way for a in l['acts']) else _comes(way, names, st, main, prev is None, lover)
-                        after = follow(row, options, girl)
-                        out[t] = _dress(t, row, st, plan, prev, talks.get(str(after[0][0])) if len(after) == 1 else None, onward(t, talks, options, girl, st.bg, bgs, 5), people, names, cast, lover, stage, girl, feelings.get(t) or {}, pick, hints.get(t) or {})
-                    row = {**row, 'roles': [*raw(out[t]), *acts(row)], **_rings(out[t], row)}
+                    if t not in out:
+                        after, bg = [(x, talks.get(str(x))) for x, _ in follow(row, options, girl)], int(num(row.get('bg'))) if num(row.get('bg')) > 0 else st.bg
+                        out[t] = _dress(t, row, st, plan, prev, after[0] if len(after) == 1 else None, onward(t, talks, options, girl, st.bg, bgs, 5), known, girl, feelings.get(t) or {}, hints.get(t) or {},
+                                        ends=bool(after) and all(r is not None and _new_scene(r, bg, bgs) for _, r in after), rest=lambda: onward(t, talks, options, girl, st.bg, bgs, every=True)[1:])
+                    row = {**row, 'roles': merged(out[t], acts(row)), **_rings(out[t], row)}
                 st.step(row)
+                st.away.update({w: st.n for w, r in st.roles.items() if r.turned and t in out and (t in fresh or any(m[:2] == [w, 3005] for m in out[t]['move']))})
+                st.said |= {w for w in ints(row.get('roleIds')) if w > 0} if words(row) else set()
                 prev = row if words(row) else prev
                 after = follow(row, options, girl)
                 todo += [(x, st.copy(), prev, plan) for x, _ in after[1:]]
                 t = after[0][0] if after else None
     enliven(out, talks, least)
+    open_ = [(w, t) for t, add in out.items() for w in add.pop('open')]
+    if len(out) >= 20 and open_ and not any(int(a[1]) in (1001, 2001) for t, add in out.items() for a in merged(add, acts(talks[str(t)]))):
+        # Of 776 stories of the original with twenty lines and more thirteen have nobody sliding in or out; in 742 of 806 the protagonist is among those who come.
+        w, t = next((x for x in open_ if x[0] == 0), open_[0])
+        out[t]['enter'] = [(k, side, slid or k == w) for k, side, slid in out[t]['enter']]
+        out[t]['come'] |= {w} - {k for k, *_ in out[t]['enter']}
     return out
 
 
@@ -988,7 +1108,7 @@ def enliven(out, talks, least):
     """Movements for a story that would stand still: where the original moves people least, it is on `least` lines of a hundred. They go to the
     lines whose verbs move somebody most often, never to two lines in a row."""
     order = list(out)
-    moves = {n for n, t in enumerate(order) if out[t]['move'] or any(int(a[1]) in SORTS['动作'] for a in acts(talks[str(t)]))}
+    moves = {n for n, t in enumerate(order) if any(int(a[1]) in SORTS['动作'] for a in merged(out[t], acts(talks[str(t)])))}
     want = max(len(order) > 4, round(len(order) * least / 100)) - len(moves) if least else 0
     for share, n, move in sorted(((s, n, m) for n, t in enumerate(order) for s, m in out[t].pop('might', ())), key=lambda x: (-x[0], x[1])):
         if want > 0 and not {n - 1, n, n + 1} & moves:
@@ -1001,7 +1121,7 @@ PHONE = re.compile('电话那头|电话那边|那头传来|接起(?:了)?(?:电�
 
 
 def _comes(way, names, st, main, opening, lover):
-    """{line: [(person, side, slides in)]} of a scene. Whoever is only heard on the telephone does not come: {0: {who}} names them, the
+    """{line: [(person, side)]} of a scene. Whoever is only heard on the telephone does not come: {0: {who}} names them, the
     line where the call begins has a 'call', the narration after their last words a 'hang'."""
     out = {}
     begins = next((i for i, l in enumerate(way[:4]) if l['who'] == [-1] and PHONE.search(l['x'])), None)
@@ -1016,8 +1136,7 @@ def _comes(way, names, st, main, opening, lover):
             way = [{**l, 'who': [w for w in l['who'] if w != other] or [-1]} for l in way]
     for i, w, side, _ in scene(way, names, carried=set(st.roles), main=main, opening=opening, lover=lover):
         side = 1 if side == 3 and begins is not None and 0 in out else side  # the other half of the screen belongs to the caller
-        walks = i > 0 and way[i]['who'] == [-1] and bool(WALKS.search(way[i]['x']))
-        out.setdefault(way[i]['t'], []).append((w, side, walks))
+        out.setdefault(way[i]['t'], []).append((w, side))
     return out
 
 
@@ -1028,55 +1147,86 @@ def _rings(add, row):
     return {'screenEffect': [4008]} if add.get('hang') else {}
 
 
-def _dress(t, row, st, plan, prev, after, way, people, names, cast, lover, stage, girl, felt, pick, hints=()):
-    """What one line gets, given the stage before it."""
+def _dress(t, row, st, plan, prev, after, way, known, girl, felt, hints=(), ends=False, rest=lambda: ()):
+    """What one line gets, given the stage before it. `after`: (number, row) of the line behind it where there is only one; `way`: the next few lines;
+    `ends`: another scene begins behind it; `rest`(): all that can still be said in this one. `known` holds what is the same for every line."""
+    people, names, cast, pick, stage, fresh = (known[k] for k in ('people', 'names', 'cast', 'pick', 'stage', 'fresh'))
     text, says, mine = words(row), ints(row.get('roleIds')), acts(row)
-    add, cut = {'enter': [], 'turn': [], 'face': {}, 'move': [], 'leave': [], 'ask': {}, 'mild': {}}, st.cuts(row)
+    add, cut = {'enter': [], 'turn': [], 'face': {}, 'move': [], 'leave': [], 'ask': {}, 'mild': {}, 'might': [], 'come': {}, 'off': {}, 'drop': []}, st.cuts(row)
     add.update({k: plan[k, t] for k in ('call', 'hang') if (k, t) in plan and not row.get('screenEffect')})
-    far = plan.get(0, ())
+    far, narr, bring = plan.get(0, ()), says in ([-1], []), {**NAMES(), **people}
     there = {} if cut in ('new', 'same', 'first') else {w: r.axis for w, r in st.roles.items() if r.axis > 0}
     called = (st.phone is not None or int(num((row.get('screenEffect') or [0])[0])) == 4007) and not far
+    has = lambda w, *codes: any(int(a[0]) == w and int(a[1]) in codes for a in mine)
     enters = {int(a[0]) for a in mine if int(a[1]) in ENTER}
     # ── who comes ──
     wanted = [e for e in plan.get(t, ()) if e[0] not in there]
     if not called:
-        wanted += [(w, None, False) for w in says if w >= 0 and w not in there and w not in far and w not in [e[0] for e in wanted]]
-        w = doer(text, CAME, [*cast, 0], people) if says in ([-1], []) else None
+        wanted += [(w, None) for w in says if w >= 0 and w not in there and w not in far and w not in [e[0] for e in wanted]]
+        w = doer(text, CAME, [*cast, 0], people) if narr else None
         if w and w not in there and w not in far and w not in [e[0] for e in wanted]:
-            wanted.append((w, None, bool(WALKS.search(text))))
-    for w, side, slides in wanted:
+            wanted.append((w, None))
+    new = {}
+    for w, side in wanted:
         if w in enters or called:
             continue
-        taken = {**there, **{a: s for a, s, _ in add['enter']}}
-        side = side or empty(taken)
-        if len(add['enter']) == 0 and there and side in there.values():
-            side = empty(taken)
-        add['enter'].append((w, side, slides))
-    new = {w: s for w, s, _ in add['enter']}
+        side = side or empty({**there, **new})
+        new[w] = empty({**there, **new}) if not new and there and side in there.values() else side
     everybody = {**there, **new, **{int(a[0]): int(a[3]) for a in mine if int(a[1]) in ENTER and len(a) > 3}}
-    turned = {int(a[0]) for a in mine if int(a[1]) in (3005, 3007)}
-    for w, side in new.items():  # whoever stands leftmost looks at the others
-        if side != 2 and w not in turned and (side == 1 or all(HOME[s] > 0 or v in new and v != w and list(new).index(v) > list(new).index(w) for v, s in everybody.items() if v != w) and len(everybody) > 1):
-            add['turn'].append(w)
-    # ── who goes ──
-    if says in ([-1], []):
-        before_ = next((w for w in ints((prev or {}).get('roleIds')) if w > 0), None)
-        gone = leavers(text, [w for w in everybody if w], people, before_) or [0] * (0 in there and len(there) > 1 and off(text, list(there), people))
-        over = not ints(row.get('nextTalk')) and not ints(row.get('nextTalk2')) and all(o in CLOSING for o in ints(row.get('option')))  # of those who go away with the last words, seven of ten are seen to go
-        for w in [w for w in gone if (len(way) > 1 or over) and not any(int(a[0]) == w and int(a[1]) in LEAVE for a in mine) and not any(w in l['who'] for l in way[1:4])]:
-            side, r = (everybody[w] if everybody[w] != 3 else 2) if WALKS.search(text) or not w or '转身' in text else None, st.roles.get(w)
-            add['leave'].append((w, side, bool(side) and (r.face if r else 1) == (1 if side == 2 else -1)))  # nobody walks off backwards
-    # ── faces ──
     line = {'who': [w for w in says if w >= 0] or [-1], 'x': str(row.get('content') or ''), 'on': list(everybody)}
+    bg = int(num(row.get('bg')))
+    place = 'event' if prev is None else 'mid' if cut not in ('new', 'same', 'first') else 'same' if cut == 'same' or bg // 10 == st.bg // 10 > 20000 else 'scene'
+    written = [int(a[0]) for a in mine if t in fresh and int(a[1]) == 1002 and len(a) == 5 and a[3] in HOME and not a[4] and int(a[0]) not in there]
+    slides = {w: False if known['plain'] or called or far else strolls(w, line, place, len({*new, *enters} - {*there}), bring) for w in [*new, *written]}
+    add['enter'] = [(w, side, bool(slides[w])) for w, side in new.items()]
+    add['come'] = {w for w in written if slides[w]}
+    add['open'] = [w for w in slides if slides[w] is None]
+    if new or enters and t in fresh:
+        _faced(add, st, row, mine, {*new, *(enters if t in fresh else ())}, there)
+    # ── who goes ──
+    before_ = next((w for w in ints((prev or {}).get('roleIds')) if w > 0), None)
+    over = not ints(row.get('nextTalk')) and not ints(row.get('nextTalk2')) and all(o in CLOSING for o in ints(row.get('option')))  # of those who go away with the last words, seven of ten are seen to go
+    if narr and not called:
+        gone = leavers(text, [w for w in everybody if w], people, before_) or [0] * (0 in there and len(there) > 1 and off(text, list(there), people))
+        gone = [w for w in gone if (len(way) > 1 or over or ends) and not any(w in l['who'] for l in way[1:4])]
+        gone += [w for w in (goers(text, list(there), bring, before_) if ends or over else ()) if w not in gone]
+        add['leave'] += [(w, *_way_out(w, gone, st, text, ends or not QUIETLY.search(text))) for w in gone if not has(w, *LEAVE)]
+    if not called and len(there) > 2:  # whoever has nothing more to do in a long scene does not stand about: in the original two of three are gone, most of them within two lines
+        idle = [w for w in there if w > 0 and w in st.said and w not in says and not has(w, *LEAVE) and w not in [k for k, *_ in add['leave']] and not any(n in text for n in names.get(w, ()))]
+        if idle and (narr or not any(l['who'] == [-1] for l in way[1:4])) and len(still_to_come := rest()) > 7:
+            add['leave'] += [(w, None, False) for w in idle if not any(w in l['who'] or any(int(a[0]) == w for a in l['acts']) or l['who'] == [-1] and any(n in l['x'] for n in names.get(w, ())) for l in still_to_come)]
+    for w in [int(a[0]) for a in mine if t in fresh and int(a[1]) == 2002 and len(a) < 4]:
+        if w not in there and w not in enters or any(w in l['who'] for l in way[1:3]):  # gone before that, or sent off and speaking again at once: they only turned to go
+            add['off'][w] = None
+            continue
+        about = '，'.join(doing(line['x'], w, line['on'], bring, before_)) if narr else line['x'] if w in line['who'] else ''
+        if w in line['who'] or ends and about or GOING.search(about) or WALKS.search(about):
+            add['off'][w] = _way_out(w, [w], st, text, True)
+    # ── faces ──
     back = lambda r: {'who': [w for w in ints(r.get('roleIds')) if w >= 0] or [-1], 'x': str(r.get('content') or '')} if r and words(r) else None
-    set_ = {int(a[0]) for a in mine if int(a[1]) == 3000}
-    bring = {**NAMES(), **people}
-    shows = lambda w: any(int(a[0]) == w and int(a[1]) in (3001, 3002, 3009) for a in mine)  # what is felt is to be seen already
-    for w in dict.fromkeys([*line['who'], *felt, *[w for w in everybody if line['who'] == [-1] and clauses(line['x'], w, line['on'], bring)]]):
-        if w < 0 or w in set_ or w not in everybody and w not in enters and w not in far:
+    onward_ = after[1] if after else None
+    shows = lambda w: has(w, 3001, 3002, 3009)  # what is felt is to be seen already
+    does = {w: doing(line['x'], w, line['on'], bring, before_) for w in everybody} if narr else {}
+    soon = {}  # “他低下头。” and then his sad words: of the faces words like those bring the original puts six of ten on the narration before them
+    if narr and after and after[0] in fresh and onward_ and not _new_scene(onward_, bg if bg > 0 else st.bg, st.bgs):
+        soon = {int(a[0]): int(num(a[2])) for a in acts(onward_) if int(a[1]) == 3000 and len(a) > 2 and int(a[0]) in ints(onward_.get('roleIds')) and int(a[0]) in everybody}
+    due = lambda kind, p: p >= .5 or st.owed[kind] >= 1 - p  # as many as the original has on such words, on the lines that ask for it most
+    hoped, shown, kind = 0, any(int(a[1]) == 3000 for a in mine), 'face' if narr else 'words'
+    for w in dict.fromkeys([*line['who'], *felt, *[w for w in everybody if narr and clauses(line['x'], w, line['on'], bring)]]):
+        if w < 0 or w not in everybody and w not in enters and w not in far:
             continue
         role = st.roles.get(w) if w in there else None
-        now, age = (same_face(w, stage, girl).get(role.pose, role.pose), st.n + 1 - role.since) if role else (0, 0)
+        same = same_face(w, stage, girl)
+        now, age = (same.get(role.pose, role.pose), st.n + 1 - role.since) if role else (0, 0)
+        if has(w, 3000):
+            n = next(int(num(a[2])) if len(a) > 2 else 0 for a in mine if int(a[0]) == w and int(a[1]) == 3000)
+            if t in fresh and same.get(n, 0 if same else n) == now:  # the same feeling named once more
+                add['drop'].append(w)
+            continue
+        if w in soon:
+            if does.get(w) and same.get(soon[w], 0 if same else soon[w]) != now:
+                add['face'][w], shown = (soon[w], 1), True
+            continue
         key, looks = None, now  # somebody the mod has made up, with faces of their own: the protagonist's habits stand in
         if faces(w, stage, girl) is None and pick and any(pick(w, f) for f in FEELINGS):
             key = '0f-1' if (people.get(w) or {}).get('gender') == 2 else '0m-1'
@@ -1088,30 +1238,35 @@ def _dress(t, row, st, plan, prev, after, way, people, names, cast, lover, stage
                     add['move'].append(sign)
                     st.shown[w] = st.shown[None] = (st.n + 1, felt[w])
             elif n != now:
-                add['face'][w] = (n, 1)
+                add['face'][w], shown = (n, 1), True
             continue
-        guess = likely(line, w, stage=stage, sex=girl, lover=lover, prev=back(prev), after=back(after), now=looks, age=age, fresh=w in new, people=bring, key=key)
+        guess = likely(line, w, stage=stage, sex=girl, lover=known['lover'], prev=back(prev), after=back(onward_), now=looks, age=age, fresh=w in new or w in enters and not role, people=bring, key=key)
         if not guess or not guess['faces']:
             continue
-        bar = SPOKEN if w in line['who'] else DESCRIBED
         n, sure = guess['faces'][0]
         if key and (n := pick(w, MEANS.get(n, '平静'))) in (None, now):
             continue
         calm = not re.search('[！!？?]', line['x']) and MEANS.get(looks) not in found(body(line['x']) + '，'.join(directions(line['x'])))
+        free = narr or w not in known['told'] or directions(line['x'])
+        if free:
+            hoped = 1 - (1 - hoped) * (1 - guess['change'] * (1 if narr else GUESSED))
+        ripe = free and (st.owed[kind] + hoped >= 1 - guess['change'] and sure >= HINTS or not narr and guess['change'] >= SPOKEN and sure >= WRITES)
         if now and calm and age >= 2 and (guess['back'] >= .5 and guess['change'] >= .3 or looks in (1, 8) and age >= 5 and w in line['who']):
             add['face'][w] = (0, max(guess['back'], .5))
-        elif guess['change'] >= bar and sure >= WRITES:
+        elif ripe and not shown:
             add['face'][w] = (n, sure)
-        elif not (now and (age < 3 or not calm)) and (guess['change'] >= ASKS / 3 and w in line['who'] or guess['change'] >= bar):
+        elif not (now and (age < 3 or not calm)) and (guess['change'] >= ASKS / 3 and w in line['who'] or guess['change'] >= ASKS + .1):
             add['ask' if guess['change'] >= ASKS else 'mild'][w] = (guess['change'], guess['faces'])
+        shown = shown or w in add['face']
+    st.owed[kind] = max(-1, min(1.5, st.owed[kind] + hoped - bool(shown)))
     for w in hints:
         (n, last), felt_ = st.shown.get(w, (-99, '')), MEANS.get(hints[w], '平静')
         if w in everybody and st.n + 1 - n >= (QUIET_FOR if felt_ == last else 2) and st.n + 1 - st.shown.get(None, (-99, ''))[0] >= 2 and felt_ not in ('平静', '认真', '微笑'):
             add['move'] += [] if shows(w) else [_sign(w, felt_, text, OVER.get(hints[w]))]
             st.shown[w] = st.shown[None] = (st.n + 1, felt_)
     # ── movements ──
-    still = lambda w: w >= 0 and w not in [k for k, *_ in add['leave']] and not any(int(a[0]) == w and int(a[1]) in (3001, 3002, 3004, 3005, 3008) for a in mine)
-    if line['who'] == [-1]:
+    still = lambda w: w >= 0 and w not in [k for k, *_ in add['leave']] and not has(w, *LEAVE, 3001, 3002, 3004, 3005, 3008)
+    if narr:
         for w, down in low(line['x'], list(everybody), bring).items():
             if still(w) and (w in new or w in enters or w in there and st.roles[w].y >= 0):
                 add['move'].append([w, 3008, down, 0])
@@ -1121,33 +1276,68 @@ def _dress(t, row, st, plan, prev, after, way, people, names, cast, lover, stage
             if still(w):
                 down = {v for v in (w, k) if st.roles[v].y < 0 or not still(v) or [v, 3008] in [m[:2] for m in add['move']]}
                 add['move'] += beside(close, w, k, st.roles[k].x - st.roles[w].x, down)
-    for w in dict.fromkeys([*line['who'], *[w for w in there if line['who'] == [-1]]]):
-        if w in new or not still(w) or any(m[0] == w for m in add['move']):
+    if called:
+        return add
+    for w in line['who'] if len(there) == 2 and not new else ():  # who has turned away and goes on talking to the other one turns back: in the original half of them do, mostly on the second line
+        k = next(k for k in there if k != w) if w in there else None
+        if k is not None and still(w) and 1 < st.n + 1 - st.away.get(w, -99) < 30 and st.roles[w].face != (1 if st.roles[k].x < st.roles[w].x else -1):
+            add['move'].append([w, 3005, 0])
+    side, stirs, quiet, some = 'narr' if narr else 'said', data()['stirs'], 1, []
+    one_picture = lambda w: w and w not in drawn() and not (pick and any(pick(w, f) for f in ('高兴', '难过')))
+    at = {k: (st.roles[k].x, st.roles[k].y, st.roles[k].face) for k in there}
+    for w in there if narr else [w for w in line['who'] if w in there]:
+        parts = does[w] if narr else directions(line['x'])
+        done = deeds(parts, side)
+        cry = '' if narr else ending(line['x'])
+        for p, *_ in done or [(stirs.get(cry if not narr else 'deed' if parts else 'idle', 0),)]:
+            quiet *= 1 - p
+        if not still(w) or any(m[0] == w for m in add['move']):
             continue
-        for share, g, verb, name in gestures(line, w, bring)[:1]:
-            move = _move(w, g, name, st, there) if share >= (.3 if g != '晃' else .25) and (g != '转' or turns(line['x'], w, {k: (st.roles[k].x, st.roles[k].face) for k in there}, bring)) else None
-            if move and len(add['move']) < 2:
-                add['move'].append(move)
-    add['might'] = [] if add['move'] or add['enter'] or called else [m for w in dict.fromkeys([*line['who'], *[w for w in there if line['who'] == [-1]]]) if still(w) and w in there for m in _might(line, w, st, there, bring, pick)]
+        some += [(p, m) for p, name, clause in done for m in [performed(w, name, clause, line['x'], at, bring)] if m]
+        if cry in ('！！', '！') and not done:  # a shout: the original makes the speaker jump, or shakes somebody with one picture
+            some.append((stirs.get(cry, 0), [w, 3002, .4, 0] if one_picture(w) else [w, 3001, 1, 0, 0]))
+        if one_picture(w) and st.n + 1 - st.shown.get(w, (-99, ''))[0] >= QUIET_FOR:  # one picture only: strong words put a little one over it
+            meant = {MEANT_BY[c] for c in found('，'.join(parts) or ('' if narr else body(line['x']))) if c in MEANT_BY}
+            if len(meant) == 1 and (sign := _sign(w, *meant, line['x'])):
+                some.append((.3, sign))
+    st.owed[side] += 1 - quiet
+    if not new:
+        for p, m in sorted(some, key=lambda x: -x[0]):
+            if len(add['move']) < 2 and not any(k[0] == m[0] for k in add['move']) and due(side, p) and (p >= .5 or not add['move']):
+                add['move'].append(m)
+            elif not enters:  # for a story in which hardly anybody moves
+                add['might'].append((p, [m[0], 3004, 100 if m[2] > 0 else -100, 0] if m[1] == 3004 else m))
+    for w in [m[0] for m in add['move'] if m[1] == 3009]:
+        st.shown[w] = (st.n + 1, '')
+    st.owed[side] = max(-1, min(1.5, st.owed[side] - bool(add['move'] or any(int(a[1]) in SORTS['动作'] for a in mine))))
     return add
 
 
-def _might(line, w, st, there, people, pick):
-    """[(how often the original moves somebody at such words, a small movement)] for a line that has none."""
-    found_, at = defaultdict(float), {k: (st.roles[k].x, st.roles[k].face) for k in there}
-    for share, g, _, name in gestures(line, w, people):
-        found_[name] += share
-    out, still_ = [], w and w not in drawn() and not (pick and any(pick(w, f) for f in ('高兴', '难过')))  # one picture only: strong words get a little one of their own, about every tenth line
-    felt = [MEANT_BY[c] for c in found('，'.join(directions(line['x'])) or (body(line['x']) if w in line['who'] else '，'.join(doing(line['x'], w, line['on'], people)))) if c in MEANT_BY] if still_ else []
-    if len(set(felt)) == 1 and (m := _sign(w, felt[0], line['x'])):
-        return [(.3, m)]
-    for name, whole in found_.items():
-        for g in [g for _, g, _, n in gestures(line, w, people) if n == name and g in ('沉移晃转' if name == '转身' else '沉移晃')]:
-            move = [w, 3004, 100 if min((v[0] for k, v in at.items() if k != w), key=lambda x: abs(x - at[w][0])) > at[w][0] else -100, 0] if g == '移' and len(there) > 1 and name not in ('后退', '躲开、松开') else _move(w, g, name, st, there)
-            if move and (g != '转' or turns(line['x'], w, at, people)):
-                out.append((whole, move))
-                break
-    return out
+def _faced(add, st, row, mine, came, there):
+    """Whoever comes in at the left looks to the right, and of two each looks at the other: so they stand on 71 of 100 lines of the original."""
+    turned = {int(a[0]) for a in mine if int(a[1]) in (3005, 3007)}
+    trial = st.copy()
+    trial.step({**row, 'roles': merged(add, mine)})
+    on = {w: (r.x, r.face) for w, r in trial.roles.items() if r.axis > 0}
+    for w in [w for w in came if w in on and w not in turned]:
+        x = [v[0] for k, v in on.items() if k != w]
+        if on[w][1] == 1 and (on[w][0] < min(x) if x else on[w][0] < 0):
+            add['turn'].append(w)
+    for w in there if len(on) == 2 and came else ():
+        if w in on and w not in came and w not in turned and (1 if next(v[0] for k, v in on.items() if k != w) < on[w][0] else -1) != on[w][1]:
+            add['move'].append([w, 3005, 0])
+
+
+def _way_out(w, gone, st, text, walks):
+    """(the side somebody slides out to or None for a quiet fading, whether they turn there first). Nobody walks off backwards or through somebody who stays;
+    those who go together go the same way, those who part each to his own side."""
+    me, at = st.roles.get(w), {k: r.x for k, r in st.roles.items() if r.axis > 0}
+    if not walks or not me or me.axis not in HOME:
+        return (me.axis if me and me.axis in (1, 2) else 2) if walks else None, False
+    apart = re.search('分[开别头手]|各自|[道告]别|再见', text)
+    with_, rest = [k for k in gone if k in at and k != w], [k for k in at if k != w and (apart or k not in gone)]
+    side = next((st.roles[k].axis for k in [w, *([] if apart else with_)] if st.roles[k].axis in (1, 2)), 0) or (1 if rest and sum(at[k] for k in rest) / len(rest) > me.x else 2)
+    return side, me.face == (1 if side == 2 else -1)
 
 
 MEANT_BY = {'高兴': '高兴', '生气': '生气', '难过': '难过', '害羞': '害羞', '惊讶': '惊讶', '担心': '担心', '坏笑': '得意'}
@@ -1158,39 +1348,38 @@ def _sign(w, felt, text, bubble=None):
     return [w, 3002, .4, 0] if felt == '生气' and re.search('[！!]', text) else [w, 3009, bubble or BUBBLES[felt], 0] if felt in BUBBLES else None
 
 
-def _move(w, g, name, st, there):
-    r = st.roles.get(w)
-    if g == '转':
-        return [w, 3005, 0]
-    if g == '沉':
-        return [w, 3001, 1, 3 if name == '鞠躬' else 0, 0]
-    if g == '晃':
-        return [w, 3002, .4, 0]
-    if g == '竖':
-        low = r.y if r else 0
-        return [w, 3008, -100 if name == '坐下' else -150, 0] if name in ('坐下', '蹲下') and low >= 0 else [w, 3008, -low, 0] if name == '起身' and low < 0 else None
-    others = [q.x for k, q in st.roles.items() if k != w and k in there]
-    if g == '移' and r and others:
-        other = min(others, key=lambda x: abs(x - r.x))
-        way = 1 if other > r.x else -1
-        if name in ('后退', '躲开、松开'):
-            return [w, 3004, -100 * way, 0]
-        far = abs(other - r.x)
-        return [w, 3004, (300 if far >= 700 else 200 if far >= 500 else 100) * way, 0] if far > 400 else None
-    return None
-
-
 def raw(add):
     """The movements of the game for what `arrange` proposes for a line."""
     out = []
     for w, side, slides in add['enter']:
-        out.append([w, 1001 if slides else 1002, 0 if slides else 1, side, 0])
+        out.append([w, 1001, 0, side, 0, *([1 if w in add['turn'] else 2] if side == 3 else [])] if slides else [w, 1002, 1, side, 0])
         if w in add['turn']:
             out.append([w, 3007, 0])
     out += [[w, 3000, n] for w, (n, *_) in add['face'].items()] + [list(m) for m in add['move']]
     for w, side, turns in add['leave']:
-        out += [[w, 3005, 0], [w, 2001, side, .5]] if turns else [[w, 2001, side, 0]] if side else [[w, 2002, 0]]
+        out += _leaving(w, side, turns)
     return out
+
+
+def _leaving(w, side, turns):
+    return [[w, 3005, 0], [w, 2001, side, .5]] if turns else [[w, 2001, side, 0]] if side else [[w, 2002, 0]]
+
+
+def merged(add, mine):
+    """The movements of a line with what is proposed for it: entrances first, what stands there already next, exits last."""
+    new, kept = raw(add), []
+    for a in mine:
+        w, code = int(a[0]), int(a[1])
+        if code == 3000 and w in add['drop']:
+            continue
+        if code == 1002 and w in add['come']:
+            a = [w, 1001, 0, a[3], 0, *([1 if w in add['turn'] else 2] if a[3] == 3 else [])]
+        if code == 2002 and w in add['off']:
+            kept += _leaving(w, *add['off'][w]) if add['off'][w] else []
+            continue
+        kept += [a, *([[w, 3007, 0]] if code in ENTER and w in add['turn'] else [])]
+    first, last = [a for a in new if a[1] in ENTER or a[1] == 3007], [a for a in new if a[1] in LEAVE]
+    return [*first, *kept, *[a for a in new if a not in first and a not in last], *last]
 
 
 # ── what the original would not do ── a finding: {check, line, person, problem, fix, sure, text}; `fix` holds arguments of edit_line, or words
@@ -1270,8 +1459,11 @@ def staged(event, talks, options, bgs, *, people, sex=None, background=True, tal
             near = lambda x, a, b: a in x.did['after'] and b in x.did['after'] and abs(x.did['after'][a][1] - x.did['after'][b][1]) < 60
             stays = lambda x, a, b: (y := next((k for _, k in ahead(x, 1)), None)) is not None and near(y, a, b) and (z := next((k for _, k in ahead(y, 1)), None)) is not None and near(z, a, b)
             for a, b in zip(row, row[1:]):
-                if abs(a[0] - b[0]) < 60 and abs(a[1] - b[1]) < 50 and stays(n, a[2], b[2]):
-                    say('两人重叠', n, f'“{called(a[2])}”与“{called(b[2])}”站在同一处，立绘互相遮住。', '改小水平移动 3004 的距离，使两人至少相隔 200。', b[2])
+                if abs(a[0] - b[0]) < 60 and abs(a[1] - b[1]) < 50 and stays(n, a[2], b[2]) and (d['cut'] or not (p := before(n)) or not near(p, a[2], b[2])):  # said where it begins
+                    w = next((k for k in (a[2], b[2]) if any(e[0] == k for e in d['enter'])), b[2])  # whoever has just come steps aside, to where most room is
+                    rest = [v[1] for k, v in after.items() if k != w]
+                    step = max((-300, 300, -600, 600), key=lambda s: (abs(after[w][1] + s) <= 1000 and min(abs(after[w][1] + s - x) for x in rest) >= 200, -abs(s), min(abs(after[w][1] + s - x) for x in rest)))
+                    say('两人重叠', n, f'“{called(a[2])}”与“{called(b[2])}”站在同一处，立绘互相遮住。', {'actions': [*acts(n.row), [w, 3004, step, 0]]}, w)
             for k, v in after.items():
                 if abs(v[1]) > 1700:
                     say('移出画面', n, f'“{called(k)}”被移到画面之外（横坐标 {v[1]:g}），但没有退场。', '3004 的距离按当前位置累加，改小距离；离开时写 exit。', k)
@@ -1355,6 +1547,7 @@ def season(kind, stage):
 
 
 SORTS = {'表情': (3000,), '动作': (3001, 3002, 3004, 3005, 3008, 3009)}
+SLIDING = ('人物主线', '人物支线', '表白', '学校与家庭大事', '路人', '节日', '新闻')  # of 692 such events of thirty lines and more twelve have nobody sliding in or out
 
 
 def brings(event, kind):
@@ -1462,9 +1655,14 @@ def acted(nodes, *, kind, people, stage='', stages=(), sex=0, lover=False, own_f
             say('动作太少', lines[0], f'每百句有 {share["动作"]:g} 句带动作，原版同类为 {high[1]:g} 至 {high[2]:g} 句。', '写到转身、坐下、靠近、递东西的句子加上对应动作' + ('，见 lines。' if some else '，用 suggest_staging 补齐。'), **({'lines': some} if some else {}))
         if share['动作'] > high[3]:
             say('动作太多', lines[0], f'每百句有 {share["动作"]:g} 句带动作，原版同类为 {high[1]:g} 至 {high[2]:g} 句。', '只在文字写到动作的句子上保留。')
+    if kind in SLIDING and count >= 30 and not any(int(a[1]) in (1001, 2001) for n in lines for a in acts(n.row)):
+        some = [{'line': n.t, 'person': int(a[0]), 'move': [int(a[0]), 1001, 0, a[3], 0, *([2] if a[3] == 3 else [])], 'text': n.text[:24]} for n in {n.t: n for n in lines}.values() for a in acts(n.row)
+                if int(a[1]) == 1002 and len(a) > 3 and a[3] in (2, 3) and not any(b[0] == a[0] and int(b[1]) in (3005, 3007) for b in acts(n.row)) and
+                strolls(int(a[0]), {'who': n.who or [-1], 'x': str(n.row.get('content') or ''), 'on': list(n.did['on'])}, 'event' if n is lines[0] else 'scene' if n.did['cut'] in ('new', 'first') else 'mid', len(n.did['enter']), bring) is not False][:6]
+        say('没有滑入滑出', lines[0], f'{count} 句里没有一个人滑入或滑出，都是原地出现、原地消失。原版三十句以上的{kind} 97% 有，登场约六成用滑入。', '走来的人用滑入，走开的人用滑出' + ('，见 lines。' if some else '：在 actions 中写 ["人物", "滑入", "左"] 或 ["人物", "滑出", "右"]。'), **({'lines': some} if some else {}))
     if run > limits['run']:
         n = next(k for k in lines if _speech(k) == run)
-        say('台词过密', n, f'连续 {run} 句都是台词，原版连续台词 88% 不超过 5 句。', '中间插入旁白，写人物的动作、神情或周围的变化。', sure=False)
+        say('台词过密', n, f'连续 {run} 句都是台词，原版连续台词 88% 不超过 5 句。', '中间插入你的一个念头或误会，或让一件事打断谈话。', sure=False)
     return list(out.values())
 
 
@@ -1485,16 +1683,12 @@ def _since(n, age):
 
 def _call(n, people):
     """(person, raw movement) the words of a line ask for and it does not have."""
-    line = {'who': n.who or [-1], 'x': str(n.row.get('content') or ''), 'on': list(n.did['on'])}
-    for w in n.who or list(n.did['on']):
-        if any(int(a[0]) == w and int(a[1]) in SORTS['动作'] for a in acts(n.row)):
-            continue
-        for share, g, verb, name in gestures(line, w, people)[:1]:
-            if g == '转' and n.narr and not turns(n.text, w, {k: (v[1], v[3]) for k, v in n.did['before'].items() if k in n.did['on']}, people):
-                continue
-            move = {'转': [w, 3005, 0], '沉': [w, 3001, 1, 0, 0], '竖': [w, 3008, 100 if name == '起身' else -100, 0]}.get(g)
-            if share >= .3 and move:
-                return w, move
+    x, on, at = str(n.row.get('content') or ''), list(n.did['on']), {k: v[1:] for k, v in n.did['before'].items() if k in n.did['on']}
+    for w in n.who or on:
+        if not any(int(a[0]) == w and int(a[1]) in SORTS['动作'] for a in acts(n.row)):
+            for share, name, clause in deeds(directions(x) if n.who else doing(x, w, on, people), 'said' if n.who else 'narr')[:1]:
+                if share >= .4 and (move := performed(w, name, clause, x, at, people)):
+                    return w, move
     return None
 
 
@@ -1670,7 +1864,7 @@ def shaped(event, nodes, *, kind, stage='', new=False):
         out.append({'check': '篇幅偏短', 'line': ends[0].t, 'person': None, 'problem': f'一次看到 {longest} 句，原版同类 {75 if new else 98}% 不少于 {usual_[new]:.0f} 句，多为 {usual_[1]:.0f} 至 {usual_[2]:.0f} 句' + ('，分 3 至 4 场。' if long_ else '。'),
                     'fix': '作者没有限定篇幅时，补写起因、中段的转折与选择之后的反应，用 add_lines 写入。', 'sure': False, 'text': ends[0].text[:40]})
     if (chapter or kind in ('恋爱剧情', '表白', '电话')) and stage != '小学' and not any(e.narr for e in ends):
-        out.append({'check': '结尾是台词', 'line': ends[0].t, 'person': None, 'problem': '剧情停在一句台词上，原版同类 96% 以旁白收尾。', 'fix': '用 add_lines 在后面补一句旁白，写动作、天色或声响。', 'sure': False, 'text': ends[0].text[:40]})
+        out.append({'check': '结尾是台词', 'line': ends[0].t, 'person': None, 'problem': '剧情停在一句台词上，原版同类 96% 以旁白收尾。', 'fix': '用 add_lines 在后面补一句旁白，写你接下来去做什么、还有什么没想通，或刚才弄错了什么。', 'sure': False, 'text': ends[0].text[:40]})
     return out
 
 
@@ -1682,19 +1876,29 @@ SEASONS = {'寒假': (5,), '暑假': (6,), '(?:春天|开春|初春|春末|暮�
 OTHER_TIME = re.compile('从|自|还在|时候|放假|迎来|失去|阔别|了一个|已经放|级|[一二三][、和]|[和与跟]高|以前|当年|那年|那时|去年|前年|明年|记得|想起|小时候|后来|等到|到了|将来|以后|即将|快要|马上|当初|曾|直到|熬过|盼|像|仿佛|比|聊|说起|谈|定在|下个?|作业|计划|过后|之前|准备|安排|整个|像是|要是|如果|还有|前的|后的|结束|一到|每')
 
 
+def dating(text):
+    """(year, season, grade, whether a round is such a one) for every clause of a text that says when it happens."""
+    d = data()['times']['rounds']
+    for c in re.split('[，。！？；…、]+', body(text)):
+        if OTHER_TIME.search(re.sub('[一二三四五六]年级', '', c)):
+            continue
+        year, term = re.search(r'(20[01]\d) ?年', c), next(((m[0], sorts) for w, sorts in SEASONS.items() for m in [re.search(w + '(?!作业|工)', c)] if m), None)
+        grade = next((g for g in GRADES if re.search(g + '(?!的?(?:学[长姐生]|新生|师[兄姐]|同学|老师|教室|教学?楼|走廊|班|们|组|那边))', c)), None)
+
+        def fits(r, year=year, term=term, grade=grade):
+            sort = 5 if d[r][3] == 4 and d[r][4] < 7 and term and 5 in term[1] else 6 if d[r][3] == 2 and d[r][4] < 7 and term and 6 in term[1] else d[r][3]  # 小学 has its holidays inside winter and summer
+            return (not year or d[r][0] == int(year[1])) and (not term or sort in term[1]) and (not grade or d[r][4] == GRADES[grade])
+        if year or term or grade:
+            yield year, term, grade, fits
+
+
 def opened(nodes, open_):
     """The words of the first lines of narration for a time of year or a grade in which the event does not come. Of the original's own events with
     such an opening none says it wrongly in more than one of a hundred."""
     d = data()['times']['rounds']
     for n in [n for n in nodes if n.text][:3] if open_ else ():
-        for c in re.split('[，。！？；…、]+', body(n.text)) if n.narr else ():
-            if OTHER_TIME.search(c):
-                continue
-            year, term = re.search(r'(20[01]\d) ?年', c), next(((m[0], sorts) for w, sorts in SEASONS.items() for m in [re.search(w + '(?!作业|工)', c)] if m), None)
-            grade = next((g for g in GRADES if re.search(g + '(?!的?(?:学[长姐生]|师[兄姐]|同学|老师|教室|教学?楼|走廊|班|们|组|那边))', c)), None)
-            sort = lambda r: 5 if d[r][3] == 4 and d[r][4] < 7 and term and 5 in term[1] else 6 if d[r][3] == 2 and d[r][4] < 7 and term and 6 in term[1] else d[r][3]  # 小学 has its holidays inside winter and summer
-            fits = lambda r: (not year or d[r][0] == int(year[1])) and (not term or sort(r) in term[1]) and (not grade or d[r][4] == GRADES[grade])
-            if (year or term or grade) and not all(map(fits, open_)):
+        for year, term, grade, fits in dating(n.text) if n.narr else ():
+            if not all(map(fits, open_)):
                 when = {1: '春', 2: '夏', 3: '秋', 4: '冬', 5: '寒假', 6: '暑假'}[term[1][0]] if term and '学期' not in term[0] else term[0] if term and grade else ''
                 near = min((r for r in d if fits(r)), key=lambda r: (min(abs(r - o) for o in open_), r), default=None)
                 time = f'{year[1]}年{when}' if year else grade + when if grade else {'grade': [list(GRADES)[g - 1] for g in (max(1, d[open_[0]][4]), d[open_[-1]][4])], 'season': when} if len(open_) > 6 and when else f'{d[near][0]}年{when}' if near and when else None
@@ -1794,6 +1998,16 @@ def asks(npc, grade):
     return REACHED.get(max(1, grade), 10) if known and known['fromRound'] < 27 else LATE.get(grade, REACHED.get(max(1, grade), 10) // 2)
 
 
+def reachable(npc, open_):
+    """The 好感 that can be there when a chapter closes which is open in these rounds. Meeting somebody gives 4, and few do it more than once a round;
+    where one or two rounds are all there is, 3 a round is what can be counted on. None when it stays open to the end, or nobody knows since when they have met."""
+    known = data()['times']['persons'].get(npc)
+    if not known or not open_ or open_[-1] > 60:
+        return None
+    since = open_[-1] - known['fromRound']
+    return max(0, 3 * since if len(open_) < 3 else 4 * (since + 3))
+
+
 def called(r):
     """A round by its year and season, as `time` takes it."""
     year, _, _, sort = data()['times']['rounds'][r][:4]
@@ -1803,26 +2017,37 @@ def called(r):
 def wider(row, more=None, opening='', lessons=False):
     """The time for a chapter that comes in a round or two only: from then on, in 小学 as long as that lasts, until what waits for it is played
     by a button on a day of its own; what comes when people meet can wait. Its first words may name the grade, which ends it, or the season:
-    then it is the same season of every year. `lessons`: it happens at school, which is closed in the holidays. None when that is no wider."""
-    d, open_, until = data()['times']['rounds'], rounds(row), 61
+    then it is the same season of every year. `lessons`: it happens at school, which is closed in the holidays. None when that is no wider:
+    whoever is met tells one story a round, so four rounds are the least. `more`: the other events by number, under 'waits' what each waits for."""
+    d, open_, until, waits = data()['times']['rounds'], rounds(row), 61, (more or {}).get('waits') or {}
+    before = lambda e: waits.get(int(num(e.get('id')))) or [v for c in conditions(e) if c[:2] == [3, 1] for v in c[2:4]]
+    if not open_:
+        return None
     todo, seen = [int(num(row.get('id')))], set()
     while todo:
         me = todo.pop()
         seen.add(me)
-        for e in (more or {}).values():
-            if isinstance(e, dict) and e.get('id') not in seen and any(c[:2] == [3, 1] and me in c[2:4] for c in conditions(e)):
-                first = (rounds(e) or [1])[0]
+        for k, e in (more or {}).items():
+            if isinstance(k, int) and isinstance(e, dict) and e.get('id') not in seen and me in before(e):
+                theirs = rounds(e) or [1]
                 if int(num(e.get('type'))) in (2, 522):
                     todo.append(int(num(e['id'])))
-                elif first > open_[0]:
-                    until = min(until, first - 1)
+                    until = min(until, theirs[-1]) if len(theirs) > 3 else until  # nobody comes to it any more once that is over
+                else:
+                    until = min(until, theirs[0] - 1 if theirs[0] > open_[0] else theirs[-1])
     until = min(until, 26) if open_[0] <= 26 else until
-    named = next((n for g, n in GRADES.items() if g in opening), 0)
+    named, said = next((n for g, n in GRADES.items() if g in opening), 0), [fits for *_, fits in dating(opening)]
     until = max([r for r in range(open_[0], until + 1) if d[r][4] == named], default=until) if named else until
+    some = [r for r in range(open_[0], until + 1) if all(fits(r) for fits in said)]
+    if not some:
+        return None
     if any(re.search(w, opening) for w in SEASONS):
-        same = [r for r in range(open_[0], until + 1) if d[r][3] == d[open_[0]][3]]
-        return {'grade': [list(GRADES)[max(1, d[r][4]) - 1] for r in (same[0], same[-1])], 'season': called(open_[0])[5:]} if len(same) > 1 else None
-    return {'from': called(open_[0]), **({'to': called(until)} if until < 61 else {}), **({'holiday': False} if lessons and until > 26 else {})} if until - open_[0] >= 3 else None
+        some = [r for r in some if d[r][3] == d[some[0]][3]]
+        time = {'grade': [list(GRADES)[max(1, d[r][4]) - 1] for r in (some[0], some[-1])], 'season': called(some[0])[5:]}
+    else:
+        some = [r for n, r in enumerate(some) if r == some[0] + n]
+        time = {'from': called(some[0]), **({'to': called(some[-1])} if some[-1] < 61 else {}), **({'holiday': False} if lessons and some[-1] > 26 else {})}
+    return time if len([r for r in some if not (lessons and d[r][5])]) > 3 else None
 
 
 def timed(row, *, lit=False, more=None, strangers=(), opening='', lessons=False):
@@ -1896,9 +2121,10 @@ def timed(row, *, lit=False, more=None, strangers=(), opening='', lessons=False)
             say(3, '该人物不能结识，不会有社交。改用按钮、路人或来电，或把人物设为可社交', when='必选事件按钮')
         elif person and person['sex'] and sex and sex != person['sex']:
             say(3, f"“{person['name']}”只在{'男' if person['sex'] == 1 else '女'}主角的存档出现，性别条件相反")
+    limit = reachable(npc, open_)
     if t in (1, 70, 71, 101, 102) and not lit and (person or own_ and npc in more.get('people', ()) and npc not in strangers) and cs and all(int(c[0]) in (0, 1, 2, 999) for c in cs):
         name = person['name'] if person else (more.get('names') or {}).get(npc) or '此人'
-        say(2, f'没有要求主角已经认识“{name}”，还不认识此人的玩家也会遇到。原版由主要人物引出的{"来电" if t in (70, 71) else "按钮事件"}都写了好感或上一章', favor=40)
+        say(2, f'没有要求主角已经认识“{name}”，还不认识此人的玩家也会遇到。原版由主要人物引出的{"来电" if t in (70, 71) else "按钮事件"}都写了好感或上一章', **({'favor': int(min(40, asks(npc, d['rounds'][open_[0]][4]) if open_ else 40, limit // 10 * 10 if limit is not None else 40))} if limit is None or limit > 9 else {}))
     if t == 22 and row.get('mapId'):
         say(3, '话题写了地点，游戏只取不写地点的话题', place='无')
     if t in (61, 63) and not (npc and row.get('mapId')):
@@ -1920,18 +2146,18 @@ def timed(row, *, lit=False, more=None, strangers=(), opening='', lessons=False)
         theirs = next((num(c[3]) for c in conditions(r) if len(c) > 3 and c[:2] == [7, 1] and int(c[2]) == npc), 0) if r and int(num(r.get('type'))) == 2 else e[5] if e and e[0] == 2 and e[1] == npc else 0
         if t == 2 and theirs and liking and liking < theirs:
             say(2, f'好感线 {liking:g} 低于前一章“{name}”的 {theirs:g}，前一章结束后的下一回合就会出现。原版相邻两章多相差 10', favor=theirs + 10)
+    time = None
+    if open_ and t in (2, 522) and len(open_) <= 3 and open_[-1] != 61:
+        time = wider(row, more, opening, lessons or row.get('mapId') in (2, 3))
+        say(2, f'只有 {len(open_)} 个回合能出现。“{"社交时" if t == 2 else "与恋人社交时"}”每人每回合只播一个，容易错过。' + ('原版 372 个社交剧情中 358 个开放 4 个回合以上，多数只限定最早的时间。只能发生在这一回合的，改用 when="必选事件按钮"' if time else '原版只开一两个回合的事件用必选事件按钮'), **({'time': time} if time else {'when': '必选事件按钮'}))
+    if limit is not None and liking > limit and not time and (len(open_) < 3 or t in (2, 522)):  # opened wider it could wait until they know each other as well as that
+        most, same = int(limit // 10 * 10), [r for r in range(open_[0], 62) if d['rounds'][r][3] == d['rounds'][open_[0]][3] and d['rounds'][r][4]]
+        yearly = {'grade': [list(GRADES)[d['rounds'][r][4] - 1] for r in (same[0], same[-1])], 'season': called(same[0])[5:]} if len(same) > len(open_) and liking <= (reachable(npc, same) or liking) else None
+        say(2, f'只开放 {len(open_)} 个回合，又要求好感 {liking:g}。从认识算起，那时多数玩家不超过 {most}，看不到这一章。原版这样写的 11 件中有 10 件在最后一回合' + (f'。不限定这一年时可以不改好感，time 写 {json.dumps(yearly, ensure_ascii=False)}，每年都有机会' if yearly else '')
+            if len(open_) < 3 else f'好感线 {liking:g} 按每回合社交一次约在第 {liking / 4 + person["fromRound"]:.0f} 回合达到，本事件到第 {open_[-1]} 回合截止', favor=most)
     if open_ and t in (2, 522):
-        if len(open_) <= 3 and open_[-1] != 61:
-            time = wider(row, more, opening, lessons or row.get('mapId') in (2, 3))
-            say(2, f'只有 {len(open_)} 个回合能出现。“{"社交时" if t == 2 else "与恋人社交时"}”每人每回合只播一个，容易错过。' + ('原版 372 个社交剧情中 358 个开放 4 个回合以上，多数只限定最早的时间。只能发生在这一回合的，改用 when="必选事件按钮"' if time else '原版只开一两个回合的事件用必选事件按钮'), **({'time': time} if time else {'when': '必选事件按钮'}))
-    if open_ and person and liking and len(open_) <= 2 and open_[-1] < 61 and liking > 3 * (open_[-1] - person['fromRound']):
-        now, names, (grade, season_) = max(10, int(4 * (open_[-1] - person['fromRound']) * 2 / 3 // 10 * 10)), list(GRADES), (max(1, d['rounds'][open_[0]][4]), d['rounds'][open_[0]][3])
-        say(2, f'只开放 {len(open_)} 个回合，又要求好感 {liking:g}。按每三个回合社交两次推算，那时约为 {now}，多数玩家看不到。原版这样写的 11 件中有 10 件在最后一回合。不限定这一年时，time 写 ' + json.dumps({'grade': [names[grade - 1], '高三'], 'season': ('春', '夏', '秋', '冬', '寒假', '暑假')[season_ - 1]}, ensure_ascii=False) + '，每年都有机会', favor=now)
-    if open_ and t in (2, 522):
-        if row.get('mapId') in (2, 3) and any(d['rounds'][n][5] for n in open_) and not any(c[:2] == [2, 8] for c in cs):
+        if row.get('mapId') in (2, 3) and 0 < sum(d['rounds'][n][5] for n in open_) < len(open_) and not any(c[:2] == [2, 8] for c in cs):  # one that comes in a holiday only is about it
             say(2, '地点在学校，寒暑假也会出现。原版初中以后仍能出现的学校章，186 件中有 165 件排除假期', add_condition=[[2, 8, -1]])
-        if person and liking and open_[-1] < 61 and liking / 4 + person['fromRound'] > open_[-1] + 3:
-            say(2, f'好感线 {liking:g} 按每回合社交一次约在第 {liking / 4 + person["fromRound"]:.0f} 回合达到，本事件到第 {open_[-1]} 回合截止')
         if any(len(c) > 3 and c[:2] == [7, 0] and 1 <= int(c[3]) <= 6 for c in cs) and t == 2:
             say(1, '人物剧情写了确切的关系等级，升级后即不满足。改写好感线，或用 10 至 13 表示“及以上”')
     if tr['chance'] and open_ and 0 < odds(row) < 1 and not lit and t not in (4, 42, 60):

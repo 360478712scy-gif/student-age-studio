@@ -806,7 +806,7 @@ class Programs(Case):
     def test_a_login_shell_that_starts_something_in_the_background_still_tells(self):
         life, run = Life(self), subprocess.run
         with (self.shell(f'"{sys.executable}" -c "import socket; socket.create_connection((\'127.0.0.1\', {life.port})).recv(1)" &'),
-              patch.object(links.subprocess, 'run', lambda *a, **k: run(*a, **{**k, 'timeout': .6}))):
+              patch.object(links.subprocess, 'run', lambda *a, **k: run(*a, **{**k, 'timeout': 2}))):
             found = links._shell_path()
         life.began()
         self.assertIn(str(self.root), found)

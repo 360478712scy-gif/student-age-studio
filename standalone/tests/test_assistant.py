@@ -22,8 +22,11 @@ import assistant_changes as changes
 import assistant_links as links
 import assistant_rules
 import assistant_story
+import assistant_tools
+import assistant_writer
 import save_all
 import studio_mcp
+import studio_outline
 
 EVENT, FIRST, OPTION, SMS, POST = 901001, 901001001, 90100101, 1573001, 1583209
 KEY = 'sk-made-up-0123456789'
@@ -51,6 +54,8 @@ class Tool(links.Driver):
     def prompt(self, parts):
         case = self.link['case']
         case.tool = self
+        if '还差以下内容' in parts[0]['text']:  # what a chapter still lacks goes back once: here nobody does anything about it
+            return
         case.told.append(parts[0]['text'])
         case.work()
 
@@ -249,6 +254,16 @@ class Permission(Assisted):
         for word in ('你开口了。', '新的话。', '好感', '草莓', '更甜'):
             self.assertIn(word, shown)
 
+    # A card said “情绪：1290367005 惊讶、其他设置：是”: nobody could tell which line that was, nor what would happen to the music.
+    def test_staging_and_music_are_shown_by_the_words_of_the_lines(self):
+        self.write('AudioCfg', {77: {'id': 77, 'name': '微醺', 'url': 'bgm/x', 'type': 1}})
+        for tool, given, shown in (
+                ('suggest_staging', {'event': EVENT, 'feelings': {str(FIRST + 1): '惊讶', '3': {'薛诗蕾': '难过'}}, 'apply': True}, '事件：放学后\n情绪：\n　薛诗蕾“你开口了。”：惊讶\n　薛诗蕾“你沉默了。”：薛诗蕾 难过\n补上登场、站位、表情、动作与退场，已有的演出不变'),
+                ('score_event', {'event': EVENT, 'beats': [{'from': FIRST, 'mood': '轻松日常', 'scene': ['日常闲聊', '谈心'], 'strength': 2}, {'from': '铃声响了。', 'mood': '低落难过', 'music': 77}], 'replace': True}, '事件：放学后\n从薛诗蕾“要不要说？”起：情绪 轻松日常，场面 日常闲聊、谈心，强度 2\n从“铃声响了。”起：情绪 低落难过，曲目 微醺\n替换已有的配乐')):
+            with self.subTest(tool):
+                self.assertEqual(assistant_tools.told(self.helper, self.session, tool, given), shown)
+        self.assertEqual(assistant_tools.told(self.helper, self.session, 'set_music', {'line_ids': [FIRST], 'music': 77}), '原句：要不要说？\n背景音乐：微醺')
+
     def test_yes_to_all_changes_covers_neither_deleting_nor_the_next_answer(self):
         self.begin('ask')
         replies = iter(['always', 'deny', 'deny'])
@@ -427,6 +442,18 @@ class ChangeRecords(Assisted):
             with last:
                 last.back(self.project)
         self.assertEqual((ledger.files, self.read('ItemCfg')), ({}, {'5001': BERRY, '5002': CHERRY}), 'what came and went again is no change')
+
+    def test_what_a_record_has_brought_in_itself_is_still_being_made(self):
+        tea, ledger = {'id': 5003, 'name': '热茶', 'desc': '很烫。'}, changes.Ledger()
+        step = lambda own: changes.Step(self.store, self.project.path, ledger, api, own=own)
+        with step(True):
+            self.commit(ItemCfg={'5001': BERRY, '5002': CHERRY, '5003': tea})
+        for own, rows in ((False, {'5001': BERRY, '5002': CHERRY, '5003': {**tea, 'desc': ''}}), (True, {'5001': {**BERRY, 'desc': ''}, '5002': CHERRY, '5003': tea})):
+            with self.assertRaises(changes.Loss), step(own):
+                self.commit(ItemCfg=rows)
+        with step(True):
+            self.commit(ItemCfg={'5001': BERRY, '5002': CHERRY, '5003': {**tea, 'desc': ''}})
+        self.assertEqual(self.read('ItemCfg')['5003']['desc'], '')
 
     def test_only_the_thread_of_the_tool_is_recorded(self):
         (ledger, step), other = self.ledger(), threading.Thread(target=lambda: self.commit(ItemCfg={'5001': BERRY}))
@@ -882,7 +909,7 @@ class Guides(Assisted):
         self.answer(text='谢谢')
         self.assertEqual(self.told[-1].strip(), '谢谢', 'how to work is said once')
         self.answer(text=self.STORY)
-        self.assertEqual(self.topics(self.told[-1]), ['剧情流程', '人物 薛诗蕾'])
+        self.assertEqual(self.topics(self.told[-1]), ['剧情流程', '大纲写法', '人物 薛诗蕾'])
         self.answer(text='再' + self.STORY)
         self.assertEqual(self.topics(self.told[-1]), [])
         self.reopen()
@@ -891,11 +918,11 @@ class Guides(Assisted):
 
     def test_a_guide_comes_back_once_a_long_conversation_may_have_lost_it(self):
         ask = lambda: assistant_rules.for_message(self.session, self.STORY, {})[0]
-        self.assertEqual((len(ask()), ask()), (2, []))
+        self.assertEqual((len(ask()), ask()), (3, []))
         self.session.data['items'] += [{'k': 'user'}] * assistant_rules.AGAIN
         self.assertEqual(ask(), [])
         self.session.data['items'] += [{'k': 'user'}]
-        self.assertEqual((len(ask()), ask()), (2, []))
+        self.assertEqual((len(ask()), ask()), (3, []))
 
     def bring(self, *wanted):
         for text, topics in wanted:
@@ -903,20 +930,20 @@ class Guides(Assisted):
             self.assertEqual(self.topics(assistant_rules.for_message(self.session, text, {})[1]), topics, text)
 
     def test_every_subject_has_its_guide(self):
-        self.bring(('续写这个事件', ['剧情流程']), ('先出一份大纲', ['剧情流程', '大纲写法']), ('做一张教室的背景图', ['画风 背景']), ('制作一张雨中的 CG', ['画风 CG']), ('设计一个雨伞图标', ['画风 图标']), ('做一个头像', ['画风 头像与配图']))
+        self.bring(('续写这个事件', ['剧情流程', '大纲写法']), ('先出一份大纲', ['剧情流程', '大纲写法']), ('做一张教室的背景图', ['画风 背景']), ('制作一张雨中的 CG', ['画风 CG']), ('设计一个雨伞图标', ['画风 图标']), ('做一个头像', ['画风 头像与配图']))
 
     def test_drawing_is_asked_for_with_the_word_draw_as_well(self):
         self.bring(('画一张教室的背景图', ['画风 背景']), ('给雨伞画一个图标', ['画风 图标']))
 
     def test_a_single_line_brings_the_card_of_whoever_says_it(self):
-        self.bring(('薛诗蕾的第一句太平淡，换一句', ['剧情流程', '人物 薛诗蕾']), ('这一句改短一点', ['剧情流程']), ('把背景换成操场', []))
+        self.bring(('薛诗蕾的第一句太平淡，换一句', ['写作规范 要点', '人物 薛诗蕾']), ('这一句改短一点', ['写作规范 要点']), ('把背景换成操场', []))
 
     def test_a_question_about_the_editor_brings_no_rules_for_writing(self):
-        self.bring(('编辑器打不开事件页面怎么办', []))
+        self.bring(('编辑器打不开事件页面怎么办', ['报错']), ('怎么给人物换衣服', ['界面']))
 
     def test_polishing_brings_its_own_rules_and_nothing_about_writing(self):
         self.bring(('把这一幕润色一下', ['润色规范']), ('检查有没有错别字，顺序不要动', ['润色规范']), ('改掉薛诗蕾台词里的错字', ['润色规范']), ('薛诗蕾的台词改通顺一点', ['润色规范', '人物 薛诗蕾']), ('我写的这几句有点拗口', ['润色规范']),
-                   ('润色这一幕，再续写两句', ['润色规范', '剧情流程']), ('按原版的文风写一段剧情', ['剧情流程']), ('润色立绘的线条', []), ('目标点击后不触发', ['检查与修复']))
+                   ('润色这一幕，再续写两句', ['润色规范', '剧情流程']), ('按原版的文风写一段剧情', ['剧情流程', '大纲写法']), ('润色立绘的线条', []), ('目标点击后不触发', ['检查与修复', '其他内容']))
         self.begin(guides=True)
         self.session.data['work'] = 'edit'
         self.assertEqual(self.topics(assistant_rules.for_message(self.session, '把薛诗蕾的好感对话润色一下', {'line': '901001001 肖清雅：今天的风好大呀。'})[1]), ['润色规范', '人物 薛诗蕾', '人物 肖清雅'])
@@ -951,7 +978,7 @@ class Guides(Assisted):
             work()
         def work():
             first = self.call('add_lines', event=EVENT, lines=lines)
-            self.assertEqual((first['code'], self.topics(first['error']), self.mod()), ('read_first', [*assistant_rules.WRITING, '人物 薛诗蕾'], before))
+            self.assertEqual((first['code'], self.topics(first['error']), self.mod()), ('read_first', [*assistant_rules.SMALL, '人物 薛诗蕾'], before))
             self.assertTrue(self.call('add_lines', event=EVENT, lines=lines)['saved'])
         self.assertEqual(self.answer(agreed)['counts']['TalkCfg']['add'], 2)
 
@@ -978,7 +1005,7 @@ class Guides(Assisted):
     def test_a_guide_that_was_looked_up_does_not_come_again(self):
         def work():
             self.assertEqual(self.call('read_guide', topic='写作规范')['topic'], '写作规范')
-            self.assertEqual(self.topics(assistant_rules.before_writing(self.session, 'add_lines', {'lines': [{'speaker': '薛诗蕾', 'text': '今天的风好大呀。'}, {'text': '树叶沙沙作响。'}]})), [*assistant_rules.WRITING[1:], '人物 薛诗蕾'])
+            self.assertEqual(self.topics(assistant_rules.before_writing(self.session, 'add_lines', {'lines': [{'speaker': '薛诗蕾', 'text': '今天的风好大呀。'}, {'text': '树叶沙沙作响。'}]})), ['演出 要点', '人物 薛诗蕾'])
         self.answer(work)
 
     def test_messages_and_posts_wait_for_the_persons_card_too(self):
@@ -995,6 +1022,14 @@ class Story(Assisted):
     """In story mode nothing longer is written before the author agreed to it, and what they agreed to is what gets written."""
     LINES = [{'speaker': '薛诗蕾', 'text': '今天的风好大呀。'}, {'text': '树叶沙沙作响。'}]
 
+    def setUp(self):
+        super().setUp()
+        self.ordered = []
+        for target, name, value in ((assistant_writer, 'run', lambda helper, s: self.ordered.append(s.data.pop('write'))), (studio_outline, 'advice', lambda *_: {})):  # what the editor writes itself, and what the original does otherwise: tests of their own
+            change = patch.object(target, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+
     def propose(self, **given):
         text = self.helper.call(self.session, 'propose', given)
         self.answers = [c['text'] for c in text['content']]
@@ -1004,7 +1039,7 @@ class Story(Assisted):
         rows = []
         for e in CHAPTERS:
             if e['key'] in keys:
-                lines = [{'speaker': '薛诗蕾', 'text': '雨下得好大。', **({'options': [{'key': 'share', 'text': '一起撑伞'}, {'text': '再等一会'}]} if e['key'] == 'rain' else {})}, {'text': '屋檐滴着水。'}, *({'text': f'又过了一会儿，雨小了 {n} 分。'} for n in range(45))]  # as long as a chapter is: a short one is asked about first
+                lines = [{'speaker': '薛诗蕾', 'text': '雨下得好大。', 'expression': '惊讶', **({'options': [{'key': 'share', 'text': '一起撑伞'}, {'text': '再等一会'}]} if e['key'] == 'rain' else {})}, {'text': '屋檐滴着水。'}, *({'text': f'又过了一会儿，雨小了 {n} 分。'} for n in range(45))]  # as long as a chapter is, and with a feeling: anything else is asked about first
                 rows.append({**{k: v for k, v in e.items() if k in ('key', 'title', 'when', 'who', 'time') or k == 'after_option' and 'rain' in keys}, 'lines': lines})
         return self.call('create_events', events=rows)
 
@@ -1095,9 +1130,9 @@ class Story(Assisted):
         self.session.data['sent'] = {}
         def work():
             first = self.call('add_lines', event=EVENT, lines=self.LINES)
-            self.assertEqual((first['code'], re.findall(r'^〈(.+)〉$', first['error'], re.M)), ('read_first', ['编辑惯例', '剧情规则', '演出 要点', '人物 薛诗蕾']))
+            self.assertEqual((first['code'], re.findall(r'^〈(.+)〉$', first['error'], re.M)), ('read_first', ['编辑惯例', *assistant_rules.SMALL, '人物 薛诗蕾']))
             self.assertTrue(self.call('add_lines', event=EVENT, lines=self.LINES)['saved'])
-        self.answer(work, '结尾再长一点')
+        self.answer(work, '就照刚才说的办')
         self.assertIn('编辑模式', self.told[-1])
         self.assertNotIn('写作规范', self.told[-1])
         self.answer(text='这个事件的好感条件调高一点')
@@ -1125,19 +1160,20 @@ class Story(Assisted):
         self.assertEqual(self.session.data['work'], 'edit', 'a message may bring it along')
 
     def test_an_outline_is_agreed_on_and_then_followed_in_a_new_conversation(self):
-        self.reply = 'yes'
+        self.reply = 'only'
         def work():
             made = self.propose(kind='大纲', title='雨天', premise='一把伞', events=CHAPTERS)
-            self.assertEqual((made['answer'], made['outline']), ('作者已确认大纲。', 1))
+            self.assertEqual((made['answer'], made['outline']), ('作者已确认大纲，暂不编写。', 1))
         self.answer(work, '写一条雨天的剧情线，先出大纲')
         self.assertEqual((self.outline()['state'], len(self.outline()['events'])), ('已确认', 2))
         self.begin()
         def later():
+            self.assertIn('屋檐下等雨停', self.write_chapters('rain')['error'], 'whoever writes it here has to know the outline')
             made = self.write_chapters('rain')
             self.assertEqual(self.outline()['events'][0]['link'], made['events'][0]['id'])
         self.answer(later, '写第一章')
         self.assertIn('《雨天》（编号 1，已确认，共 2 章，已写 0 章）', self.told[-1])
-        self.assertIn('屋檐下等雨停', self.told[-1], 'the outline comes with the request')
+        self.assertIn('第 1 章“一起躲雨”（rain）、第 2 章“还伞”（after）。整章用 write_chapters', self.told[-1], 'which there are, and who writes them')
         self.begin()
         def unannounced():
             first = self.write_chapters('after')
@@ -1148,44 +1184,40 @@ class Story(Assisted):
     def test_everything_writing_takes_arrives_at_once(self):
         """A chapter costs the author allowance every time it is sent: it is refused once at most, or not at all."""
         topics = lambda text: re.findall(r'^〈(.+)〉$', text, re.M)
-        self.reply = 'yes'
+        self.reply = 'only'
         self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '出一份大纲')
-        needed = [*assistant_rules.WRITING, '人物 主角', '人物 薛诗蕾']
-        for text, refusals in (('按大纲写第一章', 0), ('把伞还了吧', 1)):
-            with self.subTest(text):
-                self.begin(guides=True)
-                def work():
-                    answers = []
-                    while not (answers and answers[-1].get('saved')):
-                        answers.append(self.write_chapters('rain' if refusals == 0 else 'after'))
-                    self.assertEqual((len(answers) - 1, topics(answers[0].get('error') or self.told[-1])), (refusals, needed))
-                self.answer(work, text)
+        self.begin(guides=True)
+        def work():
+            first = self.write_chapters('rain')
+            self.assertEqual((first['code'], topics(first['error'])), ('not_agreed', [*assistant_rules.WRITING, '人物 主角', '人物 薛诗蕾']))
+            self.assertTrue(self.write_chapters('rain').get('saved'))
+        self.answer(work, '按大纲写第一章')
+        self.assertEqual(topics(self.told[-1]), [], 'the editor writes them: nobody has to learn how')
 
     def test_only_a_request_for_chapters_brings_the_outline(self):
-        self.reply = 'yes'
+        self.reply = 'only'
         self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '出一份大纲')
         for text, brought in (('确认大纲《雨天》，开始编写。', True), ('接着写下一章', True), ('大纲第二章改成在书店', False), ('重新出一份大纲', False), ('写一条新的剧情线', False), ('雨天是第几章', False), ('继续', False)):
             self.begin()
-            self.assertEqual(bool(assistant_story.at_hand(self.helper, self.session, text)[1]), brought, text)
-        assistant_story.at_hand(self.helper, self.session, '写第一章')
-        self.assertEqual(assistant_story.at_hand(self.helper, self.session, '继续'), ([], ['薛诗蕾']), 'in the middle of a chapter it means the next one')
+            self.assertEqual(assistant_story.at_hand(self.helper, self.session, text)[1] is not None, brought, text)
+        self.session.data['items'].append({'k': 'write', 'id': 'x', 'rows': []})
+        self.assertIsNotNone(assistant_story.at_hand(self.helper, self.session, '继续')[1], 'after a run it means the next one')
 
     def test_a_written_chapter_is_no_change_of_the_author(self):
-        self.reply = 'yes'
+        self.reply = 'only'
+        self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '写一条雨天的剧情线，先出大纲')
         def work():
-            self.propose(kind='大纲', title='雨天', events=CHAPTERS)
             self.assertTrue(self.write_chapters('rain')['saved'])
             self.assertTrue(self.write_chapters('after')['saved'], 'the outline the first chapter was written from is still the same')
-        self.answer(work, '写一条雨天的剧情线，先出大纲')
+        self.answer(work, '你自己把两章写了')
         self.answer(text='谢谢')
         self.assertNotIn('作者修改了大纲', self.told[-1])
 
     def test_a_comment_that_agrees_leads_on_to_the_outline(self):
-        self.begin(guides=True)
         for self.reply, leads_on in (('可以，第二章加一处波折', True), ('换成冬天的故事', False)):
             made = {}
-            self.answer(lambda: made.update(self.propose(kind='思路', text='两人共撑一把伞，后来还伞。')), '写一条剧情线')
-            self.assertEqual(('写成大纲' in made['next'], len(self.answers) > 1 and '〈大纲写法〉' in self.answers[1]), (leads_on, leads_on))
+            self.answer(lambda: made.update(self.propose(kind='思路', text='两人共撑一把伞，后来还伞。')), '两人撑伞的那个想法，展开说说')
+            self.assertEqual('写成大纲' in made['next'], leads_on)
 
     def test_what_the_author_changes_on_the_card_is_what_counts(self):
         def reads_it(question):
@@ -1199,7 +1231,7 @@ class Story(Assisted):
         self.assertEqual((self.outline()['state'], self.outline()['events'][0]['plot']), ('已确认', '改成在车站等车。'))
 
     def test_an_outline_edited_later_reaches_the_assistant_before_it_writes(self):
-        self.reply = 'yes'
+        self.reply = 'only'
         self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '出一份大纲')
         self.edit_outline(lambda row: row['events'][1].update(plot='改成把伞寄存在传达室。'))
         self.answer(text='接着写')
@@ -1247,12 +1279,9 @@ class Story(Assisted):
         self.assertEqual((self.outline()['events'][1].get('link'), self.outline()['state'], len(self.questions)), (None, '已确认', asked))
 
     def test_taking_an_answer_back_keeps_the_outline_the_author_agreed_to(self):
-        self.reply = 'yes'
-        def work():
-            self.propose(kind='大纲', title='雨天', events=CHAPTERS)
-            self.assertTrue(self.write_chapters('rain')['saved'])
-        record = self.answer(work, '写一条雨天的剧情线，先出大纲')
-        self.undo(record)
+        self.reply = 'only'
+        self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '写一条雨天的剧情线，先出大纲')
+        self.undo(self.answer(lambda: self.assertTrue(self.write_chapters('rain')['saved']), '你来写第一章'))
         self.assertEqual((self.outline()['state'], [e['plot'] for e in self.outline()['events']]), ('已确认', [e['plot'] for e in CHAPTERS]))
         self.assertEqual(len(self.read('EvtCfg')), 1)
 

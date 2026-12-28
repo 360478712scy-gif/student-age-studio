@@ -412,7 +412,7 @@ class Driver:
 
 def _reason(text, other=''):
     """Why a tool asks for permission. In English it is a set phrase of the tool; what it wants stands beside it anyway."""
-    return str(text) if wording.HAN.search(str(text or '')) else other if text else ''
+    return str(text) if wording.chinese(text or '') else other if text else ''
 
 
 def _wider(given):
@@ -653,6 +653,12 @@ class CodexDriver(Driver):
                 self.wire.call('turn/interrupt', {'threadId': self.thread, 'turnId': self.turn}, 10)
             except LinkError:
                 pass
+
+
+def _model(name):
+    """The name of a model as its maker writes it. Where the tool chooses by itself there is no name, and that is said in Chinese."""
+    own = re.fullmatch(r'(auto|default)(?:\s*\((.*)\))?', str(name), re.I)
+    return {'auto': '自动', 'default': '默认'}[own[1].lower()] + (f'（{own[2]}）' if own[2] and own[2].lower() != 'recommended' else '') if own else name
 
 
 def _called(name):
@@ -922,7 +928,7 @@ class AcpDriver(Driver):
     def _options(self, got):
         """Two generations of the protocol: configOptions (current) and models (earlier)."""
         able = self.can.get('promptCapabilities') or {}
-        row = lambda ident, name, note: {'id': ident, 'name': name or ident, 'note': note or '', 'default': ident == self.current, 'images': bool(able.get('image')), 'audio': bool(able.get('audio')), 'efforts': []}
+        row = lambda ident, name, note: {'id': ident, 'name': _model(name or ident), 'note': note or '', 'default': ident == self.current, 'images': bool(able.get('image')), 'audio': bool(able.get('audio')), 'efforts': []}
         for option in got.get('configOptions') or []:
             values = []
             for o in option.get('options') or []:  # single choices, or groups of them under the name of their maker
@@ -1114,7 +1120,7 @@ class AcpDriver(Driver):
 
 class ApiDriver(Driver):
     """A plain model API. There is no agent on the other side, so the tool loop runs here."""
-    ROUNDS, TRIES = 80, 3  # requests in one answer; useless ones in a row
+    ROUNDS, TRIES = 200, 3  # requests in one answer: whole chapters are written by the editor, not in here; useless ones in a row. What a request costs is not known here: before these two only the stop button or the service ends an answer
 
     def _start(self):
         self.messages, self.news, self.response = self.link.get('history') or [], None, None

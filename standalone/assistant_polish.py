@@ -84,7 +84,7 @@ def voice(name, about=''):
     who = assistant_rules.person(name)
     if not who:
         return f'〈{name}〉\n{about.strip()[:600]}' if about.strip() else ''
-    card = assistant_rules._book()['people'][who]['text']
+    card = assistant_rules.card(who)
     return f'〈{who}〉\n' + '\n'.join(x for x in card.splitlines() if x.strip() and not re.match(r'(别名|往事|参考)：', x))
 
 
@@ -190,6 +190,15 @@ class Reader:
 
 
 # ── one run ──
+def quiet(assistant, link, hear, folder, rules, model, effort):
+    """A conversation that is only about words: no tools, whatever the tool of the author wants to do is refused, and it appears in no list."""
+    if link['kind'] == 'api' and not model:
+        known = link.get('models') or []
+        model = next((m['id'] for m in [*(m for m in known if m.get('default')), *known]), None)
+    folder.mkdir(parents=True, exist_ok=True)
+    return links.DRIVERS[link['kind']]({**assistant._keyed(link), 'history': []}, hear, cwd=folder, studio=None, rules=rules, model=model, effort=effort, asker=lambda question: '' if question.get('free') else 'deny')
+
+
 class Job:
     def __init__(self, rows, given):
         self.id, self.rows, self.degree, self.wish, self.scene = uuid.uuid4().hex, rows, given['degree'], given['wish'], given['scene']
@@ -301,19 +310,14 @@ class Polish:
     def _run(self, job, link, rules, model, effort):
         folder, failed = self.a.root / 'work' / ('polish-' + job.id), ''
         try:
-            if link['kind'] == 'api' and not model:
-                known = link.get('models') or []
-                model = next((m['id'] for m in [*(m for m in known if m.get('default')), *known]), None)
-            quiet = [n for n in job.asked if not bare(job.rows[n]['text'])]  # only marks: nothing to polish
-            for n in quiet:
+            silent = [n for n in job.asked if not bare(job.rows[n]['text'])]  # only marks: nothing to polish
+            for n in silent:
                 job.tell({'t': 'same', 'key': job.rows[n]['key']})
-            job.asked = [n for n in job.asked if n not in quiet]
+            job.asked = [n for n in job.asked if n not in silent]
             if not job.asked:
                 return
-            folder.mkdir(parents=True, exist_ok=True)
             reader = [Reader(job.take), None, '']  # what reads, which text of the tool it is in, that text so far
-            job.driver = links.DRIVERS[link['kind']]({**self.a._keyed(link), 'history': []}, lambda event: self._hear(job, link, reader, event), cwd=folder, studio=None, rules=rules, model=model, effort=effort,
-                                                     asker=lambda question: '' if question.get('free') else 'deny')
+            job.driver = quiet(self.a, link, lambda event: self._hear(job, link, reader, event), folder, rules, model, effort)
             job.driver.open()
             for part in job.portions():
                 if job.stopping:

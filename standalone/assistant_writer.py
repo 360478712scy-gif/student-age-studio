@@ -1,0 +1,938 @@
+"""Chapters of an agreed outline, written one after the other. The editor leads, the model only finds the words.
+
+A model that is asked for a whole storyline stops as soon as it believes to be done, and nobody reads the text again. So every
+chapter gets a conversation of its own without any tool (assistant_reader.Talk) and all it takes to write it (studio_chapter.material).
+It hands back a script, scene by scene. What can be counted, what the tools would refuse and what a second reader stumbles over goes
+back to it in one request. Staging, music and checks are the editor's own work (studio_finish) and cost nothing.
+
+A run is one item of the conversation ({'k': 'write'}) and so outlives a restart: of a chapter that is not in the mod yet it holds the
+text. Every chapter is a record of changes of its own, so it can be taken back alone, and the number of its event comes back with it.
+Outline, mod and the author's rules are read afresh before every chapter, and nothing is locked while a model is asked.
+"""
+import difflib
+import gzip
+import json
+import re
+import uuid
+import zlib
+from collections import Counter
+
+import assistant_changes as changes
+import assistant_links as links
+import assistant_reader
+import assistant_rules
+import assistant_story
+import bench_api
+import scoring
+import studio_author
+import studio_chapter
+import studio_craft
+import studio_finish
+import studio_mcp
+import studio_outline as outlines
+import studio_plot
+import studio_script
+from assistant_reader import Stopped, Talk, numbered
+from studio_agent import NOTHING, AgentError
+from studio_chapter import CHOICE
+
+PER, BOX, LOW = 24, 90, 5  # letters in a usual line of the original; letters that fit into the box; percent of the allowance that are left to the author
+BY_HAND, TAKEN_BACK, NOT_THERE = '已由作者编写', '已撤回', '大纲中已没有这一章'  # what a row says in place of its state
+STAGING = '按原版习惯编排演出'
+
+RULES = """你是《学生时代》模组编辑器“拾光工坊”的剧情作者。《学生时代》是 2001 至 2013 年背景的校园养成游戏，主角是玩家本人，故事发生在虚构的广东海滨小城鹅城。
+大纲已由模组作者确认。编辑器一次请你写一章；写入模组、站位、配乐与检查都由编辑器完成。你只写文字：不使用任何工具，不读取文件，不提问，不解释，只按要求的格式交回。
+
+# 剧本的写法
+- 每行一句。旁白直接写，称玩家为“你”；台词写“人物：台词”，主角写“主角：”。别人叫主角的全名写 {0}，叫名字写 {3}。
+- 情绪改变的那一句，在名字后加一个词：（高兴）（微笑）（惊讶）（认真）（担心）（难过）（害羞）（生气）（得意）（尴尬）（平静），它只改变画面，其余的句子不加。玩家读得到的神态写在冒号后：“罗晓纯（惊讶）：（压低声音）你也来了？”
+- 换了地点或过了一段时间就是新的一场。每场先写【背景：地点】【气氛：情绪／场面】，再写正文；第一句写你怎么来的、来做什么，不只报时间与景物。中途来的人，写到他来的那句旁白时才出现；走掉的人单独一行写【退场：人物】。
+- 选项写在引出它的一句下面，以“- ”开头，四到八个字，只写做什么；选后的每一行前空两格，【…】也一样。各支说完回到不缩进的下一句；到此结束的一支，在选项末尾写【结束】。
+- 给玩家的东西写在得到它的那一句末尾，照大纲“收获”的写法：【效果：好感 +5】【效果：信任 +1 份】。“收获”里没有的不写。
+- 只在之前选过某项时才出现的内容，前一行写【条件：选过「章名.选项文字」】，属于它的每一句前空两格。
+- 每句话回应上一句。结尾提到的人、物、约定，前文出现过。"""
+END = '最后一行是旁白，写你接下来去做的事、还没想通的事，或用一句话交代后来；不停在物件、光影或别人的手势上。'
+FORM = """按下面的格式交回，此外不写任何内容：
+【分场】
+（动笔前定下的几件事，每件一行，只写要点）
+1｜地点｜在场人物｜正在做的事｜怎么开始；中间出什么岔子；停在哪里
+2｜……
+【第 1 场】
+【背景：地点】
+【气氛：情绪／场面】
+（剧本，每行一句）
+【第 2 场】
+……
+【完】
+- 只在选了某一项之后才去的地方、才到的第二天，写在那个选项下面，先写【背景：地点】，每行同样前空两格，不另起一场。
+- 情绪选一个：{moods}。场面选一个：{scenes}。"""
+EXTRAS = ('男学生', '女学生', '男老师', '女老师', '学校广播', '主持人', '裁判', '医生', '护士', '保安', '警察', '店员', '小卖部老板', '水果店老板', '书店老板', '网管', '公交司机', '老奶奶', '老爷爷', '大姐姐', '大哥哥', '小男孩', '小女孩')  # people of the original without a story: they may say a word in passing
+BACK = """只交回要改的行，每处一行：
+[12] 改好的整行
+[12+] 加在第 12 行后面的一行；加几行就写几个 [12+]
+[12-] 删去第 12 行
+[12] =
+最后一种表示这一处保留原样。除上面的要求外，其余行不改，选项的文字不改，缩进照旧。改动后与前后各行接得上。"""
+
+# ── reading what comes back ──
+NUMBER = {c: n for n, c in enumerate('一二三四五六七八九十', 1)}
+SCENE = re.compile(r'[\s#*]*(?:【\s*第\s*(\d{1,2}|[一二三四五六七八九十])\s*场[^】]*】|第\s*(\d{1,2}|[一二三四五六七八九十])\s*场(?=[\s*：:]*$))[\s*：:]*(.*)')
+PLAN = re.compile(r'\s*[|｜]?\s*(\d{1,2})\s*[|｜].*[|｜].*')
+CHANGE = re.compile(r'[\s*>-]*[\[［【]\s*(\d{1,3})\s*([+＋\-－]?)\s*[\]］】]\**[ \u3000]?(.*)')
+LOOSE = re.compile(r'\s*(\d{1,3})\s*([+＋\-－]?)[ \u3000](.*)')  # the same without its brackets
+SAME = {'=', '＝', '不改', '保留', '保留原样', '无需修改'}
+ONLY = re.compile(r'\s*【(?:条件|男|女)')  # the lines behind it are not for everybody
+EFFECT = re.compile(r' ?【效果[：:]([^】]*)】')
+GOODS_OF = ('ItemCfg', 'BookCfg')
+GOODS = re.compile(r'(?:获得|得到|拿到|收到|获赠)了?(?:物品|道具|书籍)?[\s：:]*[“「《]?([^\s“”「」《》（）(，,。；;、×+＋]{2,16})[”」》]?(?:（[^）]*）)?(?:\s*[×xX*]\s*(\d+))?')
+GO_ON = re.compile(r'\W*(?:(?:好的?|行|可以|嗯+|没问题|同意|就这样|不错|确认)\W*)*(?:写入|写进去|写吧|保存)?[吧了]?\W*')
+NO_MORE = re.compile(r'\W*(?:那|就|先)*(?:停(?:止|下|一下)?(?:编写)?|不写|别写|算)[吧了]*\W*')
+TOOLISH = re.compile(r'[a-z_]{3,}|[A-Z]\w*Cfg|[\[\]{}=]')  # words that only say something to a tool
+pad = lambda row: row[:len(row) - len(row.lstrip())]
+title = lambda e: e.get('title') or e['key']
+played = lambda text: '\n'.join(row for row in text.split('\n') if not SCENE.fullmatch(row))
+joined = lambda found: '\n'.join(f'【第 {n} 场】\n{found[n]}' for n in sorted(found))
+
+
+def tidy(text, m):
+    """What needs no writer. The one choice that is worded a little differently gets the words of the outline. Lines that are not set in although they stand
+    between two choices of one question, or in front of one that is, belong to the choice above: many models forget the blanks. Where each choice has an ending
+    of its own, so does everything behind the last of them. Then what the outline gives."""
+    rows, wanted = text.split('\n'), {outlines._bare(c): c for c in m['options']}
+    at = [n for n, row in enumerate(rows) if option(row)]
+    lost, other = [c for c in wanted if c not in map(option, rows)], [n for n in at if option(rows[n]) not in wanted]
+    if len(lost) == len(other) == 1 and difflib.SequenceMatcher(None, lost[0], option(rows[other[0]])).ratio() > .5:
+        rows[other[0]] = pad(rows[other[0]]) + ' '.join(['-', wanted[lost[0]], *re.findall('【[^】]*】', rows[other[0]])])
+    for a, b in zip(at, [*at[1:], len(rows)]):
+        end = next((n for n in range(a + 1, b) if SCENE.fullmatch(rows[n]) or ONLY.match(rows[n]) and len(pad(rows[n])) <= len(pad(rows[a]))), b)  # what stands below a condition is set in as well
+        deep = [n for n in range(a + 1, end) if len(pad(rows[n])) > len(pad(rows[a]))]
+        if option(rows[a]) in wanted and not deep and (end == b < len(rows) and pad(rows[a]) == pad(rows[b]) or b == len(rows) and m['apart']):
+            deep = [end - 1]
+        for n in range(a + 1, deep[-1] + 1 if deep else 0):
+            rows[n] = rows[n] if len(pad(rows[n])) > len(pad(rows[a])) else pad(rows[a]) + '  ' + rows[n].strip()
+    ends = [n for n in at if option(rows[n]) in wanted]
+    if m['apart'] and len(ends) == len(wanted) and all(n in ends or not row.strip() or len(pad(row)) > len(pad(rows[ends[0]])) for n, row in enumerate(rows) if n > ends[0]):  # nothing follows that everybody sees
+        rows = [row + '【结束】' if n in ends and '【结束】' not in row else row for n, row in enumerate(rows)]
+    return rewarded('\n'.join(rows), m)[0]
+
+
+def gifts(text, m):
+    """([(to what it goes, the words the tools have for it)] of all that `text` gives, what else it says). An outline says it in many ways, “选去修：信任一份”,
+    “顾一凡好感 +1 份、心情 +1 份”, “获得物品：借来的伞”, and a writer repeats them; the tools take one. `m`: the names there are."""
+    out, known = [], lambda word, some: max((x for x in some if x and word.endswith(x)), key=len, default='')
+
+    def number(x):
+        lead, said, count = x[1] or '', x[2], float({'一': 1, '两': 2, '二': 2, '三': 3}.get(x[4], x[4])) * (-1 if x[3] in ('−', '－', '-') else 1)
+        name = known(lead, m['people'])
+        if said == '好感' and not (name or m['who']):
+            return x[0]
+        what = f"「{name or m['who']}」的好感" if said == '好感' else f'「{said}」'
+        out.append((what, what + ('按学段' + '增加' * (said != '好感') if x[5] == '份' else '') + f' {count:+g}' + ' 份' * (x[5] == '份')))
+        return lead[:len(lead) - len(name)]
+
+    def thing(x):
+        name = known(x[1], m['goods'])
+        out.extend([(f'「{name}」', f'获得「{name}」 ×{x[2] or 1}')] if name else [])
+        return '' if name else x[0]
+    measured = '|'.join(['好感', *sorted(map(re.escape, m['attrs']), key=len, reverse=True)])
+    text = re.sub(rf'(?:「?([^\s：:，,、；;“”「」（）()+＋−－-]{{1,12}}?)」?的?)?「?({measured})度?」?(?:按学段(?:增加)?)?\s*([+＋−－-]?)\s*(\d+(?:\.\d+)?|[一两二三])\s*([份元点]?)', number, text)
+    return out, GOODS.sub(thing, text)
+
+
+def signed(row, m, change=lambda what, form: form):
+    """A line with its gains as the tools write them. `change`: another form for one of them, '' for none."""
+    def sign(found):
+        out = []
+        for part in re.split('[；;]', found[1]):
+            some, rest = gifts(part, m)
+            out += [part.strip()] if not some or rest.strip(' 、，,和') else [change(*gift) for gift in some]
+        return f"【效果：{'；'.join(filter(None, out))}】" if any(out) else ''
+    return EFFECT.sub(sign, row)
+
+
+def rewarded(text, m):
+    """(the script with what the outline gives, [(its words, those of the tools)] of all that has no clear place in it). The outline has been agreed with the
+    author: another amount is put right, and what was forgotten stands on the first line after its choice, or on the last line that everybody sees. When all
+    of its words are understood, what a writer gives beside it is taken away again, but for goods, which can belong to the story."""
+    gains, rows, wants, last = str(m['chapter'].get('gains') or ''), [signed(row, m) for row in text.split('\n')], [], ''
+    options, sure = {c: outlines._bare(c) for c in m['options']}, bool(gains.strip())
+    deeper = lambda n: next((k for k in range(n + 1, len(rows)) if len(pad(rows[k])) <= len(pad(rows[n]))), len(rows))
+    ways = {c: range(n, deeper(n)) for c, bare in options.items() for n, row in enumerate(rows) if option(row) == bare}
+    ways[''] = [n for n in range(len(rows)) if not any(n in way for way in ways.values())]
+    for piece in re.split('[；;。\n]', gains):
+        choice = max((c for c in options if c in piece), key=len, default='')
+        some, rest = gifts(re.sub(r'(?<=[：:])\s*(?=[+＋−－-]\s*\d)', last, piece.replace(choice, '')), m)  # “留下：好感 +5；先走：+2”
+        clear, last = choice in ways and not re.sub(r'\W|_|选择?|得到?|[之以]?后|两|各|种|支|走法|都|是|每|相同|一样|无', '', rest), some[-1][0] if some else last
+        sure &= clear
+        wants += [(choice, what, form, clear, piece.strip()) for what, form in some if choice in ways]  # a choice nobody can find is a fault of its own
+    line, done, left = lambda n: rows[n].strip() and not rows[n].lstrip().startswith('【') and not option(rows[n]) and not (n and ONLY.match(rows[n - 1])), set(), []
+    for choice, what, form, clear, piece in wants:
+        given = {n: there for n, row in enumerate(rows) if (n, what) not in done for sign in EFFECT.findall(row) for x, there in gifts(sign, m)[0] if x == what}
+        way, hits = ways[choice], [n for n in given if n in ways[choice]] or ([] if choice else [*given])
+        if not clear or given and not hits and not sure:  # the outline says more than is understood here: what there is stays as it is
+            left += [] if clear or form in given.values() else [(piece, form)]
+            continue
+        if not hits:
+            on = next(filter(line, way[1:]), way[0]) if choice else next((n for n in reversed(way) if line(n) and not pad(rows[n])), None)
+            if on is None or not choice and ('【结束】' in text or m['apart']):
+                left.append((piece, form))
+                continue
+            rows[on], hits = f'{rows[on].rstrip()}【效果：{form}】', [on]
+        for n in hits if pad(rows[hits[0]]) and not choice else hits[:1]:  # below choices each of the ways has it for itself
+            rows[n] = signed(rows[n], m, lambda other, there: form if other == what else there)
+            done.add((n, what))
+    if sure or '无' in gains and not wants and not GOODS.search(gains):
+        rows = [signed(row, m, lambda what, form: form if form.startswith('获得') or (n, what) in done else '') for n, row in enumerate(rows)]
+    return '\n'.join(rows), left
+
+
+def option(row):
+    """The words of a line that is a choice, '' for any other."""
+    chosen = studio_script.CHOICE.fullmatch(row.strip())
+    return outlines._bare(re.sub('【[^】]*】', '', chosen[1])) if chosen else ''
+
+
+def offered(text):
+    return Counter(o for o in map(option, text.split('\n')) if o)
+
+
+def parts(text):
+    """{number: script} of a text with a mark before every scene."""
+    out, now = {}, None
+    for row in text.split('\n'):
+        mark = SCENE.fullmatch(row)
+        if mark:
+            sign = mark[1] or mark[2]
+            now = out.setdefault(int(sign) if sign.isdigit() else NUMBER[sign], [])
+            now += [mark[3]] if re.search('^【|[。！？…”]$', mark[3].strip()) else []  # behind the mark some write the name of the place
+        elif now is not None:
+            now.append(row)
+    return {n: '\n'.join(rows) for n, rows in out.items() if any(r.strip() for r in rows)}
+
+
+def handed(answer):
+    """({number: script} of the scenes in an answer, those that were announced and are missing or broke off in the middle)"""
+    text = re.sub(r'(?m)^\s*```.*$', '', answer.replace('\r', '')).replace('\u3000', '  ')
+    body, whole, _ = text.partition('【完】')
+    found, laid = parts(body), {int(m[1]) for m in map(PLAN.fullmatch, body.split('【第')[0].split('\n')) if m}
+    if not found and '【背景' in body:  # the marks were forgotten: every place is a scene
+        rows = [r for r in body.split('\n') if r.strip() and not PLAN.fullmatch(r) and '【分场】' not in r]
+        starts = [n for n, r in enumerate(rows) if r.startswith('【背景')] or [0]
+        found = {k: '\n'.join(rows[a:b]) for k, (a, b) in enumerate(zip(starts, [*starts[1:], len(rows)]), 1)}
+    found = {n: v for n, v in ((n, cleaned(v.split('\n'))) for n, v in found.items()) if v}
+    broken = {max(found)} if found and not whole and not re.search(r'[。！？…”）】—~～♪]\s*$', body) else set()
+    return found, sorted(laid - set(found) | broken) if found else []
+
+
+def cleaned(rows):
+    """A script without what is no part of it, the protagonist under the name the tools know, nothing said twice in a row and no line longer than the box."""
+    out = []
+    for row in rows:
+        row = re.sub(r'^(\s*)(?:白雨|\{0\}|\{3\})(?=\s*[（(：:])', r'\1主角', row.expandtabs(4).rstrip()).replace('白雨', '{0}')
+        if row.strip() and not re.fullmatch(r'\s*(?:【正文】|（?剧本.{0,12}）?|[-—=*]{3,})\s*', row) and (not out or row.strip() != out[-1].strip()):
+            out += parted(row)
+    return '\n'.join(out)
+
+
+def parted(row):
+    """A line that does not fit into its box, cut in two at the end of a sentence."""
+    body = row.strip()
+    lead = re.match(r'[^：:（(【。]{1,12}(?:[（(][^）)]*[）)])?[：:]', body)
+    who, said = (lead[0], body[lead.end():]) if lead else ('', body)
+    cuts = [m.end() for m in re.finditer(r'[。！？…”]+', said) if 12 < m.end() < len(said) - 6]
+    if len(re.sub('【[^】]*】', '', said)) <= BOX or not cuts or option(row) or body.startswith('【'):
+        return [row]
+    at = min(cuts, key=lambda c: abs(c - len(said) / 2))
+    return [pad(row) + who + said[:at], *parted(pad(row) + re.sub(r'[（(][^）)]*[）)]', '', who) + said[at:].strip())]
+
+
+def heard(text):
+    """[(line, who or '', words)] of a script, as studio_chapter counts them."""
+    out = []
+    for n, row in enumerate(text.split('\n'), 1):
+        said = studio_script.SIGN.sub('', row).strip()
+        if option(row):
+            out.append((n, CHOICE, studio_script.CHOICE.fullmatch(said)[1]))
+        elif said and not SCENE.fullmatch(row):
+            line = studio_script.spoken(said, {})
+            out.append((n, '、'.join(line['speaker']) if isinstance(line.get('speaker'), list) else line.get('speaker') or '', line['text']))
+    return out
+
+
+def long(text):
+    """How many lines a player sees on the longest way through."""
+    try:
+        return studio_script.longest(studio_script.read(played(text)))
+    except AgentError:
+        return sum(who != CHOICE for _, who, _ in heard(text))
+
+
+def fits(old, new, wanted=()):
+    """Whether a script can still be read and offers the choices it did, or one the outline asks for in place of another."""
+    was, now, wanted = offered(old), offered(new), set(map(outlines._bare, wanted))
+    try:
+        studio_script.read(played(new))
+    except AgentError:
+        return False
+    lost, more = was - now, now - was
+    return set(more) <= wanted and lost.total() <= more.total() and not set(lost) & wanted
+
+
+def mended(text, answer, wanted=(), refused=()):
+    """The script with the lines that were handed back. A change that would take a choice away or break the script is not taken, and a gain stays on its line
+    unless it was what nobody could read (`refused`: those lines). `wanted`: choices that may be added."""
+    rows, answer = text.split('\n'), answer.replace('\r', '').split('\n')
+    found = [m for m in map(CHANGE.fullmatch, answer) if m] or [m for m in map(LOOSE.fullmatch, answer) if m]
+    if not found:  # some hand back the whole text
+        new = joined(handed('\n'.join(answer))[0])
+        return new if new and long(new) >= .8 * long(text) and fits(text, new, wanted) else text
+
+    def laid(out, n, how, new):
+        """One change. What is added is set in like the line above it, and further below a choice."""
+        first, *more = out[n]
+        if how == '-':
+            first = None
+        elif not how:
+            first = (pad(new) if len(pad(new)) > 1 else pad(rows[n])) + new.strip() + ''.join(s for s in re.findall('【效果[^】]*】', rows[n]) if '【效果' not in new and n + 1 not in refused)
+        else:
+            above = (more or [rows[n]])[-1]
+            more = [*more, (pad(new) or pad(above) + '  ' * bool(option(above) and not option(new))) + new.strip()]
+        return [*out[:n], [first, *more], *out[n + 1:]]
+    steps = [(int(m[1]) - 1, m[2].translate({0xff0b: '+', 0xff0d: '-'}), re.sub(rf'^\s*{m[1]}\s(?=\s*\S)', '', m[3].rstrip())) for m in found if 0 < int(m[1]) <= len(rows)]
+    steps = [(n, how, new) for n, how, new in steps if how == '-' or new.strip() and new.strip() not in SAME and (how or not SCENE.fullmatch(rows[n]))]
+    flat, out = lambda out: '\n'.join(r for part in out for r in part if r is not None), [[row] for row in rows]
+    whole = out
+    for step in steps:
+        whole = laid(whole, *step)
+    for step in () if fits(text, flat(whole), wanted) else steps:  # something among them does harm: one after the other
+        trial = laid(out, *step)
+        whole = out = trial if fits(text, flat(trial), wanted) else out
+    return cleaned(flat(whole).split('\n'))
+
+
+def without(rows, message):
+    """(the line a refusal is about, what nobody can read on it, the lines without that): a sign goes, and what somebody says whom nobody knows is told by
+    the narrator. When the refusal names neither, there is nothing to take out: ('' and the line of a choice it is about, or 0)."""
+    quoted = [x.strip(' ：:') for q in re.findall(r'[“「]([^“”「」]{1,60})[”」]|(?<!\d)(\d{4,})', message) for x in q if x.strip(' ：:')]
+    for n, row in enumerate(rows):
+        lead = re.match(r'\s*([^：:（(【]{1,40}?)\s*((?:[（(][^）)]*[）)])?)\s*[：:]\s*', row)
+        for q in quoted:
+            sign, names = next((s for s in re.findall('【[^】]*】', row) if q in s), ''), lead[1].split('、') if lead else []
+            if sign or q in names:
+                words, others = row[lead.end():] if lead else '', '、'.join(x for x in names if x != q)
+                rest = row.replace(sign, '', 1).rstrip() if sign else pad(row) + others + lead[2] + '：' + words if others else f'{pad(row)}{q}说：“{words}”' if words.strip() else ''
+                return n + 1, sign or q, [*rows[:n], *([rest] if rest.strip() else []), *rows[n + 1:]]
+    return next((n for n, row in enumerate(rows, 1) if option(row) and option(row) in map(outlines._bare, quoted)), 0), '', rows
+
+
+def in_words(message):
+    """A refusal of the tools for somebody who only writes text: without what is said about tools and numbers."""
+    kept = [x for x in re.split('(?<=[。；])', message) if not re.search(r'list_\w+|\bfind\b|编号|speaker|displayName|_assets', x)]
+    text = re.sub(r'(?:，以及)? ?\{"[^}]*\}', '', ''.join(kept) or message)
+    for word, said in (('effect', '效果'), ('condition', '条件'), ('check', '判定'), ('screen', '屏幕')):
+        text = re.sub(rf' ?\b{word}\b ?', said, text)
+    return text[:300]
+
+
+ending = lambda m: 8 if m['high'] >= 26 else 5  # the lines an ending of its own takes
+
+
+def lacking(text, m, lines):
+    """[(the choice it is about or '', what the outline asks for and the script does not have, how it is written)]"""
+    there, out, quote = offered(text), [], lambda some: '、'.join(f'“{x}”' for x in some)
+    lost = [o for o in m['options'] if outlines._bare(o) not in there]
+    if lost:
+        out.append(('', f'大纲写明的选项{quote(lost)}没有写进正文。', '写在引出选择的一句下面，以“- ”开头。'))
+    if m['owed'] and '【条件：选过「' not in text:
+        out.append(('', '大纲要求提到之前的选择，正文没有写到。', '在合适的位置，按每一种选择各写一两句，前一行分别写' + '、'.join(f'【条件：{c}】' for c in m['owed'][:4]) + '。'))
+    ways = [o for s in lines or [] for o in s.get('options') or [] if outlines._bare(o['text']) in set(map(outlines._bare, m['options']))]
+    bare = [o['text'] for o in ways if not o.get('lines')]
+    if bare:
+        out.append((bare[0], f'选项{quote(bare)}之后没有只属于它的内容。', '把属于它的几行前空两格交回，或在它下面补写几行反应。'))
+    out += [('', f'大纲写明的收获“{piece}”没有写进正文。', f'得到它的那一句末尾写【效果：{form}】。') for piece, form in rewarded(text, m)[1]]
+    if m['apart'] and not lost and any(o.get('rejoin') is not False for o in ways):
+        out.append((ways[0]['text'], f'{quote(m["options"])}没有写到各自的结尾。', f'选项末尾写【结束】，每一支不少于 {ending(m)} 行，末行为旁白。'))
+    elif hasty := [o['text'] for o in ways if m['apart'] and o.get('lines') and studio_script.longest(o['lines']) < ending(m)]:
+        out.append((hasty[0], f'选项{quote(hasty)}的结局写得太短。', f'每一支补到 {ending(m)} 行以上，末行为旁白。'))
+    return out
+
+
+def plain(text, size=60):
+    """What is wrong, for the author: every sentence up to the point where it only says something to a tool, and no more of them than it takes to know."""
+    out = ''
+    for said in re.findall('(?:“[^”]*”|《[^》]*》|[^。！])+', re.sub(r'(?<=”)1\. ', '', str(text or '').split('修复：')[0])):
+        clauses = re.findall('(?:“[^”]*”|《[^》]*》|[^，；])+[，；]?', said.strip())
+        cut = next((n for n, x in enumerate(clauses) if TOOLISH.search(re.sub('“[^”]*”|《[^》]*》', '', x))), len(clauses))
+        out += ''.join(clauses[:cut]).rstrip('，；') + '。' if cut and len(out) < size else ''
+    return out
+
+
+# ── the requests ──
+def rules(author, pid, row, memory=''):
+    """What is the same for every chapter. It stands in front, so that a service recognises it and charges little for it."""
+    guide = re.sub(r' ?\[\d{4,}(?:[,，、] ?\d+)*\]', '', (assistant_rules._book()['topics'].get('写作规范') or {}).get('text') or '')
+    memory = re.sub(r'〔[^〕]*〕|。与作者本条消息冲突时，以本条消息为准', '', memory)
+    doc = author._load(pid)[1]
+    extras = '、'.join(x for x in EXTRAS if len(author._namesakes(doc, x)) == 1)
+    return '\n\n'.join(filter(None, [RULES, memory and '# 作者的规矩（与其他说明不同时，以此为准）\n' + memory, '# 背景的名称（只用这些）\n' + '、'.join(studio_chapter.scenery(doc)),
+                                     '# 人物\n' + '\n\n'.join(studio_chapter.voices(author, pid, row)), (f'路人可以用这些名字说话：{extras}。' if extras else '') + '此外的路人不单独说话，写进旁白：老板头也不抬：“两块五。”', guide]))
+
+
+def ask_whole(m):
+    known, low, high, named = scoring.data(), m['low'], m['high'], '、'.join(f'“{o}”' for o in m['options'])
+    scenes = '1 至 2' if high < 26 else '2 至 3' if high < 42 else '3 至 4' if high < 90 else '4 至 6'
+    must = named and f'大纲写明的选项一个不少，文字不改：{named}。' + (f'每个选项写到各自的结尾，选项末尾写【结束】，不再汇合；每一支不少于 {ending(m)} 行，末行为旁白。\n' if m['apart'] else
+                                                            f"每个选项之后写只有选了它才看得到的事，各支长短不必一样：长的一支 {'8 至 12' if high >= 26 else '4 至 6'} 行，短的可以 {'3 至 6' if high >= 26 else '2 至 3'} 行。\n")
+    return (f"{m['text']}\n\n写第 {m['n']} 章。分 {scenes} 场，{'沿任意一种选择从头读到尾，' if named else ''}正文 {low} 至 {high} 行，共约 {low * PER // 50 * 50} 至 {high * PER // 50 * 50} 字。\n{must}"
+            f"大纲中的每一件事都写成看得见的场面，不用一句话带过。{END}\n" + FORM.format(moods='、'.join(known['moods']), scenes='、'.join(known['scenes'])))
+
+
+def ask_scene(n, now, low, last):
+    high = round(low * 1.3)
+    return ((f'第 {n} 场只有 {now} 行，太短，其余各场不变。' if now else f'第 {n} 场没有写完，其余各场不变。') + '按分场中这一场的三步从头写完整场，写成你来我往的场面：先交代眼前的事，中间有一次误会、迟疑或外来的打断，'
+            + (END if last else '末尾引到下一场。') + f'写 {low} 至 {high} 行，约 {low * PER // 10 * 10} 至 {high * PER // 10 * 10} 字，与前后各场接得上。这一场的选项一个不少，文字不改。\n'
+            f'只交回这一场：第一行【第 {n} 场】，第二行【背景：地点】，第三行【气氛：情绪／场面】，最后一行【完】。')
+
+
+def ask_mend(text, flat=(), faults=(), remarks=(), wish=''):
+    """Everything that is to be put right, in one request."""
+    say = [f'作者看过全文，提出以下意见。按意见修改正文：\n{wish}' if wish else '正文要改以下几处。', *(f"{f['say']}\n第 {'、'.join(map(str, f['lines']))} 行：{f['how']}" for f in flat)]
+    say += ['写入时无法识别或缺少内容，必须改好：\n' + '\n'.join(f"[{f['line']}] {f['what']}" for f in faults)] if faults else []
+    say += ['一位没有看过大纲的玩家读完，指出以下几处。逐条对照正文判断，成立的改好，不成立的保留：\n' + '\n'.join(f"[{f['row']}] {f['sort']}：{f['what']}" + (f"。可改为：{f['better']}" if f.get('better') else '') for f in remarks)] if remarks else []
+    return '\n\n'.join([*say, f'现在的正文，行号在每行前面：\n{numbered(text)}', BACK])
+
+
+# ── one run ──
+class Halt(Stopped):
+    """Something else than the stop button ends the run. `why`: in words for its card."""
+
+    def __init__(self, why):
+        super().__init__(why)
+        self.why = why
+
+
+def rest(item):
+    """A run nobody is working on any more. What there is of a chapter stays for later."""
+    for r in item['rows']:
+        if r['state'] not in ('done', 'gone'):
+            r['state'] = 'wait'
+            for k in ('at', 'of', 'count'):
+                r.pop(k, None)
+    item['state'] = 'stop' if any(r['state'] == 'wait' for r in item['rows']) else 'done'
+
+
+def record(helper, session, turn):
+    """What a chapter has changed, {file: rows}, from the record that takes it back; nothing when there is none."""
+    path = helper.root / 'undo' / session.id / f'{turn}.json.gz'
+    return json.loads(gzip.decompress(path.read_bytes()))['files'] if turn and path.is_file() else {}
+
+
+def behind(row, doc):
+    """{chapter: those it has to wait for, or for a choice in them, that are no events yet}"""
+    row, out = outlines.keyed(row), {}
+    late = {e['key'] for e in row['events'] if not outlines.stands_for(doc, e)}
+
+    def names(v):
+        return [k for x in v for k in names(x)] if isinstance(v, list) else names(v.get('any') or v.get('event')) if isinstance(v, dict) else [v.split('.')[0]] if isinstance(v, str) else []
+    for e in row['events']:
+        x = outlines.reached(row, e)
+        out[e['key']] = late & {*names([x.get('after'), x.get('after_option')]), *names([c[2:] for c in outlines._many(x.get('condition')) if isinstance(c, list) and c[:1] == [3] and c[1:2] and c[1] in (1, 2, 3)])} - {e['key']}
+    return out
+
+
+class Run:
+    def __init__(self, helper, session, item, keys=None):
+        self.a, self.s, self.item, self.keys, self.lock, self.now, self.rows, self.found = helper, session, item, keys, helper.server.location_lock, None, [], {}
+        self.author, self.pid, self.at = studio_author.Author.around(helper.server.store), session.data['project'], str(item['outline'])
+        self.author.wish, self.author.enough, session.run = item.get('wish') or '', True, item['id']  # how long a chapter is, is judged here: no tool asks for more
+
+    def show(self, r=None, **more):
+        """The card as it is now, in the window and on disk."""
+        with self.s.lock:
+            for k in ('at', 'of', 'count') if r and 'state' in more else ():
+                r.pop(k, None)
+            (self.item if r is None else r).update(more)
+            index = next(n for n, i in enumerate(self.s.data['items']) if i is self.item)
+            self.a.publish({'s': self.s.id, 'i': index, 'item': json.loads(json.dumps(self.item))})
+        self.s.save()
+
+    def story(self):
+        """(the outline, the mod) as they are at this moment"""
+        return outlines.rows(self.author, self.pid).get(self.at), self.author._load(self.pid)[1]
+
+    # ── all chapters ──
+    def go(self):
+        self.show(state='run', why='', left=[])
+        try:
+            while self.next():
+                self.chapter(self.now)
+        except Halt as halt:
+            self.item['why'] = halt.why
+        except Stopped:
+            pass
+        except AgentError as error:  # settings the game cannot play, or a text the mod does not take
+            self.item['why'] = (f"第 {self.now['n']} 章“{self.now['title']}”未能写入：" if self.now else '') + (plain(in_words(error.message)) or '设置无法识别。')
+            (self.now or {})['fault'] = error.message
+        finally:
+            rest(self.item)
+            self.s.driver = None
+            if not self.s.deleted:
+                self.close()
+                self.show()
+
+    def next(self):
+        """The chapter that is written next: the first one that has everything it waits for, as outline and mod are at this moment."""
+        self.now, waits = None, [r for r in self.item['rows'] if r['state'] not in ('done', 'gone') and (not self.keys or r['key'] in self.keys)]
+        if self.s.stopping:
+            raise Stopped
+        if not waits:
+            return None
+        if self.s.data['mode'] == 'read':
+            raise Halt('当前为“仅讨论”，编写已停止。')
+        if self.allowance() <= LOW:
+            raise Halt(f'剩余额度不足 {LOW}%，编写已停止。')
+        with self.lock:
+            row, doc = self.story()
+        if not row or row['state'] != outlines.AGREED:
+            raise Halt('大纲已改回草稿，编写已停止。' if row else '大纲已删除，编写已停止。')
+        there = {e['key']: (n, e) for n, e in enumerate(row['events'], 1)}
+        for r in waits:
+            n, e = there.get(r['key']) or (r['n'], None)
+            event = outlines.written(doc, e) if e else 0
+            if not e or event and not self.begun(r):  # taken out of the outline, or written by the author's own hand
+                self.show(r, state='done' if event else 'gone', note=BY_HAND if event else NOT_THERE, **({'event': event, 'title': title(e)} if event else {}))
+            else:
+                r.update(n=n, title=title(e))
+        waits, first = [r for r in waits if r['state'] not in ('done', 'gone')], behind(row, doc)
+        self.now = next((r for r in waits if not first[r['key']]), None)
+        gone = next((k for r in waits for k in sorted(first[r['key']] - {x['key'] for x in waits})), None)
+        if gone and not self.now:  # taken back since
+            raise Halt(f'“{title(there[gone][1])}”是前置章，尚未编写。编写该章后再继续。')
+        self.now = self.now or next(iter(waits), None)
+        return self.now
+
+    def allowance(self):
+        """Percent that are left to the author as far as the service tells, the least of what counts for this model. Some only tell while they are at work."""
+        model, rows = str(self.s.data['model'] or 'gemini').lower(), self.a.quota(self.s.data['link'])['rows'] or self.rows
+        family = lambda name: re.findall('gemini|claude|gpt|opus|sonnet', name.lower())
+        return min((x['left'] for x in rows if 'left' in x and (not family(x['name']) or any(w in model for w in family(x['name'])))), default=100)
+
+    def begun(self, r):
+        """Whether the event of this chapter is the run's own, written just before the editor was closed."""
+        return bool(r.get('text') and record(self.a, self.s, r.get('turn')))
+
+    # ── one chapter ──
+    def chapter(self, r):
+        r.pop('fault', None)
+        self.show(r, state='try' if r.get('text') else 'write')  # the first look at everything takes a few seconds
+        with self.lock:
+            row, doc = self.story()
+            e = next(e for e in row['events'] if e['key'] == r['key'])
+            if outlines.written(doc, e):
+                return self.finish(r, outlines.written(doc, e))
+            wish = '\n'.join(filter(None, [self.item['wish'], r.get('wish')]))
+            m, told = self.named(studio_chapter.material(self.author, self.pid, self.at, r['key'], wish), doc), rules(self.author, self.pid, row, self.a.memory.told(self.pid))
+        mark = zlib.crc32(json.dumps({k: v for k, v in e.items() if k not in outlines.OWN}, sort_keys=True).encode())
+        if r.get('mark') != mark:  # what there is of it was written for other settings
+            for k in ('text', 'owed', 'ready', 'lost'):
+                r.pop(k, None)
+            r['mark'] = mark
+        self.writer, self.fresh, self.sound = Talk(self.a, self.s, told, 'writer'), True, None
+        try:
+            self.write(r, m)
+            if not r.get('ready'):
+                self.mend(r, m)
+            self.agree(r, m)
+        finally:
+            self.writer.close()
+            self.rows = (self.a.quotas.get(self.s.data['link']) or (0, self.rows))[1]
+        if self.s.stopping:
+            raise Stopped
+        self.put(r, m)  # a second or two that nothing interrupts
+
+    def names(self, *tables):
+        """{name: how many there are of it}"""
+        return Counter(bench_api.label(r) for t in tables for r in self.author._rows(self.pid, t).values())
+
+    def named(self, m, doc):
+        """The material of a chapter with the names its gains can speak of. Goods that share their name with others only have a number."""
+        who = m['chapter'].get('who')
+        return {**m, 'who': '' if who in NOTHING else self.author._person_name(doc, self.author._speaker(doc, who)), 'people': self.names('PersonCfg'), 'attrs': [x for x in self.names('PersonAttrCfg') if x and '（' not in x],
+                'goods': [x for x, n in self.names(*GOODS_OF).items() if n == 1]}
+
+    def say(self, m, text, now=''):
+        """One request to the writer. A conversation that begins in the middle of a chapter is given first what the chapter takes and what there is of it."""
+        text, self.fresh = '\n\n'.join(filter(None, [self.fresh and m['text'], self.fresh and now and f'已有的正文：\n{now}', text])), False
+        return self.writer.say(text)
+
+    def write(self, r, m):
+        if not r.get('text'):
+            self.fresh = False
+            found, owed = handed(self.writer.say(ask_whole(m)))
+            if not found:
+                raise links.LinkError('模型没有按要求的格式返回正文，请重试或更换模型。')
+            self.show(r, text=joined(found), owed=owed)
+        found, asked = parts(r['text']), set()
+        while not r.get('ready'):
+            owed, last = [n for n in r.get('owed') or [] if n not in asked], max([*found, *(r.get('owed') or [])])
+            each = max(6, round(m['low'] / max(len(found), last)))
+            short = [] if long(r['text']) >= m['least'] else sorted((n for n in found if n not in asked and long(found[n]) < each), key=lambda n: long(found[n]))
+            if not owed and not short:
+                break
+            n = [*owed, *short][0]
+            asked.add(n)
+            self.show(r, state='write', at=n, of=last)
+            got = handed(self.say(m, ask_scene(n, 0 if owed else long(found[n]), each, n == last), r['text']))[0]
+            new, old = got.get(n) or next(iter(got.values()), ''), found.get(n, '')
+            if new and (owed or long(new) > long(old)) and not offered(old) - offered(new):
+                found[n] = new
+            self.show(r, text=joined(found), owed=[x for x in owed if x != n])
+
+    def mend(self, r, m):
+        """What can be counted, what the tools would refuse and what somebody stumbles over who has never seen the outline: all of it in one request."""
+        self.show(r, state='try', text=tidy(r['text'], m))
+        with self.lock:
+            faults, clean, _ = self.checked(r, m)
+        if not any(f['sign'] for f in faults):  # the same text, with pictures that exist
+            r['text'] = clean
+        lines = heard(r['text'])
+        flat = [{**f, 'lines': [lines[k][0] for k in f['rows']]} for f in studio_chapter.prose([row[1:] for row in lines], fresh=True)]
+        if m['high'] >= assistant_reader.LEAST:
+            self.show(r, state='read')
+        remarks = assistant_reader.read(self.a, self.s, r['text'], m['before']) if m['high'] >= assistant_reader.LEAST else []
+        if faults or flat or remarks:
+            self.show(r, state='mend', count=len({*(f['line'] for f in faults), *(f['row'] for f in remarks), *(n for f in flat for n in f['lines'])}))
+            self.change(r, m, ask_mend(r['text'], flat, faults, remarks), [f['line'] for f in faults])
+        self.show(r, ready=True)
+
+    def change(self, r, m, request, refused=()):
+        """The writer has the last word. What still cannot be read is left out then, its words stay."""
+        text = tidy(mended(r['text'], self.say(m, request), m['options'], refused), m)
+        with self.lock:
+            faults, text, _ = self.checked({**r, 'text': text}, m)
+        self.show(r, text=text, lost=[*r.get('lost', []), *(f['say'] for f in faults if f['sign'])])
+
+    # ── can it be written ──
+    def checked(self, r, m):
+        """(faults, the script without the signs nobody can read, its lines as the tools take them or None). Every fault at once: what is refused is taken out of
+        a copy and the rest tried again. A picture nobody has is replaced by the nearest one. A fault: {line, sign, what (for the writer), say (for the author)}."""
+        rows, lines, faults, doc = r['text'].split('\n'), None, [], self.story()[1]
+        while lines is None and len(faults) < 16:
+            try:
+                lines = studio_script.read(played('\n'.join(rows)))
+                studio_chapter.tried(self.a.server.store, self.pid, m['shelf'], m['chapter'], lines)
+            except AgentError as error:
+                lines, place = None, re.search('背景“([^”]+)”', error.message)
+                near = studio_craft._scenery(doc, place[1])[:1] if place else ()
+                if near and any(f'【背景：{place[1]}】' in x for x in rows):  # by its name, or by its number when several have that name
+                    rows = [x.replace(f'【背景：{place[1]}】', f'【背景：{near[0][near[0][1] != place[1]]}】') for x in rows]
+                    continue
+                at, sign, rows = without(rows, error.message)
+                at = next((n for n, x in enumerate(r['text'].split('\n'), 1) if sign and sign in x), at)
+                known = not sign or sign.startswith('【')  # else it is somebody nobody knows
+                faults.append({'line': at or 1, 'sign': sign, 'what': in_words(error.message) + ('' if known else f'改由已有的人物来说，或写进旁白，例如：{sign}说：“……”'), 'say': f'有一处设置无法识别，已略去：{sign}' if known else f'“{sign}”不是已有人物，其台词已改为旁白。'})
+                if not sign:
+                    break
+        clean, last = '\n'.join(rows), next((n for n, who, _ in reversed(heard(r['text'])) if who != CHOICE), 1)
+        spot = lambda choice: next((n for n, row in enumerate(r['text'].split('\n'), 1) if choice and option(row) == outlines._bare(choice)), last)
+        lacks = [{'line': spot(choice), 'sign': '', 'say': say, 'what': say + how} for choice, say, how in lacking(clean, m, lines)]
+        self.sound = (lacks, clean, lines) if lines else None  # as it is, it need not be tried a second time
+        return [*faults, *lacks], clean, lines
+
+    # ── the author, when every change is to be confirmed ──
+    def agree(self, r, m):
+        while self.s.data['mode'] == 'ask':
+            self.show(r, state='ask')
+            answer = self.a.ask(self.s, {'title': f"写入第 {m['n']} 章“{m['title']}”", 'detail': r['text'], 'room': 60000, 'options': [{'id': 'allow', 'label': '写入'}, {'id': 'deny', 'label': '停止编写'}], 'free': True})
+            if not answer and not self.s.stopping:
+                raise Halt(f"第 {m['n']} 章“{m['title']}”未获确认，编写已停止。")
+            if answer in ('', 'deny') or NO_MORE.fullmatch(answer):
+                raise Stopped
+            if answer == 'allow' or GO_ON.fullmatch(answer):  # the same in words; anything else is a wish
+                return
+            self.show(r, state='mend')
+            self.change(r, m, ask_mend(r['text'], wish=answer))
+        if self.s.data['mode'] == 'read':
+            raise Halt('当前为“仅讨论”，编写已停止。')
+
+    # ── into the mod ──
+    def tool(self, name, label, given, run):
+        """One of the editor's own tools with everything that belongs to a write: the lock, the record, the row in the card, the picture in the work view."""
+        spec, ident = next(t for t in studio_mcp.TOOLS if t['name'] == name), uuid.uuid4().hex
+        event = lambda status, result='': self.a._emit(self.s, {'t': 'tool', 'id': ident, 'name': name, 'ours': True, 'title': label or spec['title'], 'input': given, 'status': status, 'result': result})
+        event('run')
+        try:
+            done = self.a.carry_out(self.s, spec, studio_mcp.persistent(run))
+        except BaseException as error:
+            event('bad', str(getattr(error, 'message', '')))
+            raise
+        event('ok')
+        return done
+
+    def put(self, r, m):
+        """The chapter becomes an event and is staged, in a record of its own. The name of that record is on disk before anything is written."""
+        with self.lock:
+            faults, clean, lines = self.sound if self.sound and self.sound[1] == r['text'] else self.checked(r, m)
+        if lines is None:
+            r.pop('ready', None)  # the next attempt asks for it once more
+            raise AgentError(faults[-1]['what'])
+        short, given, steps = long(clean) < m['least'], {'events': [{'key': r['key'], 'title': m['title']}]}, iter([('create_events', '')])
+        self.show(r, state='put', text=clean, turn=self.a._ledger(self.s), lost=[*r.get('lost', []), *(f['say'] for f in faults), *([f"篇幅偏短：一次可看到 {long(clean)} 句，目标为 {m['low']} 至 {m['high']} 句。"] if short else [])])
+        try:
+            made = studio_finish.create(self.author, self.pid, [{**given['events'][0], 'lines': lines}], m['shelf'] or None, lambda run: self.tool(*next(steps, ('suggest_staging', STAGING)), {'event': run.event} if hasattr(run, 'event') else given, run))
+            event = made['events'][0]['id']
+            self.same_choices(r, event)
+        finally:
+            self.a._settle(self.s, of=self.item['id'])
+        self.done(r, event, made['left'].get(event), made['stumbles'].get(event))
+
+    def finish(self, r, event):
+        """The editor was closed between writing a chapter and staging it: only the second half is done again, in the same record."""
+        self.show(r, state='put')
+        self.a._ledger(self.s, r['turn'])
+        try:
+            lines = studio_script.read(played(r['text']))
+            signs, order = studio_finish.moods(self.author, {'lines': lines}), sorted(int(k) for k in self.story()[1]['talks'] if str(k).isdigit() and int(k) // 1000 == event)
+            beats = [studio_finish.beat(words, order[n]) for n, words in signs if n < len(order)]
+            left, stumbles = self.tool('suggest_staging', STAGING, {'event': event}, lambda: studio_finish.lay(self.author, self.pid, event, beats))
+        finally:
+            self.a._settle(self.s, of=self.item['id'])
+        self.done(r, event, left, stumbles)
+
+    def done(self, r, event, left, stumbles):
+        found, self.found[event] = [*r.get('lost', []), *(plain(f['problem']) for f in left or []), *map(plain, stumbles or [])], (left or [], stumbles or [])
+        with self.lock:
+            doc = self.story()[1]
+            count, text = sum(str(k).isdigit() and int(k) // 1000 == event for k in doc['talks']), studio_script.told(self.author, doc, event)[0]
+        assistant_reader.known(self.s, event, text)  # it has been read: nobody need go through the same words once more
+        for k in ('text', 'owed', 'ready', 'mark', 'lost', 'wish'):  # it is in the mod now
+            r.pop(k, None)
+        self.show(r, state='done', event=event, lines=count, left=[x for x in dict.fromkeys(found) if x][:5])
+
+    def same_choices(self, r, event):
+        """A chapter that is written again gets its old number, its choices may get others: whatever waits for one of them is told the new number."""
+        texts = lambda rows: {outlines._bare(o.get('content')): int(k) for k, o in rows if o and str(k).isdigit() and int(k) // 100 == event}
+        turn = next((i['turn'] for i in reversed(self.s.data['items']) if i['k'] == 'changes' and i['turn'] != r['turn'] and any(x['table'] == 'EvtCfg' and x['id'] == str(event) and x['verb'] == 'add' for x in i['rows'])), None)
+        was = texts([(k, c[1]) for k, c in record(self.a, self.s, turn).get('Cfgs/zh-cn/OptionCfg.json', {}).items()])
+        now = texts(self.story()[1]['options'].items()) if was else {}
+        moved = {n: now[text] for text, n in was.items() if now.get(text, n) != n}
+
+        def carry():
+            draft = self.author._draft(self.pid)
+            own = [(key, k, draft.doc[key].pop(k)) for key, size in (('events', 1), ('talks', 1000), ('options', 100)) for k in [*draft.doc[key]] if k.isdigit() and int(k) // size == event]  # the chapter itself knows its choices
+            tables, told = studio_plot.relink(self.author, draft, lambda c: [[*c[:2], *(moved.get(v, v) for v in c[2:])]] if studio_plot.asked(c)[0] == 2 and set(c[2:]) & set(moved) else None)
+            for key, k, row in own:
+                draft.doc[key][k] = row
+            return self.author._save(draft, {}, tables) if told else {}
+        if moved:
+            self.tool('update_event', '更新后续章节的前置选项', {'event': event}, carry)
+
+    # ── what is left to be done ──
+    def close(self):
+        """What the chapters still lack: plain sentences for the author on the card, the words of the tools for the assistant with the author's next message."""
+        rows, todo, self.author.enough = {r['key']: r for r in self.item['rows'] if r['state'] == 'done' and r.get('lines')}, [], False
+        try:
+            with self.lock:
+                row, doc = self.story()
+                there = [(outlines.written(doc, e), title(e), e) for e in (row or {'events': []})['events'] if outlines.written(doc, e)]
+                mine = [event for event, _, e in there if e['key'] in rows]
+                if mine:
+                    left, stumbles = ({e: self.found.get(e, ((), ()))[k] for e in mine} for k in (0, 1))
+                    todo = (studio_craft.unfinished(self.author, self.pid, doc, mine, self.item['title'], left=left, stumbles=stumbles).get('unfinished') or []) + self.elsewhere([e for event, _, e in there if event in mine], rows)
+                    todo += [f"{f['say']} 修复：{f['how']}" for f in studio_chapter.across([(event, name, studio_chapter.heard(self.author, doc, event)[0]) for event, name, _ in there]) if set(f['events']) & set(mine)]
+        except Exception as error:  # the chapters are written: whatever goes wrong while looking at them is no reason to say otherwise
+            self.a.server.error_logs.write(error, operation='AI 助手：整理待处理事项')
+        beside = [x for r in rows.values() for x in r.get('left') or []]  # what is said beside its chapter need not be said below them all
+        self.item.update(left=[x for x in dict.fromkeys(map(plain, todo)) if x and not x.startswith('篇幅') and not any(y in x for y in beside)][:8], todo=todo)
+        tell(self.s, self.item)
+
+    def elsewhere(self, chapters, rows):
+        """What the outline wants beside a chapter and its text cannot hold: messages, posts and goods nobody has made yet."""
+        out, project, goods = [], self.author.store.project(self.pid), self.names(*GOODS_OF)
+        doc = self.story()[1]
+        waits = {t: json.dumps([v for r in self.author.store.editing_rows(project, t).values() if isinstance(r, dict) for v in r.values() if isinstance(v, list)]) for t in ('PhoneMsgCfg', 'KZoneContentCfg')}
+        for e in chapters:
+            said, event = [x.strip() for k in ('gains', 'staging', 'note') for x in re.split('[。；;\n]', str(e.get(k) or ''))], rows[e['key']]['event']
+            for name, words, table, tool in (('短信', studio_craft.SMS, 'PhoneMsgCfg', 'save_messages'), ('企鹅动态', studio_craft.POST, 'KZoneContentCfg', 'save_post')):
+                wish = next((x for x in said if words.search(x)), '')
+                if wish and str(event) not in waits[table]:
+                    out.append(f'“{title(e)}”：大纲要求的{name}尚未制作：“{wish}”。 修复：{tool}，condition 写 [[3, 1, {event}]]。')
+            for x in GOODS.finditer(gifts(str(e.get('gains') or ''), self.named({'chapter': e}, doc))[1]):
+                if re.search('物品|道具|书籍|[“「《×]', x[0]):  # “得到他的认可” is nothing one can hold
+                    out.append(f'“{title(e)}”：大纲要求的物品“{x[1]}”' + ('有多个同名内容，尚未给出。 修复：用 find 查到编号' if x[1] in goods else '尚未制作。 修复：用 save_records 新建') + '，再用 edit_line 在得到它的那一句写 effect。')
+        return out
+
+
+def told(item):
+    """A run in the words of the tools, for the model of the conversation: it was not there when the chapters were written."""
+    some = lambda state, note='': '、'.join(f"“{r['title']}”" + (f"（{r['event']}）" if state == 'done' else '') for r in item['rows'] if r['state'] == state and (r.get('note') or '') == note)
+    todo = [f"“{r['title']}”（{r['event']}）：{x}" for r in item['rows'] if r['state'] == 'done' for x in r.get('left') or [] if not any(x in more for more in item.get('todo') or [])] + [f"“{r['title']}”未能写入：{r['fault']}" for r in item['rows'] if r.get('fault')] + (item.get('todo') or [])
+    return ''.join([f"编辑器按大纲《{item['title']}》编写剧情。", *(f'{label}：{found}。' for label, found in (('已写好', some('done')), ('已由作者编写', some('done', BY_HAND)), ('已由作者撤回', some('gone', TAKEN_BACK)), ('尚未编写', some('wait'))) if found),
+                    '作者提出修改时，先用 get_event 读取最新内容。' if some('done') else '', '待处理：\n- ' + '\n- '.join(todo).replace('\n\n', '\n')[:4000] if todo else ''])
+
+
+def tell(session, item):
+    """The next message brings it along. What is newer takes the place of what was said of the same outline before."""
+    text = told(item)
+    session.data['told'] = '\n\n'.join([*(x for x in (session.data.get('told') or '').split('\n\n') if x and x.partition('》')[0] != text.partition('》')[0]), text])
+
+
+# ── who may start a run ──
+def _outlines(helper, session):
+    author = studio_author.Author.around(helper.server.store)
+    return author, outlines.rows(author, session.data['project']) if session.data['project'] else {}
+
+
+def _allowed(session):
+    if not session.data['project']:
+        raise AgentError('编辑器中没有打开模组。')
+    if session.data['mode'] == 'read':
+        raise AgentError('当前为“仅讨论”，不能写入模组。切换修改方式后再开始编写。', code='not_allowed')
+
+
+def begin(helper, session, outline, keys=None, wish=''):
+    """Puts down which chapters are to be written, or says why they cannot be. They are written as soon as the answer is over."""
+    _allowed(session)
+    with helper.server.location_lock:
+        author, found = _outlines(helper, session)
+        doc, at = author._writable(session.data['project'])[1], outlines.pick(found, outline)
+    if at is None:
+        raise AgentError('请选择要编写的大纲。')
+    row, names = found[at], [str(k).strip() for k in keys or []]
+    if row.get('next') or row['state'] != outlines.AGREED:
+        raise AgentError('大纲有修改等待确认。采用或不采用后再开始编写。' if row.get('next') else '大纲尚未确认。确认后再开始编写。', code='not_agreed')
+    names = [str(NUMBER.get(x[1], x[1])) if x else k for k in names for x in [re.fullmatch(r'第?\s*(\d+|[一二三四五六七八九十])\s*章?', k)]]  # “第一章” and “1”, as well as its key and its title
+    called = [(e, {e['key'], e.get('title'), str(n)}) for n, e in enumerate(row['events'], 1)]
+    lost = next((k for k in names if not any(k in some for _, some in called)), None)
+    if lost:
+        raise AgentError(f'大纲中没有“{lost}”这一章。本大纲的章：' + '、'.join(f'第 {n} 章“{title(e)}”' for n, e in enumerate(row['events'], 1)) + '。')
+    own = [e for e, some in called if e.get('original') in outlines.EMPTY and (not names or some & set(names))]
+    rows, first = [e for e in own if not outlines.written(doc, e)], behind(row, doc)
+    if not rows:
+        raise AgentError('所选章节均已写成事件。' if own else '改写原版剧情的章节由助手在对话中完成。')
+    coming = {e['key'] for e in rows}
+    missing = next((e for e in row['events'] if e['key'] in set().union(*map(first.get, coming)) - coming), None)
+    if missing:
+        raise AgentError(f'“{title(missing)}”是前置章，尚未编写。请一并编写。')
+    bare = next((e for e in rows if not str(e.get('plot') or '').strip()), None)
+    if bare:
+        raise AgentError(f'“{title(bare)}”尚未填写剧情。请在大纲中填写后再编写。')
+    session.data['write'] = {'outline': int(at), 'keys': [e['key'] for e in rows], 'wish': str(wish or '').strip()[:2000]}
+
+
+BY = re.compile(r'\s*按大纲《(.+?)》编写(?:第\s*([\d\s、，,至到~～—–-]+?)\s*章|尚未写成的章节)(.*)', re.S)
+YES = re.compile(r'\s*确认大纲《(.+?)》，开始编写()(.*)', re.S)
+
+
+def order(helper, session, text):
+    """The ready-made sentences of the window. Words behind them are a wish for this run: “按大纲《…》编写第 3 章“停刊”。结尾轻松一些。” Any other message is for the assistant."""
+    by = BY.fullmatch(text) or YES.fullmatch(text)
+    row = next((r for r in _outlines(helper, session)[1].values() if r['title'] == by[1]), None) if by else None
+    if not row:
+        return False
+    numbers = {n for part in re.split('[、，,]', by[2] or '') for ends in [[int(n) for n in re.findall(r'\d+', part)]] if ends for n in range(ends[0], ends[-1] + 1)}
+    chosen, wish = [e for n, e in enumerate(row['events'], 1) if n in numbers or not numbers], by[3]
+    if chosen and all(e.get('original') not in outlines.EMPTY for e in chosen):  # the original's own dialogue is changed in the conversation
+        return False
+    for e in chosen if numbers else ():
+        wish = wish.removeprefix(f'“{e.get("title") or "未命名"}”')
+    begin(helper, session, by[1], [e['key'] for e in chosen] if numbers else None, wish.strip(' 。.\n'))
+    return True
+
+
+def sentence(helper, given):
+    """The same in words, for a run that was started with a button: the conversation shows what the author has asked for."""
+    session = helper.session(given['id']) if given.get('id') else type('New', (), {'data': {'project': given.get('project')}})
+    row = _outlines(helper, session)[1].get(str(given.get('outline'))) or {'title': '', 'events': []}
+    numbers = '、'.join(str(n) for n, e in enumerate(row['events'], 1) if e['key'] in (given.get('keys') or ()))
+    return f"按大纲《{row['title']}》编写" + (f'第 {numbers} 章。' if numbers else '尚未写成的章节。') + str(given.get('wish') or '')
+
+
+def _run(session, ident=None):
+    found = [i for i in session.data['items'] if i['k'] == 'write' and ident in (None, i['id'])]
+    if not found:
+        raise AgentError('该次编写的记录已不存在。')
+    return found[-1]
+
+
+def onward(helper, session, ident=None):
+    """Go on with a run that was stopped."""
+    _allowed(session)
+    item = _run(session, ident)
+    if not any(r['state'] == 'wait' for r in item['rows']):
+        raise AgentError('所选章节均已写成事件。')
+    session.data['write'] = {'run': item['id']}
+
+
+def again(helper, session, ident, key, wish=''):
+    """One chapter is taken back and written again. What the author has changed in it since is not thrown away with it."""
+    _allowed(session)
+    item = _run(session, ident)
+    r = next((r for r in item['rows'] if r['key'] == key and r.get('turn')), {})
+    change = next((i for i in session.data['items'] if i['k'] == 'changes' and i['turn'] == r.get('turn')), None)
+    if not change:
+        raise AgentError('该章的修改记录已不存在，无法重写。')
+    there = str(r['event']) in _outlines(helper, session)[0]._load(session.data['project'])[1]['events']
+    if there and not change['undone']:
+        if changes.weighed(helper.server.store.project(session.data['project'], writable=True), record(helper, session, r['turn']), helper.api)[1]:
+            raise AgentError(f"“{r['title']}”写入后又有修改，未撤回。需要重写时，先在剧本中删除该事件。")
+        helper.undo({'id': session.id, 'turn': r['turn']})
+    r.update(state='wait', wish=str(wish or '').strip()[:2000])
+    for k in ('event', 'lines', 'left', 'note', 'turn'):
+        r.pop(k, None)
+    session.data['write'] = {'run': item['id'], 'keys': [key]}
+
+
+def run(helper, session):
+    """Carries out what was ordered. Called when the answer is over, in its thread."""
+    asked = session.data.pop('write', None) or {}
+    if asked.get('run'):
+        item = _run(session, asked['run'])
+    elif asked:
+        row = _outlines(helper, session)[1].get(str(asked['outline'])) or {'title': '', 'events': []}
+        item = {'k': 'write', 'id': uuid.uuid4().hex, 'outline': asked['outline'], 'title': row['title'], 'state': 'run', 'why': '', 'wish': asked['wish'], 'left': [],
+                'rows': [{'key': e['key'], 'n': n, 'title': title(e), 'state': 'wait'} for n, e in enumerate(row['events'], 1) if e['key'] in asked['keys']]}
+        helper._put(session, item)
+    if asked:
+        Run(helper, session, item, asked.get('keys')).go()
+
+
+def undone(helper, session, change):
+    """A chapter was taken back, or the taking back was: its row says so, and so does what the assistant is told."""
+    for index, item in enumerate(session.data['items']):
+        for r in item['rows'] if item['k'] == 'write' else ():
+            if r.get('turn') == change['turn']:
+                r.update({'state': 'gone', 'note': TAKEN_BACK} if change['undone'] else {'state': 'done', 'note': ''})
+                helper.publish({'s': session.id, 'i': index, 'item': json.loads(json.dumps(item))})
+                tell(session, item)
+
+
+LEFTOVER = re.compile(r'\s*处理按大纲《(.+?)》编写后的待处理事项。?\s*')
+
+
+def remind(helper, session, text):
+    """What was left open is looked up anew when the author hands it to the assistant: some of it may be done, and the list may have been told long ago."""
+    asked = LEFTOVER.fullmatch(text)
+    item = next((i for i in reversed(session.data['items']) if i['k'] == 'write' and i['title'] == asked[1]), None) if asked else None
+    if item and session.data['project']:
+        Run(helper, session, item).close()
+        session.run = None
+
+
+# ── the tool ──
+def write_chapters(h, a):
+    begin(h.assistant, h.session, a.get('outline'), a.get('chapters'), a.get('wish') or '')
+    agreed = h.session.data.get('agreed') or {}
+    if agreed.get('at') == assistant_story.turn(h.session) and agreed.get('only') == str(h.session.data['write']['outline']):  # “仅确认大纲”, a moment ago
+        h.session.data.pop('write')
+        raise AgentError('这份大纲暂不编写，由作者决定何时开始。用一句话说明大纲已保存。', code='not_agreed')
+    return {'accepted': True, 'next': '编写在本次回复结束后开始。用一句话结束本次回复，不要自己写这些章。'}
+
+
+def tools():
+    from assistant_tools import _tool
+    return [_tool('write_chapters', '按大纲编写', '把已确认大纲中的整章交给编辑器逐章编写、通读、编排演出并保存。作者要求写整章时用；补几句、改已有的内容用其他工具。chapters 写 key，省略为全部未写的章；wish 写作者对这次编写的要求。',
+                  {'outline': {'type': ['string', 'integer']}, 'chapters': {'type': 'array', 'items': {'type': 'string'}}, 'wish': {'type': 'string'}}, ['outline'])]
+
+
+CALLS = {'write_chapters': {'run': write_chapters, 'free': True}}

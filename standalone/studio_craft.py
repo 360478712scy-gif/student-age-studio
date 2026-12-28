@@ -171,8 +171,10 @@ def _several(author, mod, events, feelings, apply, replace):
     return {**({'saved': True} if apply else {}), 'events': out, **notes, 'note': ('ask 中的句子原版多会改变表情，请判断情绪，写进 feelings（键为句编号）后再次调用。' if any(o.get('ask') for o in out) else '') + ('接着用 review_event 核对，再用 play_event 试播。' if apply else '写入：以相同参数加 apply=true 再调用一次。')}
 
 
-def suggest(author, mod, event=None, draft=None, feelings=None, apply=False, replace=False, storyline=None):
-    """Entrances, faces and movements for an event that exists (by its number), for several or a whole storyline, or for one that is about to be written."""
+def suggest(author, mod, event=None, draft=None, feelings=None, apply=False, replace=False, storyline=None, fresh=None, only=None):
+    """Entrances, faces and movements for an event that exists (by its number), for several or a whole storyline, or for one that is about to be written.
+    `fresh`: the event has just been written from a script, whose entrances and exits get their manner and whose repeated faces go; `only`: the lines
+    of it that are new, everything on the others stays."""
     if sum(v not in (None, '', {}, []) for v in (event, draft, storyline)) != 1:
         raise AgentError('请写 event（已有的事件，可为数组）、storyline（一条剧情线）或 draft（尚未写入的事件，写法与 create_events 的一项相同）中的一项。')
     if storyline or isinstance(event, list):
@@ -197,21 +199,22 @@ def suggest(author, mod, event=None, draft=None, feelings=None, apply=False, rep
     if not chain:
         raise AgentError('这个事件还没有对话。')
     about, felt = _about(author, project['id'], doc, row, ident), _feelings(author, doc, feelings, set(chain))
-    talks, free = _cleared(author, doc, row, chain)
+    new = set(chain if only is None else only) if fresh else set()
+    talks, free = _cleared(author, doc, row, chain, only)
     if replace:
         for t in felt:
             talks[str(t)]['roles'] = [a for a in acts(talks[str(t)]) if a[1] != 3000 or a[0] not in felt[t]]
     vain = _vain(author, doc, talks)
-    made = _arranged(author, doc, row, talks, about, felt, vain)
+    made = _arranged(author, doc, row, talks, about, felt, vain, new)
     changed = {}
-    for t in chain:
-        now = _merged(made.get(t), talks[str(t)], t in free)
+    for t in chain if only is None else [t for t in chain if t in only]:
+        now = craft.merged(made[t], acts(talks[str(t)])) if t in made else acts(talks[str(t)])
         if now != acts(doc['talks'][str(t)]) or {'call', 'hang'} & set(made.get(t) or ()):
             changed[t] = now
     answer = {'event': ident, 'kind': about['kind'], **({'stage': about['stage']} if about['stage'] else {}), 'clothes': _clothes(doc, row, chain), **_told_vain(author, doc, vain)}
     ask, grounds = {**_missing(author, doc, felt, about), **_asked(author, doc, made, chain, felt), **_absent(author, doc, row, talks, made, about)}, _grounds(author, project['id'], doc, row, chain, about)
     if work:
-        opens = next((g['background'][0] for g in grounds.get('backgrounds', ()) if g['talk_id'] == chain[0] and g.get('background') and 'fix' not in g), None)
+        opens = next((g['background'][0] for g in grounds.get('backgrounds', ()) if g['talk_id'] == chain[0] and g.get('background') and 'fix' not in g and (only is None or chain[0] in only)), None)
         if opens:  # any picture of the place is better than what happened to be on the screen before
             work.row('talks', chain[0])['bg'] = opens['id']
             answer['opens'] = f'第一句没有背景，已按文字写入“{opens["name"]}”（{opens["id"]}）。不符时用 edit_line 改，talk_id={chain[0]}。'
@@ -225,7 +228,7 @@ def suggest(author, mod, event=None, draft=None, feelings=None, apply=False, rep
                 line['screenEffect'][1] = _home(doc, made[t]['call'], [doc['talks'][str(x)] for x in chain])
                 continue
             if t in free and speaker_of(line) == NARRATOR:
-                line['highlights'] = _lit(doc, line, made, t)
+                line['highlights'] = _spotlit(doc, line)
         shown = {t: {**({'stage': [a['text'] for a in author._described(doc, roles)]} if roles else {}), **{k: v for k, v in _edit(author, doc, made.get(t), {}).items() if k == 'screen'}} for t, roles in changed.items()}
         done = [{'talk_id': t, **what} for t, what in shown.items() if what]
         answer.update(changed=done[:MOST], **({'more': len(done) - MOST} if len(done) > MOST else {}))
@@ -253,7 +256,7 @@ ACTS = re.compile('正|在|把|将|给|往|忙|放|拿|端|夹|踢|拍|笑|看|�
 def _absent(author, doc, row, talks, made, about):
     """People the narrator shows doing something who are not on the stage, and lines on which somebody goes without a word about who it is:
     both are for the caller to decide. Of the first the original brings in every other one."""
-    staged = {k: {**r, 'roles': [*craft.raw(made[int(k)]), *acts(r)] if int(k) in made else acts(r)} for k, r in talks.items()}
+    staged = {k: {**r, 'roles': craft.merged(made[int(k)], acts(r)) if int(k) in made else acts(r)} for k, r in talks.items()}
     cast = {w for r in staged.values() for w in (*ids(r.get('roleIds')), *[a[0] for a in acts(r)])}
     names, seen, out = {w: [n for n in p['names'] if len(n) > 1] for w, p in sorted(_people(doc).items(), key=lambda x: x[0] not in cast) if w > 0 and (w in cast or author._namesakes(doc, p['names'][0] if p['names'] else '') in ([], [w]))}, set(), []
     here = {k: r for k, r in staged.items()}
@@ -274,10 +277,10 @@ def _absent(author, doc, row, talks, made, about):
             **({'parted': parted[:4], 'partedNote': '旁白写到有人离开，on 是此刻仍在台上的人。走掉的在该句写 exit；换了地点的写 background，并用 cast 重新安排登场。'} if parted else {})}
 
 
-def _arranged(author, doc, row, talks, about, felt, vain=None):
+def _arranged(author, doc, row, talks, about, felt, vain=None, fresh=(), plain=False):
     habits = craft.data()['habits']
     usual = habits.get(craft.season(about['kind'], about['stage'] or '初中')) or habits.get(about['kind']) or {}
-    return craft.arrange(ids(row.get('talkId')), talks, doc.get('options') or {}, _backgrounds(doc), people=_people(doc), main=int(craft.num(row.get('npc'))), lover=about['lover'] or about['kind'] in (scoring.LOVE, scoring.CONFESS), stage=about['stage'], sex=about['sex'], feelings=felt, pick=_faces(author, doc), hints=vain, least=(usual.get('动作') or (0, 0))[1])
+    return craft.arrange(ids(row.get('talkId')), talks, doc.get('options') or {}, _backgrounds(doc), people=_people(doc), main=int(craft.num(row.get('npc'))), lover=about['lover'] or about['kind'] in (scoring.LOVE, scoring.CONFESS), stage=about['stage'], sex=about['sex'], feelings=felt, pick=_faces(author, doc), hints=vain, least=(usual.get('动作') or (0, 0))[1], fresh=fresh, plain=plain)
 
 
 def _vain(author, doc, talks):
@@ -302,9 +305,9 @@ def _without(author, doc, line, faces):
     return {**({'expression': '无'} if faces and who in faces else {}), **({'expressions': {_name(author, doc, w): '无' for w in others}} if others else {})}
 
 
-def _cleared(author, doc, row, chain):
+def _cleared(author, doc, row, chain, only=None):
     """(the lines without the entrances the editor has put down by itself, the lines where that is so). A scene in which anybody
-    enters differently was staged by somebody and stays as it is."""
+    enters differently was staged by somebody and stays as it is, and so does one that has other lines than `only`."""
     entrance = lambda a: a[1] in ENTRY or a[1] == 3007
     talks = {str(t): {**doc['talks'][str(t)], 'roles': acts(doc['talks'][str(t)])} for t in chain}
     if int(craft.num(row.get('type'))) in (70, 71):
@@ -324,23 +327,14 @@ def _cleared(author, doc, row, chain):
                 seen.add(x)
                 scene.append(x)
                 todo += author._following(doc, x)
-            if not differs & set(scene):
+            if not differs & set(scene) and (only is None or set(scene) <= set(only)):
                 free |= set(scene)
     for t in free:
         talks[str(t)]['roles'] = [a for a in talks[str(t)]['roles'] if not entrance(a)]
     return talks, free
 
 
-def _merged(add, row, free):
-    """The movements of a line with what is proposed for it: entrances first, somebody's own next, exits last."""
-    if not add:
-        return acts(row)
-    new = craft.raw(add)
-    first, last = [a for a in new if a[1] in ENTRY or a[1] == 3007], [a for a in new if a[1] in EXIT]
-    return [*first, *acts(row), *[a for a in new if a not in first and a not in last], *last]
-
-
-def _lit(doc, line, made, t):
+def _spotlit(doc, line):
     """Whoever the narrator describes stands in the light."""
     people, text = _people(doc), craft.words(line)
     return [w for w in dict.fromkeys([*[a[0] for a in acts(line)], *people]) if w >= 0 and ('你' in text if w == 0 else any(n in text for n in people.get(w, {}).get('names', ())))][:3]
@@ -354,6 +348,8 @@ def _said(name, move):
     who, code, more = name(move[0]), int(move[1]), list(move[2:])
     if code in (1001, 1002) and len(more) == 3 and not more[2] and more[1] in SIDE:
         return [who, CALLED[code], SIDE[more[1]]]
+    if code == 1001 and len(more) == 4 and not more[2] and more[1] in SIDE and more[3] in (1, 2):  # to the middle, from a side
+        return [who, CALLED[code], SIDE[more[1]], SIDE[more[3]]]
     if code in (3005, 3007) or code == 3001 and more == [1, 0, 0] or code == 3002 and more == [.4, 0]:
         return [who, CALLED[code]]
     if code == 3008 and more == [-100, 0]:
@@ -376,7 +372,7 @@ def _edit(author, doc, add, row, was=()):
     for w, side, slides in add['enter']:
         turned = w in add['turn']
         if slides or turned and side != 1:
-            more += [[w, 1001 if slides else 1002, 0 if slides else 1, side, 0], *([[w, 3007, 0]] if turned else [])]
+            more += [a for a in craft.raw(add) if a[0] == w and a[1] in (*ENTRY, 3007)]
         elif w == who:
             out['enter'] = SIDE[side]
         else:
@@ -469,7 +465,7 @@ def _elsewhere(author, doc, row, chain, about, at, bg):
     """Who stands where when the story goes on in another place from this line on, in the words of edit_line."""
     talks = {str(t): {**doc['talks'][str(t)], 'roles': acts(doc['talks'][str(t)])} for t in chain}
     talks[str(at)].update(bg=bg, roles=[a for a in talks[str(at)]['roles'] if a[1] not in ENTRY and a[1] not in (3004, 3007)])
-    return _edit(author, doc, _arranged(author, doc, row, talks, about, {}).get(at), talks[str(at)])
+    return _edit(author, doc, _arranged(author, doc, row, talks, about, {}, plain=True).get(at), talks[str(at)])
 
 
 def _scenery(doc, text, moved=False, place=0, also=()):
@@ -607,7 +603,10 @@ def review(author, mod, event=None, storyline=None):
     for ident in events:
         some, told = _held(author, pid, doc, ident, cited, events)
         looked.append(told)
-        found += some
+        found += some + [{'where': f'“{told["title"]}”的文字', 'problem': say, 'fix': how, 'weight': 3} for say, how in (_prose(author, doc, ident) if author._own(doc, 'events', ident) else ())]
+    if len(events) > 2:
+        import studio_chapter
+        found += [{'where': f'剧情线“{shelf.get("name")}”' if shelf else '这几个事件', 'problem': f['say'], 'fix': f['how'], 'weight': 4} for f in studio_chapter.across([(e, doc['events'][str(e)].get('title'), studio_chapter.heard(author, doc, e)[0]) for e in events])]
     if len(events) > 1:
         courted = _courted(author, doc, events)
         done = {title for some, _, _ in courted for e in some for title in [f'“{doc["events"][str(e)].get("title")}”的触发设置']}
@@ -697,15 +696,20 @@ def _held(author, pid, doc, ident, cited, others=()):
     import studio_stage
     tale = lambda sex, nets={}: nets.get(sex) or nets.setdefault(sex, studio_stage.tale_of(author, doc, sex))
     walked = craft.walk(row, talks, options, bgs, about['sex'] or 0, tale=tale)
-    odd = craft.staged(row, talks, options, bgs, people=people, sex=about['sex'], background=craft.brings(row, about['kind']), tale=tale)
+    odd = _traced(craft.staged(row, talks, options, bgs, people=people, sex=about['sex'], background=craft.brings(row, about['kind']), tale=tale), walked, lambda changed: craft.walk(row, {**talks, **changed}, options, bgs, about['sex'] or 0, tale=tale))
     grades, known = _reach(author, doc, row, ident)
     odd += craft.acted(walked, kind=about['kind'], people=people, stage=about['stage'], stages=craft.terms(grades) if known else (), sex=about['sex'], lover=about['lover'], own_faces=_own_faces(author, doc))
     odd += craft.chosen(row, talks, options, walked, kind=about['kind'], stage=about['stage'], people=people, cited=cited)
     timed = [c for c in craft.conditions(row) if c[0] in (1, 2) and c[:2] != [1, 99]]
     odd += craft.shaped(row, walked, kind=about['kind'], stage=about['stage']) + craft.dated(walked, grades, craft.rounds(row) if timed and known else ()) if own else []
     out = _next_round(author, doc, ident, walked, others) if own else []
+    line = next((ids(f.get('events')) for f in author._side(pid, 'EventFolderCfg').values() if ident in ids(f.get('events'))), others)
     for f in odd:
         extra = {}
+        if f['check'] == '篇幅偏短' and getattr(author, 'enough', False):  # as long as the author wants it
+            continue
+        if f.get('time') and int(craft.num(row.get('type'))) in (2, 522):  # open for one round only it would be wrong in another way
+            f['time'] = craft.wider(_turned(row, {'time': f['time']}), _mod(author, doc, line=line)['more'], _opens(author, doc, ident), _at_school(doc, row, author._chain(doc, ident))) or f['time']
         if f['check'] == '没有背景' and own:
             found = _opening(doc, row, author._chain(doc, ident))
             f['problem'] += f'按文字应为{"或".join(f"“{called}”（{b}）" for b, called in found)}。' if found else f'按这一场所在的地点选，如 {PLACES}。'
@@ -718,11 +722,9 @@ def _held(author, pid, doc, ident, cited, others=()):
             alone = lambda x: speaker_of(talks[str(x['line'])]) == x['person']
             extra['lines'] = [{'talk_id': x['line'], 'text': x['text'], **({'expression': '无'} if 'drop' in x and alone(x) else {'expressions': {name(x['person']): '无'}} if 'drop' in x else {'expressions': {name(x['person']): author._faces(doc, x['person'])[0].get(x['face']) or x['face']}} if 'face' in x else {'actions': [_said(name, a) for a in (*[a for a in acts(talks[str(x['line'])]) if a[1] not in STAYS], x['move'])]})} for x in f['lines']]
         out.append({'where': f'“{title}”' + ('' if f['check'] in WHOLE and f['check'] != '没有背景' else f'对话 {f["line"]}“{f["text"][:20]}”'), 'problem': f['problem'], 'fix': _repair(author, doc, f, ident), **extra, 'weight': WEIGHT.get(f['check'], 4 if f['sure'] else 1)})
-    strangers = {int(k) for k, p in doc['persons'].items() if str(k).isdigit() and (p.get('init') or [0])[0] not in (2, 3, 4)}
     game = author.store.catalog_rows('EvtCfg').get(str(ident))
     if own and not (game and all((game.get(k) or 0) == (row.get(k) or 0) for k in ('type', 'npc', 'mapId', 'condition', 'rate', 'maxcount'))):  # an original event keeps its own way of coming
-        for bad, what, fix in craft.timed(row, lit='effect' if _led(doc, ident) else 'action' if not craft.num(row.get('type')) and not craft.conditions(row) else False, more={**{int(k): r for k, r in doc['events'].items() if author._own(doc, 'events', k)}, 'people': {int(k) for k in doc['persons'] if str(k).lstrip('-').isdigit()} - strangers, 'names': {k: p['names'][0] for k, p in people.items() if p['names']}}, strangers=strangers, opening='。'.join(n.text for n in walked[:3] if n.narr), lessons=_at_school(doc, row, author._chain(doc, ident)) if own else False):
-            out.append({'where': f'“{title}”的触发设置', 'problem': what + '。', 'fix': mod_advice.call('update_event', event=ident, **fix) if fix else f'用 update_event 改写，event={ident}。', 'weight': 2 + 2 * bad})
+        out += [{'where': f'“{title}”的触发设置', 'problem': what + '。', 'fix': _calls(fields) if fields else f'用 update_event 改写，event={ident}。', 'weight': 2 + 2 * bad} for bad, what, fields in _when(author, doc, ident, line=line)]
     if own:
         piece = next((t for t in author._starts(pid, doc, author._chain(doc, ident), scoring.graph(talks, options, author._chain(doc, ident)))), None)
         if about['kind'] in (scoring.LOVE, scoring.CONFESS) and not piece:
@@ -739,8 +741,61 @@ def _held(author, pid, doc, ident, cited, others=()):
     return out, {'id': ident, 'title': title, 'kind': about['kind'], 'stage': about['stage'] or '未限定', 'lines': count, 'facesPer100': share['表情'], 'movesPer100': share['动作']}
 
 
+def _lit(doc):
+    """The events that effects of lines and options bring up."""
+    return {v for table in ('talks', 'options') for r in doc[table].values() for f in ('effect', 'effect2') for e in r.get(f) or [] if isinstance(e, list) and e[:2] in ([50, 100], [23, 100]) for v in e[2:] if isinstance(v, (int, float))}
+
+
 def _led(doc, ident):
-    return any(isinstance(e, list) and e[:2] in ([50, 100], [23, 100]) and ident in e[2:] for table in ('talks', 'options') for r in doc[table].values() for f in ('effect', 'effect2') for e in r.get(f) or [])
+    return ident in _lit(doc)
+
+
+def _traced(odd, walked, again):
+    """Findings of `craft.staged` that go back to one line, said there and once, with the call that puts it right: when the picture changes before
+    a call is over nobody who speaks behind it is seen, and two who turn their backs do so line after line. `again` walks the event with other lines."""
+    at, hang, out, begun = {}, {}, [], set()
+    for n in walked:
+        at.setdefault(n.t, []).append(n)
+
+    def cut(n):
+        p = craft.before(n)
+        return n.did['cut'] in ('new', 'same') and n.phone and p is not None and p.phone
+
+    def hidden(n):
+        """Whether the picture has changed on the way here while this very call went on."""
+        while n is not None and not cut(n):
+            n = None if n.code == 4007 else craft.before(n)
+        return n is not None
+
+    def away(n):
+        two = sorted(n.did['after'].items(), key=lambda x: x[1][1])  # {person: (side, x, y, face, picture)}, face 1 looks left
+        return len(two) == 2 and two[0][1][1] < two[1][1][1] and (two[0][1][3], two[1][1][3]) == (1, -1)
+    for n in filter(cut, walked):  # the narrator tells of it or the player says goodbye; whoever is at the other end would not be seen on that line
+        p = craft.before(n)
+        hang.setdefault(n.t, set()).add(n.t if set(p.who) & set(p.phone[1]) else p.t)
+    now = {t for some in hang.values() for t in some}
+    ends = [n for n in (again({str(t): {**at[t][0].row, 'screenEffect': [4008]} for t in now}) if hang else ()) if n.code == 4008]
+    idle = {n.t for n in ends} - now - {n.t for n in ends for p in [craft.before(n)] if p is not None and p.phone}  # hanging up later on does nothing any more
+    for f in odd:
+        nodes = at.get(f['line']) or ()
+        if f['check'] == '通话未挂断就换背景' and f['line'] in hang:
+            f = {**f, 'fix': {'screens': {**dict.fromkeys(sorted(hang[f['line']]), '挂电话'), **dict.fromkeys(sorted(idle) if f['line'] == min(hang) else (), '无')}}}
+        elif f['check'] == '通话时看不到说话人' and nodes and all(map(hidden, nodes)):
+            continue
+        elif f['check'] == '背对背说话' and nodes and away(nodes[0]):
+            n = nodes[0]
+            while (p := craft.before(n)) is not None and away(p):
+                n = p
+            if n.t in begun:
+                continue
+            begun.add(n.t)
+            sides, came = {w: v[0] for w, v in n.did['after'].items()}, {e[0] for e in n.did['enter']}
+            turned = {a[0] for a in acts(n.row) if a[1] == 3005}  # whoever has turned away here does not, the other one turns round
+            stay = [w for w in sides if w not in came]
+            f = {**f, 'line': n.t, 'text': n.text[:40], 'fix': {**({'cast': {w: sides[w] for w in sides if w in came}} if came & set(sides) else {}),
+                                                               **({'actions': [*[a for a in acts(n.row) if a[1] != 3005 or a[0] not in stay], *[[w, 3005, 0] for w in stay if w not in turned]]} if stay else {})}}
+        out.append(f)
+    return out
 
 
 def _repair(author, doc, f, ident):
@@ -750,6 +805,8 @@ def _repair(author, doc, f, ident):
         return fix + ('' if f.get('lines') or 'event=' in fix or f['check'] in WHOLE else f' talk_id={f["line"]}。') if f.get('option') is None else f'{fix} 用 set_options 修改，talk_id={f["line"]}，选项 id={f["option"]}。'
     if f['check'] in ('年级写死', '时间与开头不符') and (f.get('grade') or f.get('time')):
         return mod_advice.call('update_event', event=ident, time=f.get('time') or f['grade'])
+    if 'screens' in fix:
+        return '；'.join(mod_advice.call('edit_line', talk_id=t, screen=effect) for t, effect in fix['screens'].items())
     if fix == {'again': True}:  # every line of it in one call
         return mod_advice.call('suggest_staging', event=ident, apply=True)
     given, who = {'talk_id': f['line']}, speaker_of(doc['talks'].get(str(f['line'])))
@@ -775,43 +832,275 @@ def _repair(author, doc, f, ident):
     return mod_advice.call('edit_line', **given)
 
 
-def _courted(author, doc, events):
-    """[(event, problem, the call)] for a story of three chapters and more with one person that mostly buttons bring up, or that never asks how
-    well the two know each other: of 399 chapters of the ten main people 372 come when the player meets them, 314 of those ask for 好感."""
-    met = {int(k) for k, p in doc['persons'].items() if str(k).isdigit() and (p.get('init') or [0])[0] in (2, 3, 4)}
-    more, out = {int(k): r for k, r in doc['events'].items() if author._own(doc, 'events', k)}, []
-    by = {}
-    for e in events:
-        row = doc['events'][str(e)]
-        if int(craft.num(row.get('npc'))) in met and int(craft.num(row.get('type'))) in (1, 2, 101, 102, 522) and not _led(doc, e):
-            by.setdefault(int(craft.num(row['npc'])), []).append(e)
-    for who, mine in by.items():
-        rows = [(e, doc['events'][str(e)]) for e in mine]
-        knows = lambda r: any(c[:2] in ([7, 1], [4, 1]) or c[0] == 52 for c in craft.conditions(r))
-        pressed = [e for e, r in rows if int(craft.num(r.get('type'))) not in (2, 522)]
-        mostly = len(pressed) * 2 > len(rows)
-        if len(rows) < 3 or not mostly and any(knows(r) for _, r in rows):
+# ── when a chapter comes, and how well the two have to know each other ── one voice for a chapter, a storyline and an outline
+MEETS, PRESSED = (2, 522), (1, 101, 102)  # a chapter somebody is met in; a button, which asks nobody how well he knows whom
+DAY = re.compile(r'(?:\d+|[一二三四五六七八九十]+) ?(?:月(?!份?考|饼|亮|光)|[号日](?![楼线桌门院铺店台车船机球子常记志本用]))|除夕|元宵|中秋|圣诞|平安夜|元旦|高考|中考|毕业典礼|开学典礼|生日')  # what happens can only happen then
+
+
+def _kind(row):
+    return int(craft.num(row.get('type')))
+
+
+def _asks(row):
+    """Whether an event asks how well the two know each other: 好感, a relation, 亲密度 or love."""
+    return any(c[:2] in ([7, 1], [7, 0], [4, 1]) or c[0] == 52 for c in craft.conditions(row))
+
+
+def _partner(author, doc, event):
+    """Whom a chapter is about that names nobody: whoever says most of what is said in it."""
+    said = [w for t in author._chain(doc, event) for w in [speaker_of(doc['talks'][str(t)])] if w > 0]
+    who = max(said, key=said.count, default=0)
+    return who if said and said.count(who) >= .6 * len(said) else 0
+
+
+def _opens(author, doc, event):
+    """The narration of the first lines, and the grade somebody says it is now: the time of an event has to agree with both."""
+    lines = [r for t in author._chain(doc, event) for r in [doc['talks'][str(t)]] if craft.words(r)]
+    now = next((m[1] or m[2] for r in lines for m in [craft.NOW_IN.search(craft.words(r))] if m), '')
+    return '。'.join([craft.words(r) for r in lines[:3] if speaker_of(r) == NARRATOR] + [now] * bool(now))
+
+
+def _mod(author, doc, owners=None, line=()):
+    """What craft.timed asks about the rest of the mod. `line`: the storyline. Whatever comes later in it only because of its time waits for the
+    earlier chapters as well: nothing else would keep them in order once those are open for longer."""
+    import studio_plot
+    owners = owners or studio_plot.homes(doc)
+    strangers = {int(k) for k, p in doc['persons'].items() if str(k).isdigit() and (p.get('init') or [0])[0] not in (2, 3, 4)}
+    own = {int(k): r for k, r in doc['events'].items() if author._own(doc, 'events', k)}
+    waits, open_ = {k: studio_plot.direct(doc, k, owners) for k in own}, {e: craft.rounds(own[e]) for e in line if e in own}
+    apart = studio_plot.rivals(doc, owners) if len(open_) > 1 else None
+    for e, x in ((e, x) for e in open_ for x in open_ if open_[x] and open_[e] and open_[x][-1] < open_[e][0] and not apart(x, e)):
+        waits[e] = [*waits[e], x]
+    return {'strangers': strangers, 'more': {**own, 'waits': waits, 'people': {int(k) for k in doc['persons'] if str(k).lstrip('-').isdigit()} - strangers, 'names': {w: p['names'][0] for w, p in _people(doc).items() if p['names']}}}
+
+
+def _leave(row, opening):
+    """What `_timing` keeps quiet about: 好感, which is weighed for the whole storyline, and lessons for a chapter that tells of the holidays."""
+    import studio_outline
+    return ('favor', 'add_condition') if studio_outline.HOLIDAYS.search(f"{row.get('title')}{row.get('plot') or ''}{opening}") else ('favor',)
+
+
+def _turned(row, given):
+    """The row of an event after update_event with these fields, as far as it says when the event comes. 好感 for others than its own person by their numbers."""
+    import studio_plot
+    from studio_logic import WHEN, is_time, time_rows, when
+    row = {**row, 'condition': [c for c in row.get('condition') or [] if isinstance(c, list)]}
+    if 'time' in given:
+        time, holiday = time_rows(given['time']), isinstance(given['time'], dict) and 'holiday' in given['time']
+        kept = [c for c in row['condition'] if not is_time(c) or c[:2] == [2, 8] and not holiday]
+        row['condition'] = [*time, *(kept if when([*time, *kept])[0] else [c for c in kept if c[:2] != [2, 8]])]
+    for who, v in (given['favor'] if isinstance(given.get('favor'), dict) else {row.get('npc'): given['favor']} if 'favor' in given else {}).items():
+        row['condition'] = [c for c in row['condition'] if not (studio_plot.favor(c) and c[2] == who)] + [[7, 1, who, v]] * bool(craft.num(v))
+    row['condition'] += [c for c in given.get('add_condition') or [] if c not in row['condition']]
+    row.update({'type': WHEN[given['when']][0]} if given.get('when') in WHEN else {}, **({'maxcount': given['times']} if 'times' in given else {}))
+    if 'chance' in given:
+        studio_plot.set_odds(row, given['chance'])
+    return row
+
+
+def _timing(row, about, opening='', lessons=False, lit=False, quiet=()):
+    """([(how bad, what) that has no call], [(how bad, what)] that `fields` put right, fields of update_event) about when an event comes. The fields
+    are followed at once: what would be left to say after them is said and put right with them. `quiet`: fields somebody else looks after."""
+    words, told, fields = [], [], {}
+    for n in range(6):
+        fresh = {}
+        for bad, what, fix in craft.timed(row, lit=lit, opening=opening, lessons=lessons, **about):
+            if not fix and not n:
+                words.append((bad, what))
+            elif fix and not set(fix) & set(quiet):
+                told.append((bad, what))
+                fresh.update(fix)
+        if not fresh:
+            break
+        fields.update({**fresh, **({'add_condition': [*fields.get('add_condition', []), *fresh['add_condition']]} if 'add_condition' in fresh else {})})
+        row = _turned(row, fresh)
+    return words, list(dict.fromkeys(told)), fields
+
+
+def _storylines(author, doc, events, whom, strangers, lit):
+    """[(person, chapters)] of three chapters and more with one person who can be met. `whom`: {event: person} for chapters that name nobody, else
+    whoever says most in them; a story about several people is nobody's own because one of them talks most."""
+    told, by = [e for e in events if _kind(doc['events'][str(e)]) in (*MEETS, *PRESSED) and e not in lit], {}
+    for e in told:
+        named = int(craft.num(doc['events'][str(e)].get('npc')))
+        who = named or (_partner(author, doc, e) if whom is None else whom.get(e, 0))
+        if who > 0 and who not in strangers and str(who) in doc['persons']:
+            by.setdefault(who, []).append((e, named))
+    return [(who, [e for e, _ in some]) for who, mine in by.items() for some in [mine if 3 * len(mine) >= 2 * len(told) else [m for m in mine if m[1]]] if len(some) > 2]
+
+
+class _Line:
+    """The chapters of one person. What is advised is tried on their rows: the next thing is said about what is left, and once somebody has followed
+    all of it nothing is left to say."""
+
+    def __init__(self, author, doc, who, chapters, about, still):
+        self.free = [e for e in chapters if e not in still]
+        self.rows, self.fields = {e: {**doc['events'][str(e)], 'npc': who} for e in chapters}, {e: {} for e in self.free}
+        self.about = {**about, 'more': {**about['more'], **self.rows}}
+        self.opening = {e: _opens(author, doc, e) for e in chapters}
+        self.lessons = {e: _at_school(doc, self.rows[e], author._chain(doc, e)) for e in chapters}
+        self.missed = ()
+        self.missed = [e for e in self.free if _kind(self.rows[e]) in MEETS and self.brief(e) and self.open(e)[-1:] != [61] and not self.wider(e)]  # as they stand these have to become buttons
+
+    def put(self, e, given):
+        old = self.fields.setdefault(e, {})
+        old.update(given, **({'add_condition': [*old.get('add_condition', []), *given['add_condition']]} if 'add_condition' in given else {}))
+        self.rows[e] = self.about['more'][e] = _turned(self.rows[e], given)
+
+    def open(self, e):
+        found, rounds = craft.rounds(self.rows[e]), craft.data()['times']['rounds']
+        return [r for r in found if not rounds[r][5]] or found if self.rows[e].get('mapId') in (2, 3) else found  # at school nobody is met in the holidays
+
+    def brief(self, e):
+        return len(self.open(e)) < (4 if self.open(e)[-1:] != [61] else 2)
+
+    def wider(self, e, met=()):
+        """The time that opens it for longer; `met`: chapters that are about to become meetings."""
+        kinds = {**dict.fromkeys(self.missed, 101), **dict.fromkeys(met, 2)}
+        return craft.wider(self.rows[e], {**self.about['more'], **{x: {**self.rows[x], 'type': n} for x, n in kinds.items()}}, self.opening[e], self.lessons[e])
+
+    def bound(self, e):
+        """Whether it can only happen at one time: the last round, a date in its conditions or in its first words."""
+        return self.open(e)[-1:] in ([], [61]) or any(c[:2] in ([2, 0], [2, 1], [2, 11]) for c in craft.conditions(self.rows[e])) or bool(DAY.search(self.opening[e]))
+
+    def turn(self, pressed, most):
+        """The buttons that become meetings, up to `most`: what stays open for longer all of them, then what can be opened wider. {event: its time}"""
+        long_, short = [e for e in pressed if not self.brief(e)], [e for e in pressed if self.brief(e) and not self.bound(e)]
+        while True:
+            some = short[:max(0, most - len(long_))]
+            times = {e: self.wider(e, [*long_, *some]) for e in some}
+            if all(times.values()):
+                return {**dict.fromkeys(long_), **times}
+            short = [e for e in short if times.get(e, True)]
+
+    def settle(self):
+        """Whatever else is wrong with the time of a chapter, the last one first: how long one may stay open hangs on the next."""
+        for _ in range(4):
+            before = json.dumps(self.fields)
+            for e in reversed(self.free):
+                more = _timing(self.rows[e], self.about, self.opening[e], self.lessons[e], quiet=_leave(self.rows[e], self.opening[e]))[2]
+                if more:
+                    self.put(e, more)
+            if json.dumps(self.fields) == before:
+                break
+
+
+def _met(author, doc, events, whom=None, still=()):
+    """[(events, what, {event: fields of update_event})] for a story of three chapters and more with one person that mostly buttons bring up, or
+    that never asks how well the two know each other: of 399 chapters of the ten main people 372 come when the player meets them, 314 of those
+    ask for 好感. `still`: chapters that cannot be changed from here."""
+    import studio_plot
+    from studio_logic import WHEN
+    owners, titles = studio_plot.homes(doc), lambda some: '、'.join(f'“{doc["events"][str(e)].get("title")}”' for e in some)
+    about, apart, lit, out = _mod(author, doc, owners, events), studio_plot.rivals(doc, owners), _lit(doc), []
+    for who, mine in _storylines(author, doc, events, whom, about['strangers'], lit):
+        line, name = _Line(author, doc, who, mine, about, still), author._person_name(doc, who)
+        pressed, strange = [e for e in mine if _kind(line.rows[e]) in PRESSED], not any(map(_asks, line.rows.values()))
+        steps = []  # two endings, of which only one ever comes, are one chapter
+        for e in mine:
+            steps += [] if steps and all(apart(e, x) for x in steps[-1]) else [[]]
+            steps[-1].append(e)
+        met = sum(any(e not in pressed and e not in line.missed for e in step) for step in steps)
+        turned = line.turn([e for e in pressed if e in line.free], -(-2 * len(steps) // 3) - met) if 2 * met < len(steps) else {}
+        if not turned and not strange:
             continue
-        name, line, reached, last, tied = author._person_name(doc, who), {}, 0, None, set()
-        words = {e: '。'.join(craft.words(doc['talks'].get(str(t)) or {}) for t in author._chain(doc, e)[:2]) for e, _ in rows}
-        brief = [e for e, r in rows if (open_ := craft.rounds(r)) and len(open_) <= 3 and open_[-1] < 61]
-        for _ in range(2):  # a button is right for what can only happen now, and then the chapters before it have to be over
-            meets = {**more, **{e: {**r, 'type': 2} for e, r in rows if e in pressed and mostly and e not in tied}}
-            time = {e: craft.wider(dict(rows)[e], meets, words[e], _at_school(doc, dict(rows)[e], author._chain(doc, e))) for e in brief}
-            tied |= {e for e in brief if not time[e]}
-        for e, r in rows:
-            open_ = craft.rounds(r) or [27]
-            wants = max(craft.asks(who, craft.data()['times']['rounds'][open_[0]][4]), reached + 10 if open_ != last else reached)  # two endings stand side by side
-            if not knows(r) and e not in tied and (mostly or e not in pressed):
-                line[e] = {'event': e, **({'when': '社交时'} if e in pressed else {}), 'favor': wants, **({'time': time[e]} if time.get(e) else {})}
-                reached, last = wants, open_
-            else:
-                reached = max([reached, *(c[3] for c in craft.conditions(r) if len(c) > 3 and c[:2] == [7, 1] and c[2] == who)])
-        if line:
-            titles = '、'.join(f'“{doc["events"][str(e)].get("title")}”' for e in line)
-            what = f' {len(rows)} 章里有 {len(pressed)} 章由按钮引出，不看关系，会一章接一章地强制播放。原版十位主要人物的 399 章中有 372 章在社交时发生，由玩家找到此人才开始' if mostly else f' {len(rows)} 章都没有好感要求，关系没到也会演下去。原版 372 个社交剧情中 314 个写了好感要求'
-            out.append((list(line), f'“{name}”的{what}。应改的有：{titles}。好感取多数玩家当时能达到的数。', '；'.join(mod_advice.call('update_event', **v) for v in line.values())))
+        for e, time in turned.items():
+            line.put(e, {'when': '社交时', **({'who': name} if not craft.num(doc['events'][str(e)].get('npc')) else {}), **({'time': time} if time else {})})
+        line.settle()
+        # 好感: for whoever is met and does not ask for it yet, but for a first chapter that was meant to be one; and for a button or a call that anybody would get
+        first = mine[0] if not strange and mine[0] not in pressed else None
+        ask, known = {e: None for e in line.free if _kind(line.rows[e]) in MEETS and not _asks(line.rows[e]) and e != first}, {}
+        told = [e for e in events if e in line.rows or studio_plot.liked(doc['events'][str(e)], who) or craft.num(doc['events'][str(e)].get('npc')) == who]
+        for e in [e for e in told if e not in ask and e not in still]:
+            row = line.rows.get(e) or doc['events'][str(e)]
+            if not _asks(row):
+                known.update({e: fix['favor'] for _, _, fix in craft.timed(row, lit='effect' if e in lit else False, **line.about) if fix and 'favor' in fix})
+        favors = {**known, **studio_plot.risen(doc, told, who, {**ask, **known}, owners, line.rows, free=False, still=still)}  # to know each other is enough where there is no room for more
+        for e, v in favors.items():
+            line.rows.setdefault(e, doc['events'][str(e)])
+            line.put(e, {'favor': v})
+        fields = {}
+        for e, given in line.fields.items():
+            row = doc['events'][str(e)]
+            if WHEN.get(given.get('when'), (None,))[0] == _kind(row):  # it stays what it was
+                given.pop('when')
+            if 'favor' in given and row.get('npc') != who and 'who' not in given:
+                given['favor'] = {name: given['favor']}
+            if given:
+                fields[e] = {k: v or '无' if k == 'favor' else v for k, v in given.items()}
+        if not fields:
+            continue
+        stay, named = [e for e in pressed if _kind(line.rows[e]) in PRESSED], [e for e in fields if 'who' in fields[e]]
+        count = f'{len(steps)} 章' + ('（只会发生其一的结局算一章）' if len(steps) < len(mine) else '')
+        what = [f'“{name}”的 {count}里有 {sum(all(e in pressed for e in step) for step in steps)} 章由按钮引出，不看关系，会一章接一章地强制播放。原版十位主要人物的 399 章中有 372 章在社交时发生，由玩家找到此人才开始' if turned else
+                f'“{name}”的 {count}都没有好感要求，关系没到也会演下去。原版 372 个社交剧情中 314 个写了好感要求', f'应改的有：{titles(fields)}']
+        once = [e for e in fields if WHEN.get(fields[e].get('when'), (0,))[0] in PRESSED]
+        what += [f'{titles(named)}没有写人物，主要是“{name}”的戏，一并写明'] * bool(named) + ['只开放一两个回合的一并放宽时间'] * any('time' in given for given in fields.values())
+        what += [f'{titles(once)}只能发生在那一两个回合，改用按钮'] * bool(once) + ['地点在学校的排除寒暑假'] * any([2, 8, -1] in given.get('add_condition', ()) for given in fields.values())
+        what += [f'{titles(stay)}保留按钮，原版的按钮留给只能发生在那时的一章'] * bool(turned and stay) + ['好感取多数玩家当时能达到的数，后一章比前一章高'] * bool(favors)
+        out.append((list(fields), '。'.join(what) + '。', fields))
     return out
+
+
+def _when(author, doc, event, still=(), line=()):
+    """[(how bad, what, {event: fields of update_event} or nothing)] about when one event comes, `line` being its storyline. What a call can put
+    right is one finding with one call. Its 好感 is weighed together with that of every chapter before and behind it, each as it will be when the
+    advice about it has been followed, so that two findings never name two numbers for one chapter; all but `still` may have to give way."""
+    import studio_plot
+    brief = lambda r: _kind(r) in MEETS and len(craft.rounds(r)) < 4 and craft.rounds(r)[-1:] != [61]
+    row, owners, lit = doc['events'][str(event)], studio_plot.homes(doc), _lit(doc)
+    about = _mod(author, doc, owners, line if brief(row) else ())
+
+    def fit(e):
+        """([(how bad, what) without a call], [(how bad, what) its fields put right], the fields, its row then, [(how bad, what, 好感)] about the number it asks for)"""
+        r, begins = about['more'][e], _opens(author, doc, e)
+        more = {**about, 'lit': 'effect' if e in lit else 'action' if not _kind(r) and not craft.conditions(r) else False, 'opening': begins, 'lessons': _at_school(doc, r, author._chain(doc, e))}
+        words, told, fields = _timing(r, about, begins, more['lessons'], more['lit'], quiet=_leave(r, begins))
+        then = _turned(r, fields)
+        return words, told, fields, then, [(bad, what, fix['favor']) for bad, what, fix in craft.timed(then, **more) if fix and 'favor' in fix]
+
+    def settle(events):
+        """These chapters and whatever waits for them as they will be, the last one first: how long one may stay open hangs on the next, and one that
+        can only be missed will be opened wider or become a button. {event: 好感 it does not ask for yet}"""
+        rows, after, lacks = about['more'], {}, {}
+        for x, waits in rows['waits'].items():
+            for e in waits:
+                after.setdefault(e, []).append(x)
+        for e in studio_plot.ordered(events, lambda e: after.get(e, ())):
+            if e in rows and e not in still and (brief(rows[e]) or e in line or _asks(rows[e])):
+                *_, rows[e], asked = fit(e)
+                lacks.update({e: v for _, _, v in asked if not _asks(rows[e])})
+        return lacks
+    if brief(row):
+        settle([x for x, waits in about['more']['waits'].items() if event in waits])
+    (words, told, fields, _, asked), who = fit(event), int(craft.num(row.get('npc')))
+    told += [(bad, what) for bad, what, _ in asked]
+    low = [(what, w) for what, w in studio_plot.lower(doc, event, lambda w: author._person_name(doc, w), owners) if not asked or w != who]
+    told += [(2, what) for what, _ in low]
+    every = {event: dict(fields)}
+    if asked or low:
+        about = _mod(author, doc, owners, line)
+        around = studio_plot.connected([event], about['more']['waits'])
+        lacks = settle(sorted(around))
+        for person in dict.fromkeys([*[who] * bool(asked), *(w for _, w in low)]):
+            ask = {e: v for e, v in lacks.items() if about['more'][e].get('npc') == person}
+            favors, name = studio_plot.risen(doc, [event], person, ask, owners, {e: about['more'][e] for e in around}, still=still), author._person_name(doc, person)
+            for e, given in studio_plot.asked_for(doc, favors, person, name).items():
+                every.setdefault(e, {}).update(given if 'favor' not in every.get(e, {}) else {'favor': {**every[e]['favor'], **given['favor']}} if isinstance(every[e]['favor'], dict) and isinstance(given['favor'], dict) else {})
+    every = {e: given for e, given in every.items() if given}
+    if not every:
+        return [(*w, None) for w in told + words]
+    others = '、'.join(f'“{doc["events"][str(e)].get("title")}”' for e in every if e != event)
+    return [(max(bad for bad, _ in told), '。'.join([*(what for _, what in told), *[f'{others}随之调整，后一章不低于前一章'] * bool(others)]), every), *((*w, None) for w in words)]
+
+
+def _calls(fields):
+    return '；'.join(mod_advice.call('update_event', event=e, **given) for e, given in fields.items())
+
+
+def _courted(author, doc, events):
+    """[(events, problem, the calls)]: `_met` in the words of the tools."""
+    return [(some, what, _calls(fields)) for some, what, fields in _met(author, doc, events)]
 
 
 SMS = re.compile('(?:发来|收到|发了|传来|回了?)[^，。]{0,6}(?:短信|消息|信息)|短信|手机[^，。]{0,6}(?:震|响|亮|弹)')
@@ -864,38 +1153,42 @@ def _room(author, doc, event):
 STAGED = ('人物主线', '人物支线', '恋爱剧情', '表白', '学校与家庭大事', '路人', '节日', '新闻')
 
 
-def unfinished(author, pid, doc, events, storyline=None, added=()):
-    """{'unfinished': […], 'next': …}: what events that have just been written still lack before anybody should play them. Each thing once,
-    with the events it is about and the call that does it: somebody who has read “saved” takes the work for done. `added`: only these lines
-    are new; then it is about how long the event is now and whether anybody moves on them."""
+def unfinished(author, pid, doc, events, storyline=None, added=(), left=None, stumbles=None):
+    """{'unfinished': […], 'next': …}: what events that have just been written still lack before anybody should play them, the first thing first, each with
+    the call that does it: somebody who has read “saved” takes the work for done. `added`: only these lines are new. `left` and `stumbles`: what
+    studio_finish has not put right by itself, by event; for these events nothing is said about the staging that is there now."""
     title = lambda e: f'“{doc["events"][str(e)].get("title")}”'
     several = lambda some: '、'.join(map(title, some[:6])) + (f' 等 {len(some)} 个事件' if len(some) > 6 else '')
-    out, short, bare, still, silent, wrong, lacks, whole = [], {}, [], [], [], [], set(), True
-    told = _narrated(author, pid, doc, events)
+    out, stubs, short, bare, still, wrong, texts, lacks, whole = [], {}, [], [], [], [], [], set(), True
+    told, laid = _narrated(author, pid, doc, events), left or {}
     for e in [e for e in events if e not in [x for x, _ in told]]:
         row, chain = doc['events'][str(e)], author._chain(doc, e)
         if not chain:
             continue
         about = _about(author, pid, doc, row, e)
         walked = craft.walk(row, doc['talks'], doc.get('options') or {}, _backgrounds(doc), about['sex'] or 0)
-        for f in craft.shaped(row, walked, kind=about['kind'], stage=about['stage'], new=True):
+        for f in craft.shaped(row, walked, kind=about['kind'], stage=about['stage'], new=True) if not getattr(author, 'enough', False) else ():
             if f['check'] == '篇幅偏短':
                 least, usual, wanted = re.match('一次看到 (\\d+) 句，(.*?不少于 (\\d+) 句.*)$', f['problem']).groups()
-                short.setdefault(usual, []).append((e, int(least), int(wanted)))
+                if len(chain) < SHORT:  # not a chapter yet: all places at once
+                    stubs.setdefault(usual, []).append((e, int(least), int(wanted)))
+                elif lack := _too_short(author, pid, doc, e, int(least)):
+                    short.append((e, lack))
         led, count = _led(doc, e), craft.busy(walked)
         if added:
-            if about['kind'] in STAGED and not any(a[1] in (*craft.LEAVE, *craft.SORTS['表情'], *craft.SORTS['动作']) for t in added for a in acts(doc['talks'][str(t)])):
+            if e not in laid and about['kind'] in STAGED and not any(a[1] in (*craft.LEAVE, *craft.SORTS['表情'], *craft.SORTS['动作']) for t in added for a in acts(doc['talks'][str(t)])):
                 still.append((e, len(added)))
             continue
         if craft.brings(row, about['kind']) and not led and not craft.num(doc['talks'][str(chain[0])].get('bg')):
             bare.append(e)
         none = [w for w in ('表情', '动作') if not count[1][w]]
-        if about['kind'] in STAGED and count[0] >= (5 if len(none) > 1 else 20) and none:  # of 464 long chapters in the original 12 have no movement at all, 80 never change a face
+        if about['kind'] in STAGED and count[0] >= (5 if len(none) > 1 else 20) and none and (e not in laid or '表情' in none):  # of 464 long chapters in the original 12 have no movement at all, 80 never change a face
             still.append((e, count[0]))
             lacks |= set(none)
             whole &= len(none) > 1
-        if about['kind'] in STAGED and count[0] >= 12 and not author._starts(pid, doc, chain, scoring.graph(doc['talks'], doc.get('options') or {}, chain)):
-            silent.append(e)
+        if e not in [x for x, _ in short]:  # a text that still grows is not gone over yet
+            texts += [f'文字：{title(e)}{say} {how}' for say, how in _prose(author, doc, e, fresh=True)]
+            texts += _silent(author, pid, doc, e, about, chain)
         for f in _held(author, pid, doc, e, set(), events)[0]:
             if ('触发设置' in f['where'] or '开头写着' in f['problem'] or '下一回合才出现' in f['problem'] or '原样显示' in f['problem']) and f['weight'] > 4:
                 wrong.append((e, f"{f['where']}：{f['problem']} 修复：{f['fix']}"))
@@ -904,36 +1197,114 @@ def unfinished(author, pid, doc, events, storyline=None, added=()):
     courted = [] if added else _courted(author, doc, line if set(events) <= set(line) else events)
     settled = {e for some, _, _ in courted for e in some}
     out += [f'{what} 修复：{fix}' for _, what, fix in courted] + [text for e, text in wrong if e not in settled or '开头写着' in text]
-    for usual, some in short.items():
+    out += [] if added else _unasked(author, pid, doc, events)
+    for usual, some in stubs.items():
         out.append(f'篇幅：{usual}' + '；'.join(f'{title(e)}一次只看到 {n} 句，还差约 {wanted - n} 句，可补写处：{_room(author, doc, e)}' for e, n, wanted in some[:6]) + (f'；另有 {len(some) - 6} 个事件' if len(some) > 6 else '') +
                    '。作者没有限定篇幅时，用 add_lines（event，after 或 before，script）逐处补写起因、中段的转折、选择之后的反应与收尾，每处 8 至 15 句。')
+    if short:
+        out.append(short[0][1] + (f' 其余偏短的写完这一章再补：{several([e for e, _ in short[1:]])}。' if len(short) > 1 else ''))
     out += [text for _, text in told]
+    out += [f'试播{title(e)}时发现：{"；".join(some[:3])}。' for e, told_ in (stumbles or {}).items() if (some := [p.rstrip('。') for p in told_ if '没有切换表情' not in p])]
     if still:
-        given = {'event': [e for e, _ in still] if len(still) > 1 else still[0][0], 'feelings': {'句编号': '情绪'}, 'apply': True}
-        out.append(f'演出：{several([e for e, _ in still])}{"新写" if added else ""}的 {sum(n for _, n in still)} 句没有一处{"表情或动作" if added or whole else "动作，人物一直站着不动" if lacks == {"动作"} else "换过表情" if lacks == {"表情"} else "动作，或没有换过表情"}。台词定稿后逐句判断情绪，{mod_advice.call("suggest_staging", **given)}，退场、动作与缺少的开场背景一并写入。')
-    bare = [e for e in bare if e not in [x for x, _ in still]]
+        out.append(_faceless(author, pid, doc, still[0], several([e for e, _ in still[1:]])) if still[0][0] in laid else
+                   f'演出：{several([e for e, _ in still])}{"新写" if added else ""}的 {sum(n for _, n in still)} 句没有一处{"表情或动作" if added or whole else "动作，人物一直站着不动" if lacks == {"动作"} else "换过表情" if lacks == {"表情"} else "动作，或没有换过表情"}。台词定稿后逐句判断情绪，' +
+                   f'{mod_advice.call("suggest_staging", event=[e for e, _ in still] if len(still) > 1 else still[0][0], feelings={"句编号": "情绪"}, apply=True)}，退场、动作与缺少的开场背景一并写入。')
+    out += texts[:1]
+    bare = [e for e in bare if e not in [x for x, _ in still] or e in laid]
     if bare:
         found = {e: _opening(doc, doc['events'][str(e)], author._chain(doc, e)) for e in bare}
         out.append(f'背景：{several(bare)}的第一句没有背景，会停在触发前的画面。' + '；'.join(mod_advice.call('edit_line', talk_id=author._chain(doc, e)[0], background=b[0][0] if b else '地点') + (f'（{b[0][1]}）' if b else '') for e, b in list(found.items())[:6]) + '。')
-    if silent and not short:
-        out.append(f'配乐：{several(silent)}没有背景音乐，台词定稿后用 score_event 按气氛分段。')
+    said = ' '.join(out)
+    out += [f"{f['where']}：{f['problem']} 修复：{f['fix']}" for some in laid.values() for f in some if '触发设置' not in f['where'] and f['problem'][:24] not in said and not any(w in f['problem'] for w in ('一次看到 ', '改变表情', '换过一次表情', '句带动作', '没有一处动作', '没有背景音乐'))][:3]
+    review = mod_advice.call('review_event', **({'storyline': storyline} if storyline and len(events) > 1 else {'event': events[0]}))
     if not out:
-        return {}
-    review = {'storyline': storyline} if storyline and len(events) > 1 else {'event': events[0]}
-    return {'unfinished': out, 'next': f'已保存，以上几项完成后才算写好。做完用 {mod_advice.call("review_event", **review)} 核对，再用 play_event 走完各分支，通读台词。'}
+        return {'next': f'用 {review} 通读全文。'} if laid else {}
+    call = re.search(r'(?:edit_line|add_lines|set_options|update_event|suggest_staging|score_event|batch_edit|save_messages|save_post) (?=\{)', out[0])
+    first = call and call[0] + out[0][call.end():call.end() + json.JSONDecoder().raw_decode(out[0][call.end():])[1]]
+    return {'unfinished': out, 'next': '已保存，以上几项完成后才算写好。先做第 1 项' + (f'：{first}' if first and len(first) < 240 else '') + f'。其余依次做完，再用 {review} 核对并通读全文。'}
+
+
+SHORT = 8  # lines under which an event is only a sketch of one: nothing is staged by itself there
+
+
+def _too_short(author, pid, doc, event, seen):
+    """What a chapter that is over too soon takes, and the one place where it would do most; None when it is as long as it is wanted."""
+    import studio_chapter
+    import studio_outline
+    outline, chapter = next(((r, c) for r in studio_outline.rows(author, pid).values() for c in r['events'] if studio_outline.written(doc, c) == event), ({}, {}))
+    size = studio_chapter.length(author, pid, outline, chapter, doc['events'][str(event)])
+    if seen >= size['least']:
+        return None
+    place = next(iter(studio_chapter.places(author, pid, doc, event)), None)
+    where = {k: place[k] for k in ('after', 'before') if k in place} if place else {}
+    return f'篇幅：“{doc["events"][str(event)].get("title")}”一次能看到 {seen} 句，还差 {size["least"] - seen} 句以上，写到 {size["low"]} 至 {size["high"]} 句最好。' + (place['say'] if place else '') + mod_advice.call('add_lines', event=event, **where, script='……')
+
+
+def _unasked(author, pid, doc, events):
+    """The choices an outline has written down for a chapter and nobody finds in it."""
+    import studio_outline
+    out, same = [], lambda text: re.sub(r'\W', '', str(text or ''))
+    for row in studio_outline.rows(author, pid).values():
+        for c in row['events']:
+            event = studio_outline.written(doc, c)
+            if event not in events or not c.get('choices'):
+                continue
+            chain = author._chain(doc, event)
+            there = {same(craft.words((doc['options'].get(str(o)) or {}))): t for t in chain for o in ids(doc['talks'][str(t)].get('option'))}
+            lost = [o for o in c['choices'] if o.get('text') and same(o['text']) not in there]
+            if not lost or not chain:
+                continue
+            asks = next((t for t in chain if len([o for o in ids(doc['talks'][str(t)].get('option')) if str(o) in doc['options']]) > 1), None)
+            asks = asks or next((t for t in chain[len(chain) // 2:] if craft.words(doc['talks'][str(t)])[-1:] in ('？', '?') and speaker_of(doc['talks'][str(t)]) > 0), chain[-2:][0])
+            out.append(f'选项：大纲写明的{"、".join("“" + o["text"] + "”" for o in lost)}还没有写进“{doc["events"][str(event)].get("title")}”。放在问出这件事的一句之后：' +
+                       mod_advice.call('set_options', talk_id=asks, options=[{**({'key': o['key']} if o.get('key') else {}), 'text': o['text'], 'lines': '……'} for o in lost]))
+    return out
+
+
+def _prose(author, doc, event, fresh=False):
+    """[(what sets the text of an event off from the original, how to write it instead and the call that takes the new sentences)], one or none. `fresh`: a model
+    has just written it."""
+    import studio_chapter
+    rows, numbers = studio_chapter.heard(author, doc, event)
+    if len(numbers) < SHORT or fresh and getattr(author, 'enough', False):
+        return []
+    found = studio_chapter.prose(rows, fresh=fresh)
+    found = found[:2 if fresh else 3] if len(found) > 1 or not fresh or any(f['sign'] == '玩家称呼' for f in found) else []  # one alone is so in every other chapter of the original
+    said = {str(doc['talks'][str(numbers[n])].get('content') or ''): '……' for f in found for n in f['rows'][:5] if str(numbers[n]) in doc['talks']}
+    several = lambda key: ' '.join(f'{sign}{f[key]}' for sign, f in zip('①②③', found)) if len(found) > 1 else found[0][key]
+    return [(several('say'), several('how') + ' 一次改好这几句：' + mod_advice.call('batch_edit', mod=(doc.get('project') or {}).get('name') or doc['project']['id'], events=[event], replace=said, apply=True))] if said else []
+
+
+def _silent(author, pid, doc, event, about, chain):
+    """Where the original would have music and nobody has said what the mood is. Everywhere else it leaves the music to chance."""
+    row, talks = doc['events'][str(event)], doc['talks']
+    if about['kind'] not in (scoring.LOVE, scoring.CONFESS) and not any(int(craft.num((talks[str(t)].get('screenEffect') or [0])[0])) == 4015 for t in chain):
+        return []
+    if len(chain) < 12 or author._starts(pid, doc, chain, scoring.graph(talks, doc.get('options') or {}, chain)):
+        return []
+    begins = [t for n, t in enumerate(chain) if not n or craft.num(talks[str(t)].get('bg')) not in (0, -2)][:4]
+    return [f'配乐：原版的{about["kind"]}八成有背景音乐，“{row.get("title")}”没有。按气氛填写每一段：' + mod_advice.call('score_event', event=event, beats=[{'from': t, 'mood': '……', 'scene': '……', 'strength': 3} for t in begins])]
+
+
+def _faceless(author, pid, doc, one, others):
+    """A chapter in which nobody changes a face, with the lines on which the original most likely would."""
+    event, count = one
+    asked = suggest(author, pid, event=event).get('ask') or []
+    lines = sorted(asked, key=lambda a: a['talk_id'])[:6]
+    return f'表情：“{doc["events"][str(event)].get("title")}”{count} 句没有换过一次表情。' + (f'这几句最可能变：{"；".join(f"{a["talk_id"]} {a["who"]}“{a["text"][:18]}”" for a in lines)}。填写情绪：' if lines else '逐句判断情绪：') + \
+        mod_advice.call('suggest_staging', event=event, feelings={str(a['talk_id']): '……' if a['who'] == _name(author, doc, speaker_of(doc['talks'][str(a['talk_id'])])) else {a['who']: '……'} for a in lines} or {'句编号': '情绪'}, apply=True) + (f' 之后同样补上{others}。' if others else '')
 
 
 def _together(doc, events, author):
     """Chapters of one person that may be drawn in either order."""
     import studio_plot
-    out, rows = [], [(e, doc['events'][str(e)]) for e in events if int(craft.num(doc['events'][str(e)].get('type'))) == 2]
+    out, apart, rows = [], studio_plot.rivals(doc), [(e, doc['events'][str(e)]) for e in events if int(craft.num(doc['events'][str(e)].get('type'))) == 2]
     liked = lambda r: next((craft.num(c[3]) for c in craft.conditions(r) if len(c) > 3 and c[:2] == [7, 1] and c[2] == r.get('npc')), 0)
     for n, (a, ra) in enumerate(rows):
         for b, rb in rows[n + 1:]:
-            if ra.get('npc') != rb.get('npc') or a in studio_plot.behind(doc, b) or b in studio_plot.behind(doc, a):
+            if ra.get('npc') != rb.get('npc') or a in studio_plot.behind(doc, b) or b in studio_plot.behind(doc, a) or apart(a, b):
                 continue
             shut = any(c[:2] == [3, -1] and x in c[2:] for r, x in ((ra, b), (rb, a)) for c in craft.conditions(r))
-            sexes = {tuple(c[2] for c in craft.conditions(r) if len(c) > 2 and c[:2] == [1, 99]) for r in (ra, rb)}
-            if not shut and not (len(sexes) == 2 and () not in sexes) and set(craft.rounds(ra)) & set(craft.rounds(rb)) and abs(liked(ra) - liked(rb)) < 5:
+            if not shut and set(craft.rounds(ra)) & set(craft.rounds(rb)) and abs(liked(ra) - liked(rb)) < 5:
                 out.append({'where': f'“{ra.get("title")}”与“{rb.get("title")}”', 'problem': '两章同时满足条件，游戏随机抽取，先后不定。', 'fix': '有先后时：' + mod_advice.call('update_event', event=b, after=a) + '；二选一时写 exclude。', 'weight': 2})
     return out[:6]

@@ -61,7 +61,7 @@ const G = {
   images: { steps: [['tabs', tabs, tab], ['add', r('.b-lh .b-add'), { tab: 'bg' }], ['set', f('url', 'audio', 'cloth', 'gaozhongUrl'), { tab: 'bg' }], ['uses', side, { tab: 'bg' }], ['files', r('.b-main'), { tab: 'item' }]] },
   audio: { steps: [['add', r('.b-lh .b-add'), { tab: 'music' }], ['set', f('volumn', 'group'), { tab: 'music' }], ['uses', side, { tab: 'music' }]] },
   videos: { steps: [['add', r('.b-hd [data-do=vd-add]')], ['use', r('.b-bd')]] },
-  ai: { title: 'AI 助手', stage: true, steps: [['box', g('#desk-ai textarea')], ['way', g('#desk-ai .ai-way'), on('#desk-ai .ai-way button')], ['chips', g('#desk-ai .ai-chip')], ['model', g('#desk-ai .ai-pick')], ['mic', g('#desk-ai .ai-in [data-mic]')], ['menu', g('#desk-ai .ai-title')], ['shape', g('#desk-ai .ai-hd')]] },
+  ai: { title: 'AI 助手', stage: true, steps: [['box', g('#desk-ai textarea')], ['way', g('#desk-ai .ai-way'), on('#desk-ai .ai-way button')], ['write', g('#desk-ai .ai-list')], ['chips', g('#desk-ai .ai-chip')], ['model', g('#desk-ai .ai-pick')], ['mic', g('#desk-ai .ai-in [data-mic]')], ['menu', g('#desk-ai .ai-title')], ['shape', g('#desk-ai .ai-hd')]] },
 };
 function view(v) { return P => { if (P.ui.view !== v && P.source() === 'mine') { P.ui.view = v; P.draw(); } }; }
 function part(v) { return P => { if (P.ui.part !== v) { P.ui.part = v; P.draw(); } }; }

@@ -27,6 +27,7 @@ const TEXT=['铃声拖的很长。','你也还没走啊。','门锁了。','明�
  const texts=()=>page.evaluate(()=>{const S=STUDIO_DOC.S.doc;return [...STUDIO_DOC.visibleIds().map(i=>S.talks[i].content),...Object.values(S.options).map(o=>o.content)];}),open=()=>page.waitForSelector('dialog.po[open]'),shut=()=>page.waitForFunction(()=>!document.querySelector('dialog.po[open]')),
   list=()=>page.evaluate(()=>[...document.querySelectorAll('.po-r:not(.po-p)')].map(r=>[r.querySelector('.po-w').innerText,r.querySelector('.po-a').textContent,r.querySelector('textarea')?.value??r.querySelector('.po-q').innerText])),foot=()=>page.locator('.po .w-ft').innerText().then(t=>t.replace(/\s+/g,' ').trim()),over=()=>page.waitForFunction(()=>!document.querySelector('.po [data-stop]')),
   lines=()=>page.evaluate(()=>[...document.querySelectorAll('.po-l>*')].map(n=>n.matches('details')?n.querySelector('summary').innerText:(n.querySelector('.num').innerText||'-')+' '+(n.matches('.po-p')?n.className.replace(/po-[rp]|busy/g,'').trim()+(n.querySelector('.po-e').innerText?' '+n.querySelector('.po-e').innerText:''):'new'))),go=()=>page.locator('.po-go').innerText().then(t=>t.split(/\s+/)),changed_=()=>page.locator('.po-r:not(.po-p)');
+ await page.waitForFunction(()=>{const S=STUDIO_DOC.S.doc;try{return STUDIO_DOC.visibleIds().every(i=>S.talks[i].content!==undefined);}catch{return false;}}); // the words of a line may come after the line
  const before=await texts();
 
  // Without an AI the window says so and leads to the settings.

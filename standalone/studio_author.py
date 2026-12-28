@@ -360,6 +360,7 @@ class Author(studio_agent.Studio):
         doc, numbers, keys, option_keys, outlines = draft.doc, {}, [], {}, studio_outline.rows(self, draft.id)
         chapters = {} if frame else studio_outline.filled(self, outlines, [e for e in events if isinstance(e, dict)], storyline, doc)  # what the author has agreed to need not be written again
         filed, seats = {}, chapters or (frame if isinstance(frame, dict) else {})
+        self._unmet(doc, outlines, chapters, [e for e in events if isinstance(e, dict)])
         for n, e in enumerate(events):
             if not isinstance(e, dict):
                 raise AgentError(f'events 第 {n + 1} 项应为对象，至少写 title、when 与 lines。')
@@ -383,7 +384,7 @@ class Author(studio_agent.Studio):
             if key in numbers:
                 raise AgentError(f'key“{key}”重复，请为每个事件写不同的代号。')
             keys.append(key)
-            numbers[key] = self._new_event_id(draft)
+            numbers[key] = n in chapters and self._former(doc, chapters[n][1]) or self._new_event_id(draft)
             draft.put('events', numbers[key], {'id': numbers[key], 'title': str(e['title'])})
         for n, (of, _) in chapters.items():  # a chapter stands in the storyline of its outline, whether that was said or not
             if not storyline and not events[n].get('storyline') and (line := studio_outline.shelf(self, draft.id, doc, outlines[of])):
@@ -477,6 +478,11 @@ class Author(studio_agent.Studio):
                 row['effect'] = [*(row.get('effect') or []), [50, 100, ident]]
             notes += self._leads(draft, ident, before, option, asked) if option else self._hands_over(draft, before, ident, asked)
             notes.append(f'“{doc["events"][str(ident)].get("title")}”已按大纲接在“{doc["events"][str(before)].get("title")}”' + (f'的选项“{doc["options"][str(option)].get("content")}”' if option else '') + '之后播放。')
+        for n, (of, chapter) in chapters.items():  # written earlier, and over once this one has happened: it had no number yet when they were
+            for event in {studio_outline.written(doc, x) for x in outlines[of]['events'] if self._shuts(x, chapter)} - {0, *numbers.values()}:
+                if self._own(doc, 'events', event) and not any(c[:2] == [3, -1] and numbers[keys[n]] in c[2:] for c in doc['events'][str(event)].get('condition') or []):
+                    row = draft.row('events', event)
+                    row['condition'] = [*(row.get('condition') or []), [3, -1, numbers[keys[n]]]]
         for key, e in zip(keys, events):  # brought up by a plain effect: the queue asks for the condition once more, and one that says nothing of the way here lets the event come by itself as well
             row, ways = doc['events'][str(numbers[key])], [] if numbers[key] in draft.lit else studio_plot.lit(doc, numbers[key])
             own, kinds = [c for c in row.get('condition') or [] if c != ALWAYS], {k for k, _ in ways}
@@ -519,6 +525,31 @@ class Author(studio_agent.Studio):
         result = self._save(draft, {'events': out, **({'optionIds': option_keys} if option_keys else {}), **({'outline': [studio_outline.brief(k, r, doc) for k, r in told.items()]} if told else {}), **({'outlineAsks': found, 'outlineAsksNote': '大纲对以上各章的收获（gains）与演出（staging）另有要求，请核对对话的效果与演出是否已写入。'} if (found := [w for w in wishes if len(w) > 1]) else {})},
                             {**tables, **shelf, studio_outline.TABLE: {'set': {k: {**r, 'id': int(k)} for k, r in told.items()}, 'remove': [], 'base': {k: {**outlines[k], 'id': int(k)} for k in told}}})
         return {**self._noted(notes, result), **self._unfinished(draft.id, [] if frame else [i for i, e in zip(idents, events) if e.get('state') != '草稿'], storyline)}
+
+    @staticmethod
+    def _former(doc, chapter):
+        """The number a chapter had before its event was taken back or deleted, 0 when something uses it: chapters written later still wait for it."""
+        ident = int(chapter.get('link') or 0)
+        used = ident in doc['_busy']['events'] or any(int(k) // size == ident for key, size in (('events', 1), ('talks', 1000), ('options', 100)) for k in doc[key] if str(k).isdigit())
+        return 0 if used else ident
+
+    @staticmethod
+    def _shuts(chapter, other):
+        """Whether a chapter must not happen any more once this other one has."""
+        names = {other['key'], other.get('title')} - {None, ''}
+        return any(v in names for v in [*listed(chapter.get('not_after')), *(v for c in listed(chapter.get('condition')) if isinstance(c, list) and c[:2] == [3, -1] for v in c[2:])] if isinstance(v, str))
+
+    def _unmet(self, doc, outlines, chapters, events):
+        """Chapters that exclude each other are mostly written one after the other. The first of them cannot name the second, which is no event yet: it does
+        without that condition, and create_events adds it as soon as the second one is written."""
+        import studio_outline
+        for n, (at, chapter) in chapters.items():
+            here = {c['key'] for o, c in chapters.values() if o == at}
+            names = {w for x in outlines[at]['events'] if x['key'] not in here and not studio_outline.stands_for(doc, x) and self._shuts(chapter, x) for w in (x['key'], x.get('title')) if w}
+            for field, about in (('not_after', lambda v: [v]), ('condition', lambda c: c[2:] if isinstance(c, list) and c[:2] == [3, -1] else [])) if names else ():
+                rest = [v for v in listed(events[n].get(field)) if not any(isinstance(w, str) and w in names for w in about(v))]
+                if len(rest) < len(listed(events[n].get(field))):
+                    events[n][field] = rest
 
     def _unfinished(self, pid, events, storyline=None, added=()):
         """What events that have been saved still lack. They are saved: whatever goes wrong while looking at them is no reason to say otherwise."""

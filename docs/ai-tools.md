@@ -1,11 +1,12 @@
 # AI 工具：编辑器内的助手、MCP 与命令行
 
-三种用法共用同一套工具（`standalone/studio_mcp.py` 声明，`studio_agent.py`、`studio_author.py`、`studio_records.py`（配置表）、`studio_people.py`（人物、短信、动态）、`studio_outside.py`（事件外对话）、`studio_outline.py`、`studio_craft.py`（按原版习惯编排演出与核对，规则在 `craft.py`）、`studio_batch.py`（整条线换曲、调整数值）、`studio_switch.py`（去掉开关）、`scoring.py` 实现），全部经过编辑器自身的保存流程：
+三种用法共用同一套工具（`standalone/studio_mcp.py` 声明，`studio_agent.py`、`studio_author.py`、`studio_records.py`（配置表）、`studio_people.py`（人物、短信、动态）、`studio_outside.py`（事件外对话）、`studio_outline.py`、`studio_craft.py`（按原版习惯编排演出与核对，规则在 `craft.py`）、`studio_finish.py`（写入后的编排、配乐与试播）、`studio_chapter.py`（一章所需的材料、篇幅、可补写之处与文字习惯）、`studio_batch.py`（整条线换曲、调整数值）、`studio_switch.py`（去掉开关）、`scoring.py` 实现），全部经过编辑器自身的保存流程：
 
 - 读到的内容与编辑器一致，包括尚未保存的修改。
 - 写入前核对版本。同一模组被编辑器、游戏或其他窗口改动时自动合并，不会覆盖他人的修改。
 - 返回的 `problems` 是内容上的问题，不影响保存，应当接着改好。
-- `create_events` 与 `add_lines` 另附 `unfinished`：新写的事件还缺什么（篇幅、开场背景、表情与动作、配乐、触发设置、只用台词转述的短信与动态），每项写明事件与可照做的调用（`studio_craft.unfinished`）。状态为“草稿”的事件不列。
+- `create_events` 与 `add_lines` 写入后由 `studio_finish.py` 接着处理：编排站位、表情、动作与开场背景，修好只涉及画面的问题，按剧本中的【气氛】配乐（仅限新事件），再把各种走法（最多 12 种）试播一遍，结果写在 `staged`。不足 8 句、状态为“草稿”或写了 `staging: "manual"` 的事件保持原样，已有的演出不改动。写入成功后，编排出错不会使写入失败。
+- 需要由编写者处理的内容列入 `unfinished`（篇幅、触发设置、没有情绪的剧本、旁白的写法、只用台词转述的短信与动态等），按先后排列，每项附可直接使用的调用；`next` 为接下来要做的一项（`studio_craft.unfinished`）；编辑器外的程序按大纲写作时，`next` 末尾附取得下一章资料的 `get_outline` 调用，直到各章写完。状态为“草稿”的事件不列。
 - 重复提交同一内容时返回 `code: exists` 与已有的编号，不写第二份：事件（标题、开头台词与选项相同，且不在另一条剧情线）、事件外对话、短信、动态、大纲（同名）与内容相同的记录。确实需要第二份事件时写 `copy_of`。
 - 较长的调用（`studio_mcp.LONG`）被退回时，内容保留在本次会话中。再次调用同一工具只写 `retry: {"原文片段": "改为"}`，其余沿用上次提交的内容，另写的参数替换原来的；成功写入后不再保留。
 - 一次写入多句时，人物没有的表情按原版改用最接近的画面，并在 `notes` 中写明；`edit_line` 改单句时直接拒绝并列出可用的表情。
@@ -23,6 +24,8 @@
 | `assistant_links.py` | 连接各工具与模型接口 |
 | `assistant_rules.py` | 随消息送达的资料，按关键词选取专题 |
 | `assistant_story.py` | 剧情模式与编辑模式、方案与大纲的确认 |
+| `assistant_writer.py` | 按已确认的大纲逐章编写 |
+| `assistant_reader.py` | 不带工具的单独对话；以第一次玩到的眼光通读一章并指出读不通之处 |
 | `assistant_polish.py` | 润色对话：只改作者已写好的文字，逐句核对后交给 `desk-polish.js` 的窗口 |
 | `assistant_memory.py` | 长期记忆：规矩与习惯 |
 | `assistant_changes.py` | 记录每一步改动，支持逐条撤回 |
@@ -37,12 +40,26 @@
 
 润色的依据依次为：作者填写的补充要求（按模组记住，可从助手记忆的规矩中选用）、所选程度、资料库专题“润色规范”。只有句数、说话人、占位符与标签不受补充要求影响。旁白的人称只在全部旁白都在范围内时才由“我”改为“你”。
 
-资料库源文件位于 `tools/knowledge/`，每个文件一个专题，首行为“关于”，次行为“关键词”。`<!-- 要点 -->` 与 `<!-- 要点完 -->` 之间为情境与做法，动笔前单独送达：编辑器内由 `assistant_rules.before_writing` 送出，外部 AI 在第一次写入前收到（每次连接每类一次），也可用 `read_guide(topic="写剧情")` 一次读完。修改后运行：
+资料库源文件位于 `tools/knowledge/`，每个文件一个专题，首行为“关于”，次行为“关键词”。`<!-- 要点 -->` 与 `<!-- 要点完 -->` 之间为动笔前必须知道的部分（写作规范为五件事与各项比例，演出为仍由编写者决定的几项，其余为情境与做法），单独送达：编辑器内由 `assistant_rules.before_writing` 送出，外部 AI 在第一次写入前收到（每次连接每类一次），也可用 `read_guide(topic="写剧情")` 一次读完。修改后运行：
 
 ```sh
 python3 tools/build_knowledge.py
 python3 standalone/ai_guide.py --write
 ```
+
+写作规范与人物卡中的比例由原版数出：十位主要人物的 302 章，以及每位人物的全部台词。标为“好”的例子逐字取自原版，标为“坏”的例子取自模型写的章节；人物卡的“原话”也逐字取自原版。改动比例须重新计数，不凭印象。给模型看的三个示例（`ai_guide.EXAMPLE`、专题“剧本格式”中的一场、“大纲写法”中的示例大纲）由 `test_ai_guide.py` 按同样的比例核对：示例写成什么样，模型就写成什么样。
+
+## 按大纲编写
+
+大纲确认后由编辑器逐章编写，模型只负责写文字（`assistant_writer.py`）。
+
+- 开始方式：大纲卡片的“确认并编写”、大纲页填入的现成语句（`assistant_writer.order`）、工具 `write_chapters`。命令经 `POST /api/assistant/session` 发送：`write` 开始，`write-on` 继续，`write-again` 撤回一章并重写。当前回复结束后才开始编写。
+- 每一章使用一个单独的对话，不提供任何工具。`studio_chapter.material` 备齐大纲、前文、原版片段、可用的条件与篇幅；模型交回分场的剧本，过短的场只要求重写一次。
+- 正文先由程序检查（无法识别的写法、缺少的选项、文字习惯），再由另一个对话通读。通读的一方看不到大纲，意见合并为一次修改请求，由编写者决定是否采纳。
+- 写入、编排、配乐与试播由程序完成。每一章是一条单独的修改记录，可以单独撤回；重写时沿用原来的事件编号，后面的章不会失去前置。
+- 每章开始前重新读取大纲、模组与作者的规矩。等待模型时不占用保存锁。
+- 停止、断线、剩余额度不足 5% 或大纲改回草稿时停下，已写成的章与正在编写的正文保留。
+- 改动原版事件的章不在其中，由助手在对话中完成。编辑器之外的程序自己逐章编写，工具在返回中给出下一章的材料与调用。
 
 ## 接入外部 AI
 
@@ -79,6 +96,8 @@ python3 standalone/ai_guide.py --write
 
 `suggest_staging` 与 `review_event` 依据原版的统计：`tools/build_craft.py` 读取已安装的游戏与 `tools/craft-cases.json`，写出 `standalone/craft.json`；加 `--check` 逐次留出五分之一的剧情，输出与原版的一致率和误报率（需要 numpy）。游戏更新后重新运行。
 
+触发时机与好感要求的建议分在四处，说法一致：`craft.timed`（单个事件）、`studio_plot.climb` 与 `risen`（整条线的好感）、`studio_craft._met` 与 `_when`（已写成的事件）、`studio_outline.habits`（大纲中尚未写成的章，各以一句占位的事件代入）。每条建议给出之前先在记录上试算，照做一次后不再出现同类建议。大纲的建议由 `save_outline` 与 `propose` 返回，每份大纲只说一次。
+
 编辑器内另有 `propose`、`remember`、`show_tutorial`、`read_errors`、图片与音频生成等工具，见 `assistant_tools.py`。
 
 全部工具说明随每次对话送达，测试限制了总长度。增加工具或参数时应同时精简现有说明。
@@ -99,7 +118,7 @@ python3 standalone/ai_guide.py --write
 【退场：梁超杰】他拎起书包挥了挥手，先走一步。
 ```
 
-完整写法见专题“剧本格式”（`tools/knowledge/剧本格式.md`）。一次能看到的句子远少于原版同类时（主要人物不足 41 句，配角不足 24 句），工具在写入前提醒一次篇幅与场次，再次提交即写入（`assistant_rules.too_short`）；写入后仍偏短的，`unfinished` 写明还差多少句、可在哪几处补写。逐句的对象写法：
+完整写法见专题“剧本格式”（`tools/knowledge/剧本格式.md`）。一次能看到的句子远少于原版同类时，或缺少大纲写明的选项与情绪时，工具在写入前一次说明缺少的内容，每章只说一次，再次提交即写入（`studio_chapter.wanting`）；写入后仍偏短的，`unfinished` 写明还差多少句、先在哪一处补写。逐句的对象写法：
 
 ```json
 [
@@ -123,7 +142,7 @@ python3 standalone/ai_guide.py --write
 - 选项开始小游戏时写 `minigame`：`"打架"`，或 `{"game": "打羽毛球", "level": 对手}`。胜利接 `lines`，失败接 `fail_lines`，两条都要有；`effect` 与 `fail_effect` 为胜负所得，写入时放到各支的开头。
 - 选项写 `goto`、`goto_if_failed` 接到已有的一句，写编号或这句的文字，新写的分支中也可以使用。同一句可以有两个同名选项：修改原有的写 `id`，不写 `id` 的为新选项。
 - 看完一项再回来选：`set_options` 的 `rejoin_to` 写提问的这句自己，各项以 `[3, -2, 该选项]` 为出现条件，另留一项离开。
-- 音乐从写入的一句循环到下一个起点，只在所写的分支内生效。通常留空，写完后由 `score_event` 处理。
+- 音乐从写入的一句循环到下一个起点，只在所写的分支内生效。通常留空：剧本每场写【气氛：情绪／场面】，逐句的对象在该场第一句写 `mood`，写入新事件时由工具配乐；已有的事件用 `score_event` 补配或重配。
 - 编号自动分配，对话编号为“事件编号 × 1000 + 序号”。以返回的编号为准。
 
 ### 批量修改与核对

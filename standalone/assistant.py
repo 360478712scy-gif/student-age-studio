@@ -111,6 +111,8 @@ class Session:
         self.stopping, self.deleted, self.granted, self.saved = False, False, set(), 0
         self.held = {}  # tool -> what it turned back last, so that a few words can be changed instead of writing everything again
         self.shown = {}  # line -> the words the assistant has read, to notice what the author changed since
+        self.wrote = []  # events the answer that is running has written, for a look at what they lack before it ends
+        self.run = None  # the chapters that are being written by an outline (assistant_writer): what the tools do for it belongs into its card
 
     @property
     def id(self):
@@ -225,7 +227,7 @@ class Assistant:
             if link['kind'] == 'api' and link.get('models') and all(isinstance(m, str) for m in link['models']):
                 got = {'status': 'ready', 'models': [{'id': m, 'name': m, 'images': True, 'efforts': []} for m in link['models']]}
             said = got.get('message', '')
-            told, mark = _plainly(said), uuid.uuid5(uuid.NAMESPACE_OID, said).hex  # only a mark of it is kept there: some services repeat the key
+            told, mark = _plainly(said, '工具未能启动或没有正确响应。详细内容已写入错误日志。'), uuid.uuid5(uuid.NAMESPACE_OID, said).hex  # only a mark of it is kept there: some services repeat the key
             if told != said and mark != (before.get(link['id']) or {}).get('said'):  # a tool that stays broken is reported once, not at every start
                 wording.keep(said, 'AI 助手：连接 ' + link['name'])
             link.update(status=got['status'], models=got['models'] or link.get('models') or [], message=told, said=mark, version=got.get('version', ''))
@@ -326,17 +328,22 @@ class Assistant:
                         item['status'] = 'bad'
                     if item['k'] == 'ask' and 'answer' not in item:
                         item['answer'] = ''
+                    if item['k'] == 'write' and item['state'] == 'run':
+                        import assistant_writer
+                        assistant_writer.rest(item)
+                data.pop('write', None)  # an order nobody has begun with is given again, or not at all
                 self._recover(self._keep(Session(self.root, data)))
             return self.sessions[ident]
 
     def _recover(self, s):
         """What an answer had written when the editor was closed in the middle of it: it can be taken back like any other."""
         known = {i['turn'] for i in s.data['items'] if i['k'] == 'changes'}
+        runs = {r['turn']: i['id'] for i in s.data['items'] if i['k'] == 'write' for r in i['rows'] if r.get('turn')}
         for path in (self.root / 'undo' / s.id).glob('*.json.gz'):
             turn = path.name.split('.')[0]
             if turn not in known:
                 try:
-                    s.data['items'].append(self._summary(s, turn, json.loads(gzip.decompress(path.read_bytes()))['files']))
+                    s.data['items'].append({**self._summary(s, turn, json.loads(gzip.decompress(path.read_bytes()))['files']), **({'of': runs[turn]} if turn in runs else {})})
                 except (OSError, ValueError, EOFError, KeyError):
                     continue
 
@@ -401,6 +408,8 @@ class Assistant:
             if before != (s.data['link'], s.data['model'], s.data['effort']):
                 self._close(s)
             s.save()
+        elif action in ('write', 'write-on', 'write-again'):
+            return self.write(given)
         return self.overview(given.get('project'))
 
     @staticmethod
@@ -506,13 +515,16 @@ class Assistant:
         with s.lock:
             if s.running:
                 raise self.api.ApiError('正在回复，请等待结束或先停止。', 409, 'busy')
-            files = [self._attachment(s, *f) for f in waiting]  # only now: a message that is refused keeps its files
-            if given.get('again'):  # the same message once more, after an error: with what was attached to it
-                files += next((i.get('files') or [] for i in reversed(s.data['items']) if i['k'] == 'user'), [])
+            if given.get('again') and self._cut_short(s):
+                return self.write({**given, 'action': 'write-on'})
             if given.get('mode') in MODES:
                 s.data['mode'] = given['mode']
             if given.get('work') in WORK:
                 s.data['work'] = given['work']
+            self._order(s, lambda writer: writer.begin(self, s, given['outline'], given.get('keys'), given.get('wish') or '') if given.get('outline') else not waiting and (writer.order(self, s, text) or writer.remind(self, s, text)))
+            files = [self._attachment(s, *f) for f in waiting]  # only now: a message that is refused keeps its files
+            if given.get('again'):  # the same message once more, after an error: with what was attached to it
+                files += next((i.get('files') or [] for i in reversed(s.data['items']) if i['k'] == 'user'), [])
             if not s.data['title']:  # what the author has added to one of the ready-made sentences says more than the sentence
                 s.data['title'] = re.sub(r'\s+', ' ', re.sub(r'^根据下面的想法[^：]*：\s*(?=\S)', '', text) or (SPOKEN_ONLY if given.get('spoken') else files[0]['name']))[:32]
             item = {'k': 'user', 'text': text, 'files': files, 'context': given.get('context') or {}, 'time': _now(), **({'spoken': True} if given.get('spoken') else {})}
@@ -520,13 +532,70 @@ class Assistant:
             if review:
                 item['review'] = review
             self._put(s, item)
-            s.data['updated'], s.used, s.allowed, s.stopping = _now(), time.monotonic(), False, False
-            s.save()
-            s.thread = threading.Thread(target=self._answer, args=(s, item), daemon=True)
-            s.thread.start()
-        self.publish({'t': 'state', 's': s.id, 'running': True})
+            self._start(s, item)
         self.configure_last(s)
         return s.brief()
+
+    def _start(self, s, item=None):
+        s.data['updated'], s.used, s.allowed, s.stopping = _now(), time.monotonic(), False, False
+        s.save()
+        s.thread = threading.Thread(target=self._answer, args=(s, item), daemon=True)
+        self.publish({'t': 'state', 's': s.id, 'running': True})
+        s.thread.start()
+
+    # ── chapters of an outline: assistant_writer ──
+    def _order(self, s, give):
+        """An order to write chapters is put down and carried out as soon as the answer is over. One that cannot be carried out is refused in words."""
+        import assistant_writer
+        from studio_agent import AgentError
+        s.data.pop('write', None)
+        try:
+            return give(assistant_writer)
+        except AgentError as error:
+            raise self.api.ApiError(error.message, 409, 'refused') from None
+
+    @staticmethod
+    def _cut_short(s):
+        """Whether what went wrong last was a run: trying again then means to go on with it."""
+        since = next((s.data['items'][n:] for n in range(len(s.data['items']) - 1, -1, -1) if s.data['items'][n]['k'] in ('user', 'write')), [{'k': ''}])
+        return since[0]['k'] == 'write' and since[0]['state'] == 'stop' and since[-1]['k'] == 'error'
+
+    def write(self, given):
+        """The window's own buttons: begin to write by an outline, go on with a run, write one of its chapters again."""
+        if given['action'] == 'write':
+            import assistant_writer
+            return self.send({**given, 'text': assistant_writer.sentence(self, given)})
+        s = self.session(given.get('id'))
+        self.server.store.project(s.data['project'])
+        with s.lock:
+            if s.running:
+                raise self.api.ApiError('正在回复，请等待结束或先停止。', 409, 'busy')
+            for key, known in (('mode', MODES), ('work', WORK)):
+                s.data[key] = given[key] if given.get(key) in known else s.data[key]
+            self._order(s, lambda writer: writer.again(self, s, given.get('run'), given.get('key'), given.get('wish') or '') if given['action'] == 'write-again' else writer.onward(self, s, given.get('run')))
+            self._start(s)
+        return s.brief()
+
+    def _write(self, s):
+        """The answer is over and chapters have been ordered. What it has changed itself is a record of its own, and the conversation is put away: the
+        next message takes it up again. Returns what went wrong with the service; the run says everything else in its card."""
+        import assistant_writer
+        try:
+            if s.driver and hasattr(s.driver, 'messages'):
+                s.data['history'] = s.driver.messages
+            self._settle(s)
+            self._close(s)
+            assistant_writer.run(self, s)
+        except links.LinkError as error:
+            return self.said(str(error))
+        except self.api.ApiError as error:
+            return error.message
+        except Exception as error:
+            self.server.error_logs.write(error, operation='AI 助手：按大纲编写')
+            return '编写未能完成，请重试。'
+        finally:
+            s.driver = s.run = None  # whatever wrote or read last is no part of the conversation
+        return ''
 
     def configure_last(self, s):
         with self.settings_lock:
@@ -614,7 +683,7 @@ class Assistant:
                 return self.publish({'s': s.id, 'i': index, 'at': at, 'add': event['delta']})
             if kind == 'tool':
                 index = next((i for i in range(len(items) - 1, max(-1, len(items) - 60), -1) if items[i]['k'] == 'tool' and items[i]['id'] == event['id']), None)
-                row = {'k': 'tool', 'id': event['id'], 'name': event.get('name') or '', 'ours': bool(event.get('ours')), 'title': event.get('title') or '', 'input': _slim(event.get('input')), 'status': event['status'], 'result': _short(event.get('result')), 'time': _now()}
+                row = {'k': 'tool', 'id': event['id'], 'name': event.get('name') or '', 'ours': bool(event.get('ours')), 'title': event.get('title') or '', 'input': _slim(event.get('input')), 'status': event['status'], 'result': _short(event.get('result')), 'time': _now(), **({'of': s.run} if s.run else {})}
                 if row['ours'] and not row['title']:  # the window has names of its own for most of them
                     import studio_mcp
                     row['title'] = next((t['title'] for t in studio_mcp.TOOLS if t['name'] == row['name']), '')
@@ -652,7 +721,7 @@ class Assistant:
         """Put a question to the author and wait. Returns the chosen option's id or, for free answers, the text."""
         ident, box = uuid.uuid4().hex, threading.Event()
         options = given.get('options') or [{'id': 'allow', 'label': '允许'}, {'id': 'always', 'label': '本次对话内允许同一操作'}, {'id': 'deny', 'label': '拒绝'}]
-        item = {'k': 'ask', 'id': ident, 'title': given.get('title') or '请选择', 'detail': str(given.get('detail') or '')[:3000], 'reason': given.get('reason') or '', 'options': options, 'free': bool(given.get('free')), **{k: given[k] for k in ('danger', 'form', 'kind', 'text', 'outline', 'row', 'was', 'problems') if given.get(k)}}
+        item = {'k': 'ask', 'id': ident, 'title': given.get('title') or '请选择', 'detail': str(given.get('detail') or '')[:given.get('room') or 3000], 'reason': given.get('reason') or '', 'options': options, 'free': bool(given.get('free')), **{k: given[k] for k in ('danger', 'form', 'kind', 'text', 'outline', 'row', 'was', 'problems') if given.get(k)}}
         s.asks[ident] = (box, item)
         index = self._put(s, item)
         if not box.wait(1800):
@@ -667,6 +736,9 @@ class Assistant:
         if box:
             box[1]['answer'] = str(given.get('value') or '')
             box[0].set()
+        elif given.get('ask'):  # nobody waits for it any more, but the card is still there and its buttons still work
+            import assistant_story
+            assistant_story.late(self, s, given['ask'], str(given.get('value') or ''))
         return {'ok': True}
 
     def stop(self, ident):
@@ -717,15 +789,12 @@ class Assistant:
         return 'allow' if choice in ('allow', 'always') else 'deny'  # the tool itself is never told "always": it may take that for more than was said
 
     def _answer(self, s, item):
-        failed, project = '', s.data['project']
-        s.ledger = changes.Ledger() if project else None
-        if s.ledger:
-            s.ledger.turn = turn = uuid.uuid4().hex
-            s.ledger.keep = lambda files: self._record(s, turn, files)
+        failed, ordered = '', 'write' in s.data  # an order in so many words needs no answer
+        self._ledger(s)
         carried = ('sent', 'told', 'handover', 'way', 'outlined', 'outlines', 'memory')
         before = {k: json.dumps(s.data[k]) for k in carried if k in s.data}
         try:
-            for attempt in (0, 1):
+            for attempt in () if ordered else (0, 1):
                 try:
                     if s.stopping:
                         break
@@ -737,8 +806,11 @@ class Assistant:
                         self._forget(s)
                     if s.stopping:
                         break
+                    s.wrote = []
                     s.driver.prompt(self._parts(s, item))
                     s.data.pop('handover', None)
+                    if lacks := self._lacks(s):
+                        s.driver.prompt([{'type': 'text', 'text': lacks}])
                     break
                 except BaseException as error:
                     for k in carried:  # nothing of this has arrived
@@ -758,9 +830,37 @@ class Assistant:
         except Exception as error:
             failed = '助手运行出错，请重试。'
             self.server.error_logs.write(error, operation='AI 助手')
-        if failed and not s.stopping and item.get('review'):
+        if item and item.get('review') and (ordered or failed and not s.stopping):
             self.memory.missed(item)
-        self._finish(s, failed)
+        runs = 'write' in s.data and not s.stopping
+        if runs:  # also when the last sentence of the answer has failed: the author has agreed
+            failed = self._write(s)
+        self._finish(s, failed, runs)
+
+    def _lacks(self, s):
+        """What the events of this answer are still without, said once more when the answer is over: a model takes the work for done as soon as something
+        is saved. Nothing when the author is being asked, when chapters are about to be written, or when only the words could be better."""
+        last = next((i for i in reversed(s.data['items']) if i['k'] in ('user', 'text')), {})
+        if not s.wrote or s.stopping or 'write' in s.data or last.get('k') == 'text' and re.search(r'[？?][”」）)\s]*$', last['text']):
+            return ''
+        import assistant_rules
+        import assistant_story
+        import studio_craft
+        import studio_mcp
+        try:
+            handler = studio_mcp.LiveHandler(self, s)
+            handler.length = assistant_story.length(s, 'create_events', {})
+            author, pid = handler.get_studio(), s.data['project']
+            with self.server.location_lock:
+                doc = author._load(pid)[1]
+                events = [e for e in dict.fromkeys(s.wrote) if str(e) in doc['events'] and len(author._chain(doc, e)) >= studio_craft.SHORT]
+                found = studio_craft.unfinished(author, pid, doc, events, left={e: [] for e in events}).get('unfinished') or [] if events else []
+        except Exception as error:  # everything is saved: no reason for the answer to fail
+            self.server.error_logs.write(error, operation='AI 助手：核对写入的剧情')
+            return ''
+        if all(x.startswith('文字：') for x in found):
+            return ''
+        return '<editor>\n本次写入的剧情还差以下内容，作者现在看到的是没有写完的剧情。逐项补完，再用一两句话告诉作者结果；作者要求如此的保持原样，说明原因即可。\n' + assistant_rules.inside('\n'.join(f'{n}. {x}' for n, x in enumerate(found, 1))) + '\n</editor>'
 
     def said(self, failed, where='AI 助手', *other):
         """What went wrong, as the author can read it. The rest of it goes to the error log, without any key."""
@@ -771,9 +871,10 @@ class Assistant:
             wording.keep(failed, where)
         return told
 
-    def _finish(self, s, failed):
+    def _finish(self, s, failed, ran=False):
         """The end of an answer, whatever it was: the record of its changes, a word if it was cut short, everything saved."""
         stopped = s.stopping
+        s.data.pop('write', None)
         try:
             self._settle(s)
         except Exception as error:
@@ -789,7 +890,7 @@ class Assistant:
             said = next((i['text'] for i in s.data['items'] if i['k'] == 'text' and i['text'].strip()), '')
             s.data['title'] = re.split(r'(?<=[。！？!?])|\n', re.sub(r'[*#`>]+', '', said).strip())[0][:32] or SPOKEN_ONLY
         s.data['updated'], s.used = _now(), time.monotonic()
-        if stopped:
+        if stopped and not ran:  # a run says so in its card
             self._put(s, {'k': 'note', 'text': '已停止。'})
         if s.driver and hasattr(s.driver, 'messages'):
             s.data['history'] = s.driver.messages
@@ -805,11 +906,12 @@ class Assistant:
         import assistant_rules
         parts, notes = [], assistant_rules.context(self, s, item)
         if s.data.get('handover'):
-            told = [i for i in s.data['items'][:-1] if i['k'] in ('user', 'text')][-24:]
+            told = [x for x in map(assistant_rules.earlier, s.data['items'][:-1]) if x][-30:]
             if told:
-                notes += '\n<earlier>此前的对话由另一个工具完成，内容如下：\n' + '\n'.join(('用户：' if i['k'] == 'user' else '助手：') + i['text'][:1500] for i in told) + '\n</earlier>'
+                notes += '\n<earlier>此前的对话由另一个工具完成，内容如下：\n' + '\n'.join(told) + '\n</earlier>'
         for f in item['files']:
             notes += f"\n附件：{f['name']}（{f['size']} 字节），本机路径 {f['path']}"
+        notes += '\n' + assistant_rules.attached([f for f in item['files'] if f['type'] == 'file'])
         parts.append({'type': 'text', 'text': notes.strip() + '\n\n' + (item['text'] or '请查看附件。')})
         model = next((m for m in self.link(s.data['link']).get('models') or [] if m['id'] == s.data['model']), {})
         for f in item['files']:
@@ -872,16 +974,17 @@ class Assistant:
     def _deletes(spec):
         return spec['name'].startswith('delete_')
 
-    def carry_out(self, s, spec, run, free=False):
+    def carry_out(self, s, spec, run, free=False, own=False):
         """Run a tool that writes. Nothing leaves the mod without the author's own yes, whatever the tool is for and whatever
-        the mode: a write that would take something away does not happen; the author is asked, and after a yes the tool runs again."""
+        the mode: a write that would take something away does not happen; the author is asked, and after a yes the tool runs again.
+        `own`: the editor finishes what this very answer has just written, and may change that without a question."""
         from studio_agent import AgentError
         if not s.data['project']:
             return run()
         store, label, agreed, confirm = self.server.store, spec.get('title') or spec['name'], set(), s.data['mode'] == 'ask' and self._deletes(spec)
         project = store.project(s.data['project'], writable=True)
         for _ in range(4):  # the mod may change while the author is thinking
-            step = changes.Step(store, project.path, s.ledger or changes.Ledger(closed=True), self.api, agreed, confirm)
+            step = changes.Step(store, project.path, s.ledger or changes.Ledger(closed=True), self.api, agreed, confirm, own or bool(s.run))
             try:
                 with step, nullcontext() if free else self.server.location_lock:
                     try:
@@ -1008,6 +1111,16 @@ class Assistant:
         self.publish({'t': 'work', 's': s.id, 'project': s.data['project'], 'tool': name, 'rows': work})
 
     # ── what an answer changed ──
+    def _ledger(self, s, turn=None):
+        """Everything the tools write from now on belongs to one record. `turn`: it goes on with the record of that name."""
+        s.ledger, turn = changes.Ledger() if s.data['project'] else None, turn or uuid.uuid4().hex
+        if s.ledger:
+            path = self.root / 'undo' / s.id / (turn + '.json.gz')
+            if path.is_file():
+                s.ledger.files = json.loads(gzip.decompress(path.read_bytes()))['files']
+            s.ledger.turn, s.ledger.keep = turn, lambda files: self._record(s, turn, files)
+        return turn
+
     def _record(self, s, turn, files):
         """The way back, written with every step and not only at the end of the answer."""
         path = self.root / 'undo' / s.id / (turn + '.json.gz')
@@ -1016,13 +1129,19 @@ class Assistant:
         else:
             path.unlink(missing_ok=True)
 
-    def _settle(self, s):
+    def _settle(self, s, **more):
         ledger, s.pending = s.ledger, []
         files = ledger.close() if ledger else {}  # a write that is just happening is waited for, a later one is refused
         s.ledger = None
         if files and not s.deleted:
             self.quotas.pop(s.data['link'], None)
-            self._put(s, self._summary(s, ledger.turn, files))
+            card = {**self._summary(s, ledger.turn, files), **more}
+            index = next((n for n, i in enumerate(s.data['items']) if i['k'] == 'changes' and i['turn'] == ledger.turn), None)
+            if index is None:
+                self._put(s, card)
+            else:  # a record that was begun before a restart
+                s.data['items'][index] = card
+                self.publish({'s': s.id, 'i': index, 'item': card})
 
     def _summary(self, s, turn, files):
         """The card at the end of an answer: how much was added, edited and removed."""
@@ -1052,10 +1171,15 @@ class Assistant:
         store = self.server.store
         with self.server.location_lock, store.lock, store.catalog_scope():
             files, kept = changes.put(store, store.project(saved['project'], writable=True), saved['files'], api, back, bool(given.get('force')))
-        s.data['told'] = ('用户恢复了之前撤回的修改。' if back else '用户撤回了之前一次回复的修改，模组内容已恢复到那之前。') + (f'其中 {kept} 项在那之后又被编辑过，保持现状。' if kept else '') + '再次修改前请重新读取。'
         if item:
             item['undone'], item['kept'] = not back, kept
             self.publish({'s': s.id, 'i': s.data['items'].index(item), 'item': item})
+        if item and item.get('of'):
+            import assistant_writer
+            assistant_writer.undone(self, s, item)
+        else:
+            runs = [x for x in (s.data.get('told') or '').split('\n\n') if x.startswith('编辑器按大纲')]  # what chapters were written has not been told yet
+            s.data['told'] = '\n\n'.join([*runs, ('用户恢复了之前撤回的修改。' if back else '用户撤回了之前一次回复的修改，模组内容已恢复到那之前。') + (f'其中 {kept} 项在那之后又被编辑过，保持现状。' if kept else '') + '再次修改前请重新读取。'])
         s.save()
         self.publish({'t': 'data', 's': s.id, 'project': saved['project'], 'tables': [Path(n).stem for n in files], 'files': files})
         return {'ok': True, 'kept': kept}
@@ -1094,7 +1218,7 @@ def _title(row):
 # What AI services and tools complain about. Everything else is known to wording.py.
 FOREIGN = ((r'disk|no space|enospc', '磁盘空间不足。'), (r'api.?key', '接口密钥无效或已过期，请在工坊设置中重新填写。'), (r'usage limit|(?:hit|reached) your|limit reached|quota|rate.?limit|too many requests|insufficient|credit|billing|exhausted|\b429\b', '额度已用完或请求过于频繁，请稍后重试或更换模型。'), (r'context|too long|maximum.*token|token.*limit', '对话长度超过模型上限，请新建对话后继续。'),
            (r'content.?(?:policy|filter)|moderation|safety|flagged', '内容未通过服务的审核，请调整后重试。'),
-           (r'log ?in|logged|sign ?in|unauthori[sz]ed|authenticat|oauth|credential|\b401\b', '尚未登录或登录已过期，请重新登录。'), (r'overloaded|capacity|unavailable|\b50[234]\b|\b529\b', '模型服务繁忙，请稍后重试。'),
+           (r'log ?in|logged|sign ?in|unauthori[sz]ed|authenticat|oauth|(?<!cached )credential|\b401\b', '尚未登录或登录已过期，请重新登录。'), (r'overloaded|capacity|unavailable|\b50[234]\b|\b529\b', '模型服务繁忙，请稍后重试。'),
            (r'image|vision|multimodal', '当前模型不支持图片，请移除图片附件或更换模型。'), (r'model', '所选模型不可用，请更换模型。'), (r'network|connect|timed? ?out|econn|enotfound|socket|dns|certificate|ssl|tls|proxy', '网络连接失败，请检查网络后重试。'))
 
 
@@ -1109,7 +1233,7 @@ def _plainly(text, other='工具返回错误，未能完成回复。详细内容
     text = str(text or '').strip()
     if not re.search(r'[A-Za-z]{2}', text):
         return text
-    if not wording.HAN.search(text):
+    if not wording.chinese(text):
         return _cause(text) or other
     head = re.sub(r'(?<=[。：])[^\u4e00-\u9fff]*[A-Za-z]{2}[^\u4e00-\u9fff]*$', '', text)
     if head == text:

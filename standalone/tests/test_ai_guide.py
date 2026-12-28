@@ -2,6 +2,7 @@
 import isolate  # noqa: F401  first of all
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -35,6 +36,48 @@ class Guide(unittest.TestCase):
         self.assertEqual({line['expression'] for line in lines if 'expression' in line and FACES.index(line['expression']) not in craft.faces(105, '初中', 0)}, set())
         self.assertEqual(([line['speaker'] for line in (ai_guide.EXAMPLE[0], ai_guide.EXAMPLE[-1])], set(ai_guide.EXAMPLE[0]['cast'])), (['旁白', '旁白'], {'主角', '肖清雅'}))
         self.assertEqual([line for line in lines if 'music' in line or 'sound' in line], [], 'music comes from score_event, and sounds are played in two places of the whole game')
+
+
+class Handbook(unittest.TestCase):
+    """What the handbook shows is written the way it asks for: a model copies an example before it follows a rule. The figures are those of the
+    original, where two lines of narration in five have more than 35 letters and one spoken line in five has a remark in front."""
+
+    def setUp(self):
+        self.topics = json.loads((HERE / 'ai-knowledge.json').read_text(encoding='utf-8'))['topics']
+
+    def reads_like_the_original(self, lines):
+        every = lambda some: [x for line in some for x in (line, *every([y for o in line.get('options', ()) for y in o['lines']]))]
+        told, said = [[line['text'] for line in every(lines) if (line.get('speaker', '旁白') == '旁白') == narrated] for narrated in (True, False)]
+        self.assertGreaterEqual(5 * sum(len(t) > 35 for t in told), 2 * len(told) - 2, told)
+        self.assertGreater(sum('你' in t for t in told), .7 * len(told))
+        self.assertEqual([t for t in told if re.search('[他她]把|攥|影子', t)] + [t for t in told if t[0] in '他她'][1:], [])
+        self.assertTrue([t for t in said if t.startswith('（')] and [t for t in said if len(t) > 35] and [t for t in said if '！' in t])
+        self.assertIn('你', lines[0]['text'])
+        self.assertRegex(lines[-1]['text'], '你.*才')  # what 你 finds out too late, not a picture
+        self.assertTrue(lines[0].get('mood') and lines[0].get('background'))
+
+    def test_the_example_of_the_guide(self):
+        self.reads_like_the_original(ai_guide.EXAMPLE)
+
+    def test_the_scene_that_shows_the_form_of_a_script(self):
+        import studio_script
+        scene = re.search('```\n(.*?)```', self.topics['剧本格式']['text'], re.S)[1]
+        lines = studio_script.read(scene)
+        self.reads_like_the_original(lines)
+        self.assertEqual([(o['text'], bool(o.get('effect')), o.get('rejoin')) for line in lines for o in line.get('options', ())], [('画得还挺像', True, None), ('擦掉它', True, False)])
+
+    def test_the_outline_it_shows_holds_what_it_asks_for(self):
+        text = self.topics['大纲写法']['text']
+        new = [e for e in json.loads(text[text.index('{\n"title"'):])['events'] if 'original' not in e]
+        self.assertEqual([e['favor'] for e in new], sorted(e['favor'] for e in new), 'every chapter where people meet, each asking for more')
+        self.assertEqual([e['key'] for e in new if not re.search('你以为.*过了一半.*[，。]', e['plot']) or not 90 < len(e['plot']) < 170], [], 'a wrong guess that turns, not before the middle')
+        self.assertEqual([c['text'] for e in new for c in e.get('choices', ()) if not c.get('leads') or len(c['text']) > 10], [])
+
+    def test_what_is_read_before_every_chapter_stays_short(self):
+        import assistant_rules
+        outside = ['剧情规则', *(n + assistant_rules.BRIEF for n in ('写作规范', '触发时机', '触发条件', '演出', '效果与数值'))]
+        self.assertLess(len(assistant_rules._text(assistant_rules.WRITING)), 11_500)
+        self.assertLess(len(assistant_rules._text(outside)), 6_400)
 
 
 class Connecting(unittest.TestCase):

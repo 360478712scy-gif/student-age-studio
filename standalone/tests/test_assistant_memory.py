@@ -429,8 +429,8 @@ class File(Remembering):
             return read(path, *given, **more)
         self.server.error_logs.write = lambda error, **_: seen.append(type(error))
         with patch.object(type(self.path), 'read_text', locked):
-            self.answer(lambda: self.assertEqual(self.remember('选项给三个', '选项给三个')['code'], 'file_busy'), '选项给三个')
-        self.assertEqual((self.path.read_bytes(), {*seen}, self.told[-1].strip()), (raw, {PermissionError}, '选项给三个'))
+            self.answer(lambda: self.assertEqual(self.remember('少用波浪号', '少用波浪号')['code'], 'file_busy'), '少用波浪号')
+        self.assertEqual((self.path.read_bytes(), {*seen}, self.told[-1].strip()), (raw, {PermissionError}, '少用波浪号'))
         self.assertIn(RULE, self.say())
 
     def test_it_lies_with_the_settings_and_never_in_the_mod(self):

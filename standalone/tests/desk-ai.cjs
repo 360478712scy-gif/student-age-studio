@@ -2,7 +2,7 @@
 // The assistant's window puts a conversation together from what it reads and what is pushed meanwhile: nothing twice,
 // nothing missing, and a draft with its files stays where it is. The production script runs without a screen.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const source=fs.readFileSync(path.join(__dirname,'../desk-ai.js'),'utf8').replace('window.DeskAI = {','window.inside = { load, onEvent, send, visit, take, side: () => { root = { querySelector: () => null }; side(); root = null; return window.html; } }; window.DeskAI = {');
+const source=fs.readFileSync(path.join(__dirname,'../desk-ai.js'),'utf8').replace('window.DeskAI = {','window.inside = { load, onEvent, send, visit, take, op, told, later, side: () => { root = { querySelector: () => null }; side(); root = null; return window.html; } }; window.DeskAI = {');
 const settle=()=>new Promise(setImmediate);
 function open(reply){
   const asked=[],store={},window={STUDIO_CURRENT_PROJECT:()=>window.at,STUDIO_PROJECTS:()=>window.mods,mods:[{id:'m1',name:'天台'},{id:'m2',name:'晚自习'}],at:'m1',STUDIO_NAV:{openProject:async id=>{window.at=window.stays?window.at:id;}},DeskMap:{sectionOf:()=>null,label:()=>''}};
@@ -44,5 +44,15 @@ function open(reply){
   w=open((url,data)=>url==='assistant/session'?{id:data.id,running:false,items:[]}:{});w.S.sessions=[talk('x','m2','晚自习'),talk('gone','m9','旧模组')];w.window.stays=true;
   await w.visit('x');assert.deepEqual([w.window.at,JSON.parse(w.store['studio-ai-talk']).m2,w.S.sid],['m1',undefined,null],'staying because of unsaved changes leaves everything as it was');
   await w.visit('gone');assert.deepEqual([w.window.at,w.S.sid],['m1','gone']);
+  // A step says how many lines it has written, also when they came as a script. As long as that is not known it names no number.
+  const add=(input,result)=>w.op({name:'add_lines',input,result})[1],ids=l=>JSON.stringify({saved:true,eventId:1,lineIds:l,now:[]}).replace(/([:,])/g,'$1 ');
+  assert.deepEqual([add({script:'甲。\n乙。'}),add({script:'甲。\n乙。'},ids([11,12,13])),add({lines:[{},{}]}),add({move:[11]},ids([11]))],['添加对话','添加 3 句对话','添加 2 句对话','移动 1 句对话']);
+  assert.deepEqual([[{}],'[{"title": "一瓶汽水"}]'].map(events=>w.op({name:'create_events',input:{events}})[1]),['新建 1 个事件','新建事件']);
+  // A call the tools have sent back is no fault of the author's, and says what it was for.
+  assert.deepEqual([['尚未生成。请先按以下画风资料核对提示词。','read_first'],['尚未写入。剧情模式下，由你构思的剧情需要作者先同意。','not_agreed'],['参数 lines 应为数组。','bad_argument']].map(([error,code])=>w.told({ours:true,status:'bad',result:`{"error": "${error}", "code": "${code}"}`})),['已先向助手提供所需资料，由助手核对后重新提交。','剧情尚未确认，没有写入内容。','内容不完整或格式有误，已退回助手补正。']);
+  // A card nobody waits for any more: the answer is kept with it, then the assistant is told in words the service knows.
+  const late=async(card,v)=>{w=open(url=>url==='assistant/send'?{id:'n',running:true}:{});Object.assign(w.S,{sid:'n',items:[{k:'ask',id:'q',answer:'',...card}]});await w.later(w.S.items[0],v);return [w.S.items[0].answer,...w.asked.filter(x=>x[1]&&x[0]!=='assistant/stream').map(([url,d])=>[url.slice(10),d.value||d.text])];};
+  assert.deepEqual(await late({form:'plan',kind:'方案',title:'面摊'},'yes'),['yes',['answer','yes'],['send','确认方案《面摊》，开始编写。']]);assert.deepEqual(await late({form:'plan',kind:'思路',title:'思路'},'yes'),['yes',['answer','yes'],['send','确认思路，开始拟定大纲。']]);
+  assert.deepEqual(await late({form:'plan',kind:'方案',title:'面摊'},'短一点'),['短一点',['answer','短一点'],['send','对方案《面摊》的修改意见：短一点']]);assert.deepEqual(await late({form:'plan',kind:'方案',title:'面摊'},'no'),['no',['answer','no']]);
   console.log('desk-ai: ok');
 })().catch(e=>{console.error(e);process.exit(1);});

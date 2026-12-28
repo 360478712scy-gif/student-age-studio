@@ -9,15 +9,16 @@ import sys
 from pathlib import Path
 
 
-EXAMPLE = [  # a weaker program writes what it is shown: everybody there from the first line, short options, effects on lines, only faces somebody has, the narrator last
-    {'speaker': '旁白', 'text': '放学后，夕阳把走廊染成了橘色。肖清雅站在楼梯口，像是在等人。', 'background': 202172, 'cast': {'主角': '右', '肖清雅': '中'}},
-    {'speaker': '肖清雅', 'text': '那个……你今天，要一个人回家吗？', 'expression': '害羞'},
-    {'speaker': '旁白', 'text': '她的声音越来越小。你决定：', 'options': [
-        {'text': '一起走吧', 'lines': [{'speaker': '主角', 'text': '正好，我也想找人说说话。'}, {'speaker': '肖清雅', 'text': '嗯！', 'expression': '高兴'},
-                                   {'speaker': '旁白', 'text': '她小跑两步跟了上来，书包上的挂件叮当作响。', 'effect': [[20, 1, 105, 5]]}]},
-        {'text': '反问她', 'lines': [{'speaker': '主角', 'text': '你是不是有话想说？'}, {'speaker': '肖清雅', 'text': '才、才没有！', 'expression': '惊讶'},
-                                  {'speaker': '旁白', 'text': '她转过头去，脚步却慢了下来，等你跟上。'}]}]},
-    {'speaker': '旁白', 'text': '回家的路上，风里有桂花的味道。', 'background': 204032, 'cast': {'主角': '中', '肖清雅': '中'}}]
+EXAMPLE = [  # a weaker program writes what it is shown: what 你 is busy with and gets wrong, short lines beside long ones, two different things to do, everybody there from the first line, effects on lines, only faces somebody has, the narrator last
+    {'speaker': '旁白', 'text': '轮到你值日，你拎着两袋垃圾下楼，只想赶在门卫室关门前去拿表哥寄来的漫画，没想到肖清雅还站在走廊里，一看见你就低头去翻书包。', 'background': 202172, 'cast': {'主角': '右', '肖清雅': '中'}, 'mood': '暧昧心动／日常闲聊'},
+    {'speaker': '肖清雅', 'text': '（小声）那个……你今天，要一个人回家吗？', 'expression': '害羞'},
+    {'speaker': '主角', 'text': '（举起垃圾袋）还有它们俩呢！你怎么还没走，不会是作业本又锁在教室里了吧？'},
+    {'speaker': '旁白', 'text': '你回头看了看，走廊里没有别人，这才反应过来她是在等你。你决定：', 'options': [
+        {'text': '分她一袋垃圾', 'lines': [{'speaker': '肖清雅', 'text': '啊？我、我等了你半个小时，你就让我干这个！', 'expression': '惊讶'},
+                                     {'speaker': '旁白', 'text': '她嘴上抱怨，还是挑了轻的那一袋，小跑两步跟上来，说漫画得让她先看。', 'effect': [[20, 1, 105, 5]]}]},
+        {'text': '先跑去门卫室', 'lines': [{'speaker': '主角', 'text': '帮我看着垃圾，我马上回来！'},
+                                     {'speaker': '旁白', 'text': '等你抱着包裹跑回来，她正蹲在垃圾袋旁边，一脸的哭笑不得。'}]}]},
+    {'speaker': '旁白', 'text': '你们一路抢着翻那本漫画，差点走过了路口。到了家你才想起来，还没问她到底为什么等你。', 'background': 204032, 'cast': {'主角': '中', '肖清雅': '中'}}]
 
 
 def guide():
@@ -35,7 +36,7 @@ def guide():
              '- 编辑器窗口打开时也可以使用，窗口会自动显示新的内容；作者正在输入、尚未保存的内容不会被覆盖。', '',
              '## 一句对话的写法', '', studio_mcp.LINES['description'].replace('；演出：', '；\n\n演出：').replace('；声音：', '；\n\n声音：').replace('；options 选项数组', '；\n\noptions 选项数组'), '',
              '```json', '[', *[' ' + json.dumps(line, ensure_ascii=False) + ',' for line in EXAMPLE[:-1]], ' ' + json.dumps(EXAMPLE[-1], ensure_ascii=False), ']', '```', '',
-             '人物只需在第一次出场或换位置时写 `enter`；没有写的登场、主角的站位与左侧人物的转身会自动补上。换背景会让所有人退场。效果写在台词上，不写在选项上；表情只写此人真正有的，配角只有一张立绘，不写表情。音乐留空，写完后用 `score_event` 处理。', '',
+             '站位、登场、表情与动作不必写全，写入时由工具补齐；换背景会让所有人退场。`mood` 写每场的“情绪／场面”，写入时按它配乐。效果写在台词上，不写在选项上；表情只写此人真正有的，配角只有一张立绘，不写表情。整章用 `script` 写更省，见专题“剧本格式”。', '',
              '## 资料库', '', '调用 `read_guide` 并写 `topic` 查看：', '', *[f'- **{k}**：{v}' for k, v in topics.items()], '',
              '## 工具一览', '', '| 工具 | 用途 |', '|---|---|']
     lines += [f"| `{t['name']}` | {t['title']}。" + t['description'].replace('\n', ' ').replace('|', '\\|') + ' |' for t in studio_mcp.TOOLS]

@@ -83,7 +83,7 @@ function changes(a, b) {
 const changeText = c => c.key ? `${c.what}“${c.title || '未命名'}”${c.fields ? '：' + c.fields.map(f => WORD[f] || '其他内容').join('、') : ''}` : c.fields ? '修改' + c.fields.map(f => WORD[f] || '其他内容').join('、') : c.what;
 
 /* 核对结果同时供助手阅读，带有字段与工具名称。显示给作者时换成界面上的说法，只对助手有用的句子略去 */
-const plainly = t => { const out = text(t).replace('没有事件名称。', '尚未填写章节名称。').replace(/没有写明这一章发生什么（plot）。/, '尚未填写剧情。').replace(/自建人物可先用 save_person 设为可社交/, '自建人物可在人物页设为可社交').replace(/，?去掉 after，改写条件.*$/, '，可改用“其他条件”。').replace(/\b(?:original|after|after_option|then|who|place) 指向的/g, '').replace(/（[a-z_]+）/g, '').replace(/\s*[a-z_]+（([^）]+)）/g, '$1'); const kept = out.match(/[^。]+。?/g)?.filter(x => !/[a-z]+_[a-z]+|list_|\[\d|\b(?:after|then|key|plot|original|events|find)\b/.test(x)).join('') || ''; return kept.trim() || '触发设置有误，请检查触发时机、对象与前后关系。'; };
+const plainly = t => { const out = text(t).replace('没有事件名称。', '尚未填写章节名称。').replace(/没有写明这一章发生什么（plot）。/, '尚未填写剧情。').replace(/自建人物可先用 save_person 设为可社交/, '自建人物可在人物页设为可社交').replace(/请至少写 time，例如 \{[^}]*\}/, '请填写时间').replace(/，?去掉 after，改写条件.*$/, '，可改用“其他条件”。').replace(/\b(?:original|after|after_option|then|who|place) 指向的/g, '').replace(/（[a-z_]+）/g, '').replace(/\s*[a-z_]+（([^）]+)）/g, '$1'); const kept = out.match(/[^。]+。?/g)?.filter(x => !/[a-z]{2,}|\[\d/.test(x.replace(/“[^”]*”/g, ''))).join('') || ''; return kept.trim() || '触发设置有误，请检查触发时机、对象与前后关系。'; };
 
 /* ── 能否触发 ── 交给写入事件时的同一套规则核对，只在触发相关的内容变了以后再查 */
 const checked = new Map(), events_ = () => window.STUDIO_STORY?.window?.() && window.STUDIO_DOC?.S?.doc?.events, bound = id => { const e = num(id) && events_()?.[id]; return e ? [e.type, e.npc, e.mapId, e.condition, e.maxcount] : 0; };
@@ -292,7 +292,7 @@ const acts = {
     await menu(b, [{ label: '手动编写', icon: 'edit', note: e.original ? '原版事件加入模组，打开剧本' : '新建事件，打开剧本', run: () => make(P, e.key) }, { label: '由 AI 助手编写', icon: 'spark', run: () => helper(`按大纲《${row.title}》编写第 ${n} 章“${e.title || '未命名'}”。`) }, ...(rest.length > 1 ? ['-', { label: `为未编写的 ${rest.length} 章新建事件`, icon: 'steps', run: () => make(P) }] : [])]);
   },
   'ol-write': P => helper(`按大纲《${rowOf(P).title}》编写尚未写成的章节。`), 'ol-draft': () => helper('设计一条剧情线，先给出思路：'),
-  async 'ol-agree'(P) { D.commit(); if (await agree(P.s, P.id)) { P.draw(); toast('大纲已确认，后续编写以此为准。'); await window.DeskAI?.agreed?.(P.id); } },
+  async 'ol-agree'(P) { D.commit(); if (await agree(P.s, P.id)) { P.draw(); toast('大纲已确认，后续编写以此为准。'); await window.DeskAI?.agreed?.(P.id, 'only'); } },
   'ol-reopen'(P) { P.s.set(T, P.id, 'state', DRAFT, { key: null, label: '改回草稿' }); },
   async 'ol-state'(P, b) { await menu(b, [{ label: '改回草稿', icon: 'edit', note: '停止作为编写依据', run: () => acts['ol-reopen'](P) }]); },
   async 'ol-take'(P) { P.ui.next = 0; await acts['ol-agree'](P); }, 'ol-refuse'(P) { P.ui.next = 0; P.s.edit('不采用修改', () => { const { next, ...row } = rowOf(P); P.s.now = { ...P.s.now, [T]: { ...P.s.now[T], [P.id]: row } }; }); window.DeskAI?.agreed?.(P.id, 'no'); },

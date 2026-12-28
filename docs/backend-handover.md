@@ -50,12 +50,15 @@ python3 tools/build_knowledge.py --check                # 资料库是否已重�
 | `extract_*.py`、`gameplay_features.py`、`portraits.py`、`preview_ui.py` | 从已安装的游戏读取配置、立绘、界面素材并缓存 |
 | `studio_*.py`、`scoring.py` | AI 工具：读写剧情、大纲、配乐，见 [ai-tools.md](ai-tools.md) |
 | `craft.py`、`craft.json`、`studio_craft.py` | 原版的演出、表情、效果与时机规律，由 `tools/build_craft.py` 从已安装的游戏算出；编排站位与对照检查都以此为据 |
+| `studio_finish.py`、`studio_chapter.py` | 新写事件的编排、配乐与试播；一章所需的材料、篇幅与文字习惯。均不依赖助手，编辑器外的程序同样使用 |
 | `event_callers.py` | 没有自身触发时机的事件由哪里引出，供事件页、模组检查与 AI 工具共用 |
 | `mod_advice.py`、`mod_texts.py`、`studio_batch.py` | 检查结果的修复办法；改名、替换称呼、推迟剧情线、换曲、调整数值等成批修改 |
 | `studio_script.py` | 把剧本文字读成与 `lines` 相同的对象，见 [ai-tools.md](ai-tools.md) |
-| `assistant*.py`、`art_kit.py`、`comfy.py` | 编辑器内的助手 |
+| `assistant*.py`、`art_kit.py`、`comfy.py` | 编辑器内的助手，其中 `assistant_writer.py` 按大纲逐章编写，`assistant_reader.py` 负责通读 |
 
 助手的对话存于用户数据目录的 `Assistant/sessions/`，每个对话记有所属模组的编号与名称。`overview` 返回全部模组的对话，当前模组在前；窗口按 `home` 分成“当前模组”与“其他模组”，打开后者时先切换模组再读取对话，避免助手修改的不是眼前的模组。模组编号由路径算出，文件夹改名或移动后按名称认回（`Assistant._follow`）；模组已不存在的对话只能查看。
+
+按大纲编写的一次运行是对话中的一个 `write` 项，不另存文件。`rows` 每章一行：`state` 为 wait、write、try、read、mend、ask、put、done 或 gone；`text` 为尚未写入模组的正文，每次收到回复即保存，写入后删去；`turn` 指向这一章的修改记录，每章一条，因此可以单独撤回。运行期间产生的工具项与修改项带 `of`，值为该 `write` 项的 `id`，窗口把它们收进同一张卡片。启动时仍为 run 的运行改为 stop，正文保留，由作者继续。撤回一章不改动大纲中的 `link`，重写时沿用原编号，等待这一章的后续章不受影响。
 
 台上人物的推演有三处。预览（`scene.js` 的 `apply`）照游戏代码逐步执行；`craft.Stage` 供编排与检查使用，两者在原版全部对话上逐句一致，改动一处须同步另一处。`studio_stage.Scene` 供写入时判断是否缺少登场：没有登场而直接说话或动作的人，`side` 为空，`lands` 是游戏实际显示的位置。
 

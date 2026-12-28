@@ -552,7 +552,7 @@ def join(author, draft, event, other):
     return title, [moved.get('TalkCfg', {}).get(str(t), t) for t in more], terms
 
 
-# ── an event goes ──
+# ── what comes before what ──
 def homes(doc):
     """(line → its event, option → its event)."""
     listed = doc.get('talkOwners') or {}
@@ -567,19 +567,6 @@ def direct(doc, event, owners=None):
     return list(dict.fromkeys(v if found[0] == 1 else option(v) if found[0] == 2 else line(v) for c in (doc['events'].get(str(event)) or {}).get('condition') or [] for found in [asked(c)] if found and found[1] for v in found[2]))
 
 
-def less(author, doc, event, names, owners=None):
-    """[(what is wrong, the call that mends it)]: a chapter that asks for less 好感 than the one it waits for asks for nothing. Of 135 such pairs
-    in the original four do; the others ask for 5 to 20 more."""
-    row, out = doc['events'].get(str(event)) or {}, []
-    for c in [c for c in row.get('condition') or [] if favor(c)]:
-        asked_ = [(x[3], there.get('title')) for e in direct(doc, event, owners) for there in [doc['events'].get(str(e)) or {}] for x in there.get('condition') or [] if favor(x) and x[2] == c[2]]
-        most, title = max(asked_, default=(None, ''), key=lambda v: v[0])
-        if most is not None and c[3] < most:
-            out.append((f'“{row.get("title")}”要求「{names[0]("PersonCfg", c[2])}」好感 {c[3]:g}，它之前的“{title}”已要求 {most:g}，这一要求不起作用。原版后一章多比前一章高 10 至 15。',
-                        'update_event ' + json.dumps({'event': event, 'favor': int(most) + 10 if row.get('npc') == c[2] else {names[0]('PersonCfg', c[2]): int(most) + 10}}, ensure_ascii=False)))
-    return out
-
-
 def behind(doc, event):
     """Every event that has happened before this one can come."""
     owners, out, todo = homes(doc), set(), [event]
@@ -590,6 +577,187 @@ def behind(doc, event):
     return out
 
 
+# ── how well the two know each other, from chapter to chapter ──
+def liked(row, who):
+    """The 好感 an event asks for with this person, 0 when it asks for none."""
+    return max([c[3] for c in (row or {}).get('condition') or [] if favor(c) and c[2] == who and type(c[3]) in (int, float)], default=0)
+
+
+def ordered(events, waits):
+    """The events and everything they wait for, `waits(event)`, each behind what it waits for. A ring of events ends where it closes."""
+    out, path = {}, {}
+    for first in events:
+        if first not in out:
+            path[first] = iter(waits(first))
+        while path:
+            more = next((x for x in next(reversed(path.values())) if x not in out and x not in path), None)
+            if more is None:
+                out[path.popitem()[0]] = 0
+            else:
+                path[more] = iter(waits(more))
+    return list(out)
+
+
+def rivals(doc, owners=None):
+    """A function that says whether only one of two events can happen in one game: each protagonist has one of them, they shut each other out,
+    or they, or chapters they cannot do without, hang on different answers to the same question."""
+    line, option = owners or homes(doc)
+    asker, known = {o: int(t) for t, r in doc['talks'].items() if isinstance(r, dict) and r.get('option') for o in choices(r)}, {}
+    rows = lambda e: (doc['events'].get(str(e)) or {}).get('condition') or []
+
+    def needs(e):
+        """[(event, the option taken in it or 0)] it cannot do without: “one of the two” leaves open which one it was."""
+        return [(v if a[0] == 1 else option(v) if a[0] == 2 else line(v), v if a[0] == 2 else 0) for c in rows(e) for a in [asked(c)] if a and a[1] and len(set(a[2])) == 1 for v in a[2][:1]]
+
+    def facts(event):
+        """(the answers it needs, {question: option}, the protagonist, the events it shuts out)"""
+        for e in [] if event in known else ordered([event], lambda e: [x for x, _ in needs(e) if x not in known]):
+            before = needs(e)
+            picked, sex = {asker[o]: o for _, o in before if o in asker}, next((c[2] for c in rows(e) if isinstance(c, list) and c[:2] == [1, 99] and len(c) == 3), 0)
+            for mine, theirs, _ in [known[x] for x, _ in before if x in known]:
+                picked, sex = {**mine, **picked}, sex or theirs
+            known[e] = picked, sex, {v for c in rows(e) for a in [asked(c)] if a and a[:2] == (1, False) for v in a[2]}
+        return known[event]
+
+    def apart(a, b):
+        (mine, sex, shut), (theirs, other, out) = facts(a), facts(b)
+        return bool(sex and other and sex != other or b in shut and a in out or any(theirs.get(q, o) != o for q, o in mine.items()))
+    return apart
+
+
+def climb(rows, who, ask=(), before=None, still=(), apart=lambda a, b: False, loose=(), most=None):
+    """{event: 好感} of the chapters of one person that have to ask for another number, or for one at all (`ask`), so that the storyline can be
+    played in its order: none asks for less than an earlier one, none for more than can be there when it closes (`most`). `rows`: [(event, its row)]
+    in their order; `before`: {event: those it comes after}, else all in front of it that are not `apart`, two of which only one ever happens;
+    `still`: numbers that cannot change, `loose`: numbers that have to. Of the author's own as few as possible do. A new one is what is wished for
+    (`ask` as {event: 好感}) or what most players have by then, and 10 more than the one before; where there is no room for one the chapter is
+    left out. 0: the number has to go, but where it is the only condition."""
+    import craft
+    own, open_ = {e: liked(r, who) for e, r in rows}, {e: craft.rounds(r) for e, r in rows}
+    line = [e for e, _ in rows if own[e] or e in ask]
+    most = {e: v for e in line if e not in still for v in [craft.reachable(who, open_[e]) if most is None else most.get(e)] if v is not None}
+    limit, loose = {e: v // 10 * 10 for e, v in most.items()}, {e for e in line if own[e] and (e in loose or e in most and own[e] > most[e])}
+    shut = {e for e in limit if limit[e] < 5 and (own[e] > most[e] or not own[e])}  # over before they can know each other
+    line = [e for e in line if e not in shut]
+    front, behind_ = {e: [x for x in line[:n] if (not apart(x, e) if before is None else x in before.get(e, ()))] for n, e in enumerate(line)}, {e: [] for e in line}
+    for e in line:
+        for x in front[e]:
+            behind_[x].append(e)
+    grade = {e: craft.data()['times']['rounds'][max((open_[x] or [1])[0] for x in (e, *front[e]))][4] for e in line}
+    wish = {e: min(isinstance(ask, dict) and ask.get(e) or craft.asks(who, grade[e]), limit.get(e, 999)) for e in line}
+    while True:  # which numbers cannot stay
+        odd = dict.fromkeys(line, 0)
+        for e in line:
+            for x in front[e]:
+                if own[e] and own[x] and x not in loose and (own[x] >= limit.get(e, own[x] + 1) if e in loose else own[x] > own[e]):
+                    odd[x] += 1
+                    odd[e] += e not in loose
+                elif own[e] and x in loose and e not in loose and 2 * own[e] < wish[x]:  # a slip that would drag down what comes before it
+                    odd[e] += 1
+        worst = max(reversed([e for e in line if e not in still]), key=odd.get, default=None)  # the one most others contradict, of two the later one
+        if worst is None or not odd[worst]:
+            break
+        loose.add(worst)
+    kept, best = {e for e in line if own[e] and e not in loose}, None
+    for step, push in ((10, True), (10, False), (5, True), (5, False), (0, True), (0, False)):  # closer together where there is little room
+        top, out = {}, {}
+        for e in reversed(line):  # `push`: what changes anyway makes room for new chapters as well
+            top[e] = min([*((own[x] if x in kept else top[x]) - step for x in behind_[e] if (own[x] or push or not own[e]) and (x in kept or x in top)), *([limit[e]] if e in limit else [])], default=None)
+            if top[e] is None:
+                del top[e]
+        for e in line:
+            least = max((out[x] for x in front[e]), default=0)
+            least = max(5, -(-(least + step) // 5) * 5) if least else 5
+            beside = next((own[x] for x in line if x in kept and open_[x] == open_[e] and apart(x, e)), 0)  # two endings side by side ask for the same
+            wanted = own[e] if e in kept else min(max(own[e] or beside or wish[e], least), top.get(e, 9999) // 5 * 5)
+            out[e] = wanted if e in kept or wanted >= least and (step or own[e]) else 0
+        lost = [sum(1 for e in line if not out[e] and bool(own[e]) is mine) for mine in (True, False)]
+        if best is None or lost < best[0]:
+            best = lost, out
+    least = {e: 5 for e, r in rows if own[e] and all(favor(c) for c in r['condition'])}  # without any condition a button or a call never comes
+    return {e: int(v) for e, _ in rows for v in [(0 if e in shut else best[1].get(e, own[e]) if best else own[e]) or least.get(e, 0)] if v != own[e]}
+
+
+def connected(events, waits):
+    """These events with everything that waits for one of them or is waited for: `waits` as {event: those it waits for}."""
+    after, out, todo = {}, set(), list(events)
+    for e, some in waits.items():
+        for x in some:
+            after.setdefault(x, []).append(e)
+    while todo:
+        e = todo.pop()
+        if e in waits and e not in out:
+            out.add(e)
+            todo += [*waits[e], *after.get(e, ())]
+    return out
+
+
+def risen(doc, line, who, ask=(), owners=None, rows=None, free=True, still=()):
+    """What `climb` says about these chapters, which follow one another as they stand here, together with everything that waits for one of them or is
+    waited for. `rows`: chapters that are about to change, as they will be; `free`: whether what is not in `line` may change as well, but for `still`."""
+    import craft
+    owners, native = owners or homes(doc), craft.data()['times']['events']
+    waits = {int(k): set(direct(doc, k, owners)) for k, r in doc['events'].items() if isinstance(r, dict)}
+    around = connected(line, waits)
+    there = {e: (rows or {}).get(e) or doc['events'][str(e)] for e in around}
+    still = set(still) if free else around - set(line) | set(still)
+    for e in {x for e in around for x in waits[e]} - set(waits):  # the original's own chapters cannot give way
+        if native.get(e) and native[e][1] == who and native[e][5]:
+            there[e], waits[e] = {'id': e, 'condition': [[7, 1, who, native[e][5]]]}, set()
+            still.add(e)
+
+    first = sorted(there, key=lambda e: ((craft.rounds(there[e]) or [99])[0], e))
+
+    def pasts():
+        """{event: everything that has happened before it}, those that come first in front."""
+        past = {}
+        for e in ordered(first, lambda e: [x for x in waits[e] if x in there]):
+            past[e] = {y for x in waits[e] if x in past for y in (x, *past[x])}
+        return past
+    sure, apart, own = pasts(), rivals(doc, owners), {e: liked(r, who) for e, r in there.items()}
+    for n, e in enumerate(line):
+        waits[e] = waits[e] | {x for x in line[:n] if e not in sure[x]}
+    past = pasts()
+    # A chapter that asks for less than one that only stands in front of it in the list was written like that: its number is no mistake, and says
+    # nothing about the others in front of it. Two meetings with the same number and nothing else between them would be drawn in any order.
+    count = {e for e in past if own[e] or e in ask}
+    astray = {e for e in count for x in past[e] & count - sure[e] if own[x] > own[e] > 0 and not apart(x, e)}
+    before = {e: {x for x in past[e] & count if not apart(x, e) and (x in sure[e] or e not in astray)} for e in count}
+    met = lambda e: there[e].get('type') in (2, 522) and set(craft.rounds(there[e]))
+    level = {e for e in line if e in count for x in before[e] - sure[e] if x in line and own[x] and 0 <= own[e] - own[x] < 5 and met(e) and met(x) and met(e) & met(x)}
+    most, open_ = {}, {e: craft.rounds(there[e]) for e in there}
+    for e in there:  # what waits for a chapter closes as well
+        reach = craft.reachable(who, open_[e])
+        for x in {e, *sure[e]} if reach is not None else ():
+            if x == e or open_[x] and open_[x][0] <= open_[e][-1]:
+                most[x] = min(reach, most.get(x, reach))
+    return climb([(e, there[e]) for e in past], who, ask, before, still, apart, level - still, most)
+
+
+def asked_for(doc, favors, who, name):
+    """{event: {'favor': …}} as update_event and save_outline take it: a number for whoever the event is about, else by name."""
+    return {e: {'favor': (v or '无') if (doc['events'].get(str(e)) or {}).get('npc') == who else {name: v or '无'}} for e, v in favors.items()}
+
+
+def lower(doc, event, name, owners=None):
+    """[(what is wrong, about whom)]: a chapter that asks for less 好感 than the one it waits for asks for nothing. Of 135 such pairs in the
+    original four do; the others ask for 5 to 20 more."""
+    row, out, before = doc['events'].get(str(event)) or {}, [], [doc['events'].get(str(e)) or {} for e in direct(doc, event, owners)]
+    for c in [c for c in row.get('condition') or [] if favor(c)]:
+        most, title = max(((liked(there, c[2]), there.get('title')) for there in before), default=(0, ''), key=lambda v: v[0])
+        if type(c[3]) in (int, float) and c[3] < most:
+            out.append((f'“{row.get("title")}”要求「{name(c[2])}」好感 {c[3]:g}，它之前的“{title}”已要求 {most:g}，这一要求不起作用。原版后一章多比前一章高 10 至 15', c[2]))
+    return out
+
+
+def less(author, doc, event, names, owners=None):
+    """[(what is wrong, the calls that mend it)] of `lower`."""
+    import mod_advice
+    owners, name = owners or homes(doc), lambda who: names[0]('PersonCfg', who)
+    return [(what + '。', '；'.join(mod_advice.call('update_event', event=e, **given) for e, given in asked_for(doc, risen(doc, [event], who, owners=owners), who, name(who)).items())) for what, who in lower(doc, event, name, owners)]
+
+
+# ── an event goes ──
 def release(author, draft, event):
     """Before an event is taken away: whoever waited for it waits for what it waited for itself, and whatever handed over to it
     hands over to what it handed over to. Returns (what was changed, what somebody has to decide, both in words, and the other tables that have changed)."""

@@ -1554,6 +1554,8 @@ def _staging(author, draft, tid, given, base, was, replaced, notes):
     name = lambda p: author._person_name(doc, p)
     present = {p: r for p, r in base.people.items() if p not in base.leaving}
     roles = acts(row)
+    if 'background' not in given and (row.get('bg') == -1 or int(row.get('bg') or 0) > 0 and row['bg'] != base.bg):  # the line has changed the scene all along
+        present = {}
     if 'background' in given:
         if given['background'] in AGAIN:
             scene = _before_cut(author, doc, owner_of(doc, tid), tid)

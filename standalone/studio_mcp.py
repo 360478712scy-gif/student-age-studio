@@ -14,6 +14,7 @@ import re
 import sys
 import time
 import traceback
+import uuid
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -28,11 +29,11 @@ WHEN_NAMES = ['新回合开始时', '回合结束时', '可选事件按钮', '�
 
 INSTRUCTIONS = """拾光工坊（《学生时代》模组编辑器）的工具，读写都经过编辑器自身的保存流程。
 1. 先了解再动手：mod_overview 看全貌，find 查事件、台词、物品（where="original" 查原版），get_event 读剧本，list_persons 查说话人的档案。写剧情前读 read_guide(topic="写剧情")。
-2. 写好一个事件：看原版同类剧情（find、get_event）→ 定触发与走向 → create_events 用 script 写剧本 → suggest_staging 编排演出 → score_event 配乐 → review_event 对照原版 → check_mod → play_event 走完各分支，通读台词。
+2. 写好一个事件：看原版同类剧情（find、get_event）→ 定触发与走向 → create_events 用 script 写足全文，每场写明背景与气氛。站位、表情、动作、配乐与试播随写入完成；之后照返回的 next 做，一次一件，最后用 review_event 通读全文。
 3. 互相关联的多个事件一次写完，可用 key 互相引用；续写、插入、移动用 add_lines，改一句用 edit_line，见专题“改动对话”；改名或剧情线推迟用 batch_edit。润色作者写好的文字时先读 read_guide(topic="润色规范")，再用 edit_line 逐句只改字面，句子不增不减。写一整条剧情线时，先用 save_outline 保存大纲并请用户确认；模组里已有确认过的大纲时（get_outline），按大纲写。
 4. 条件与效果写数组或照抄工具给出的文字，用 list_commands 按关键词查；写错会被拒绝并给出相近写法。
 5. 物品、商店、目标、行动、新闻、结局等其他内容用 save_records；人物用 save_person；短信用 save_messages；企鹅动态用 save_post；图片和声音用 import_assets。
-6. 返回的 problems 是这次修改带来的问题，unfinished 是还缺的步骤，都应接着做完。
+6. 返回的 problems 是这次修改带来的问题，unfinished 是还缺的内容，都应接着做完。
 7. 检查出的问题按 fix 修好，再查一次。
 8. 删除任何内容都需要用户同意，不要自行删除或清空。
 mod 写模组编号或唯一名称。人物可写名称、编号、"主角"、"旁白"。编辑器会整理编号，隔一段时间再改时先重新读取。"""
@@ -185,7 +186,8 @@ def _turned(value, kind, schema):
     return None
 
 
-NEXT = '接着编排演出：逐句判断情绪，用 suggest_staging 写入站位、表情与动作；台词定稿后用 score_event 按气氛分段配乐，用 review_event 对照原版的习惯，再用 play_event 试播。'
+NEXT = '用 review_event 核对并通读全文。不足 8 句的事件没有自动编排演出，需要时逐句判断情绪，用 suggest_staging 写入。'
+READ = '以第一次玩到的玩家的眼光把 script 从头读一遍，沿着每个选项各走一次：每句回应上一句；提到的人、物、约定、往事在前面出现过；时间、地点、天气、手里的东西前后一致；汇合后的头几句对每一种选择都说得通；口吻与称呼合乎人物。能够分派子任务时，交给一个没有看过本次对话的子任务来读。要改的句子一次提交：'
 
 
 class Handler:
@@ -222,14 +224,61 @@ class Handler:
         then has to be made again. Reading an event names the topic."""
         import assistant_rules
         import studio_agent
-        handbook = assistant_rules.first_time(self.told, name, a)
+        handbook = assistant_rules.first_time(self.told, name, a, self.get_studio())
         if handbook:
             raise studio_agent.AgentError('尚未写入。请先按以下要点核对并修改，再次提交同一操作（只送达一次）。\n\n' + handbook, code='read_first')
         run = lambda: self.carry_out(name, a)
         found = (persistent(run) if name in ONE_SAVE else run)()
         if name == 'get_event' and '剧情规则' not in self.told:
             found = {**found, 'guide': f'写剧情前读 read_guide(topic="{assistant_rules.READY}")；这类演出的写法见专题“演出”。'}
-        return {**found, 'next': found.get('next') or NEXT} if name == 'create_events' and found.get('events') else found
+        if name == 'review_event':
+            found = {**found, **(self.script(a) if a.get('event') not in (None, '') else {})}
+            more = '' if found.get('problems') else self.ahead(a['mod'], [e['id'] for e in found['events']])
+            return {**found, 'next': more} if more else found
+        return {**found, 'next': (found.get('next') or NEXT) + self.ahead(a['mod'], [e['id'] for e in found['events']])} if name == 'create_events' and found.get('events') else found
+
+    def ahead(self, mod, events):
+        """In one sentence, where the outline these events were written from goes on: a program outside writes its chapters one after the other."""
+        import studio_outline
+        s = self.get_studio()
+        project, doc = s._load(mod)
+        for key, row in studio_outline.rows(s, project['id']).items():
+            left = sum(not studio_outline.written(doc, e) and not e.get('original') for e in row['events'])
+            if row['state'] == studio_outline.AGREED and left and any(studio_outline.written(doc, e) in events for e in row['events']):
+                return f'大纲《{row["title"]}》还有 {left} 章没写，之后用 get_outline {json.dumps({"mod": project.get("name") or mod, "outline": int(key)}, ensure_ascii=False)} 取下一章的资料，接着写。只要求写到这里时不必继续。'
+        return ''
+
+    def script(self, a):
+        """The text of an event as it is played, each line with its number, for a program that is to read it through: once for every version of the text."""
+        s = self.get_studio()
+        project, doc = s._load(a['mod'])
+        event = s._event_id(doc, a['event'])
+        if not s._own(doc, 'events', event) or len(s._chain(doc, event)) < 8:
+            return {}
+        text, numbers = studio_script.told(s, doc, event)
+        mark = f'读 {event} {uuid.uuid5(uuid.NAMESPACE_OID, text).hex[:12]}'
+        if mark in self.told:
+            return {}
+        self.told.add(mark)
+        call = {'mod': project.get('name') or a['mod'], 'events': [event], 'replace': {'原句': '……'}, 'apply': True}
+        return {'script': '\n'.join(f'{n} {row}' if n else row for n, row in zip(numbers, text.split('\n'))), 'readThrough': READ + f'batch_edit {json.dumps(call, ensure_ascii=False)}'}
+
+    def finished(self, name, a, step=lambda run: run(), look=nullcontext):
+        """create_events and add_lines with everything that needs no writer. The answer says in one sentence what was laid on, and otherwise only what is
+        still wanted. `step` carries out one part that writes, `look`() is held while the mod is read once more."""
+        import studio_craft
+        import studio_finish
+        s, mod, rest = self.get_studio(), a.get('mod'), {k: v for k, v in a.items() if k != 'mod'}
+        done = studio_finish.create(s, mod, step=step, **rest) if name == 'create_events' else studio_finish.add(s, mod, step=step, **rest)
+        left, stumbles, added = done.pop('left'), done.pop('stumbles'), done.get('lineIds') or ()
+        events = [made['id'] for made, e in zip(done['events'], rest['events']) if e.get('state') != '草稿'] if name == 'create_events' else [done['eventId']] if len(added) > 2 and rest.get('move') is None and done.get('eventId') else []
+        try:
+            with look():
+                project, doc = s._load(mod) if events else (None, None)
+                return {**done, **(studio_craft.unfinished(s, project['id'], doc, events, rest.get('storyline'), added, left, stumbles) if events else {})}
+        except Exception:  # everything is saved: whatever goes wrong while looking at it is no reason to say otherwise
+            traceback.print_exc(file=sys.stderr)
+            return done
 
     def handed(self, names):
         """These parts of the handbook have been given with an answer and need not come again."""
@@ -254,15 +303,18 @@ class Handler:
             self.prepare(self.get_studio())
         s, mod, rest = self.get_studio(), a.get('mod'), {k: v for k, v in a.items() if k != 'mod'}
         rest.update({k: max(low, min(rest[k], high)) for k, low, high in (('limit', 1, 400), ('offset', 0, 10**9), ('start', 0, 10**9)) if isinstance(rest.get(k), int)})  # save_person has a `start` of its own
+        if name in studio_script.TAKES and name not in FINISHED:  # the moods of a script are for the music of a whole event
+            import studio_finish
+            rest = studio_finish.quiet(rest)
         return {
             'list_mods': lambda: s.mods(), 'mod_overview': lambda: s.overview(mod), 'find': lambda: s.find(mod, **rest), 'get_event': lambda: s.read_event(mod, rest.pop('event'), **rest),
             'list_persons': lambda: self.card(s.persons(mod, **rest), rest.get('query')), 'list_assets': lambda: s.assets(mod, **rest), 'list_commands': lambda: s.commands(mod, **rest), 'explain_commands': lambda: s.explain(mod, **rest),
             'describe_table': lambda: s.describe_table(mod, **rest), 'read_table': lambda: s.table(mod, rest['name'], rest.get('ids'), rest.get('query'), not rest.get('include_original'), rest.get('limit', 50)),
             'usages': lambda: s.usages(mod, rest['table'], rest['id']), 'list_switches': lambda: s.switches(mod, **rest), 'list_external_dialogues': lambda: s.external_dialogues(mod),
-            'get_outline': lambda: studio_outline.get(s, mod, **rest), 'save_outline': lambda: studio_outline.save(s, mod, {k: v for k, v in rest.items() if k not in ('outline', 'confirmed')}, rest.get('outline'), rest.get('confirmed') is True),
+            'get_outline': lambda: studio_outline.get(s, mod, **rest, ahead=self.told is not None), 'save_outline': lambda: studio_outline.save(s, mod, {k: v for k, v in rest.items() if k not in ('outline', 'confirmed')}, rest.get('outline'), rest.get('confirmed') is True, self.told),
             'suggest_staging': lambda: studio_craft.suggest(s, mod, **rest), 'review_event': lambda: studio_craft.review(s, mod, **rest),
             'play_event': lambda: s.play(mod, rest['event'], rest.get('choices'), rest.get('gender')), 'check_mod': lambda: s.check(mod, **rest),
-            'create_events': lambda: s.create_events(mod, **rest), 'add_lines': lambda: s.add_lines(mod, **rest), 'edit_line': lambda: s.edit_line(mod, **rest), 'set_options': lambda: s.set_options(mod, **rest),
+            'create_events': lambda: self.finished(name, a), 'add_lines': lambda: self.finished(name, a), 'edit_line': lambda: s.edit_line(mod, **rest), 'set_options': lambda: s.set_options(mod, **rest),
             'score_event': lambda: s.score_event(mod, rest.pop('event'), rest.pop('beats'), **rest), 'set_music': lambda: s.set_music(mod, **rest), 'order_events': lambda: s.order_events(mod, **rest), 'update_event': lambda: s.update_event(mod, rest.pop('event'), **rest), 'adopt_original': lambda: s.adopt(mod, **rest), 'organize_events': lambda: s.organize(mod, **rest), 'batch_edit': lambda: s.batch_edit(mod, **rest),
             'save_records': lambda: s.save_records(mod, rest['set']), 'delete_records': lambda: s.delete_records(mod, **rest), 'save_person': lambda: s.save_person(mod, **rest), 'save_messages': lambda: s.save_messages(mod, **rest),
             'save_post': lambda: s.save_post(mod, **rest), 'create_external_dialogue': lambda: s.create_external_dialogue(mod, **rest), 'create_switch': lambda: s.new_switch(mod, **rest), 'import_assets': lambda: s.import_assets(mod, **rest),
@@ -340,10 +392,11 @@ class Handler:
         raise JsonRpcError(-32601, f'不支持的方法：{method}')
 
 
+FINISHED = {'create_events', 'add_lines'}  # these stage what they have written
 ONE_SAVE = {'add_lines', 'edit_line', 'set_options', 'delete_lines', 'update_event', 'order_events', 'set_music', 'suggest_staging', 'save_records', 'save_messages', 'save_post'}
 
 
-LONG = {'create_events', 'add_lines', 'create_external_dialogue', 'save_messages', 'save_outline', 'save_records', 'save_post', 'set_options'}  # calls that may hold pages of text
+LONG = {'create_events', 'add_lines', 'create_external_dialogue', 'save_messages', 'save_outline', 'propose', 'save_records', 'save_post', 'set_options'}  # calls that may hold pages of text
 RETRY = '不必重发全文：再次调用本工具时只写 retry={"原文片段": "改为"}，其余沿用这次提交的内容，另写的参数替换原来的；内容不需要改时写 retry={}。'
 
 
@@ -399,7 +452,7 @@ class LiveHandler(Handler):
     author, and tell the window what they changed."""
 
     def __init__(self, assistant, session):
-        self.assistant, self.session, self.options, self.held = assistant, session, None, session.held
+        self.assistant, self.session, self.options, self.held, self.length = assistant, session, None, session.held, ('', False)
 
     def handed(self, names):
         import assistant_rules
@@ -407,7 +460,9 @@ class LiveHandler(Handler):
 
     def get_studio(self):
         import studio_author
-        return studio_author.Author.around(self.assistant.server.store)
+        author = studio_author.Author.around(self.assistant.server.store)
+        author.wish, author.enough = self.length  # what the author has said about how long it is to be, and whether nobody may be asked for more lines
+        return author
 
     def prepare(self, studio):
         pass  # the editor has done it, or says itself what is missing
@@ -415,8 +470,22 @@ class LiveHandler(Handler):
     def tools(self):
         return tools_for(self.assistant, self.session)
 
+    def handle(self, message):
+        """Everything the assistant in the editor reads: one tool has another name for it, and the topic that belongs to what it looks at comes along."""
+        answer = super().handle(message)
+        if message.get('method') != 'tools/call':
+            return answer
+        import assistant_rules
+        name, back = message['params']['name'], getattr(self.session, 'kept', None)
+        if name == 'propose' and back:  # an outline that went back: a few words can be changed in what was sent
+            self.held[name] = back['sent']
+        return assistant_rules.read(self.session, name, message['params'].get('arguments') or {}, answer)
+
     def call(self, name, a):
+        import assistant_rules
+        import assistant_story
         import assistant_tools
+        self.length = assistant_story.length(self.session, name, a)
         project = self.session.data['project']
         if project and 'mod' in next((t for t in self.tools() if t['name'] == name), {'inputSchema': {'properties': {}}})['inputSchema']['properties']:
             a = {**a, 'mod': project if a.get('mod') in (None, '', self.session.data['projectName']) else a['mod']}
@@ -429,14 +498,17 @@ class LiveHandler(Handler):
             if other['id'] != project:
                 raise studio_agent.AgentError(f"只能修改作者当前打开的模组“{self.session.data['projectName']}”。“{other.get('name')}”可以查看，不能修改；需要修改时请作者先打开它。", code='not_allowed')
             a = {**a, 'mod': project}
+        if name == 'generate_image':
+            import studio_agent
+            handbook = assistant_rules.before_drawing(self.session, a)
+            if handbook:
+                raise studio_agent.AgentError('尚未生成。请先按以下画风资料核对提示词，再次提交（资料只送达一次）。\n\n' + handbook, code='read_first')
         if writes:
-            import assistant_rules
-            import assistant_story
             import studio_agent
             wait = assistant_story.gate(self, name, a)
             if wait:
                 raise studio_agent.AgentError(wait, code='not_agreed')
-            handbook = assistant_rules.before_writing(self.session, name, a)
+            handbook = assistant_rules.before_writing(self.session, name, a, self.get_studio())
             if handbook:
                 raise studio_agent.AgentError('尚未写入。请先按以下资料核对并修改，再次提交同一操作（资料只送达一次）。\n\n' + handbook, code='read_first')
             refused = self.assistant.before_write(self.session, name, a, spec)
@@ -450,8 +522,9 @@ class LiveHandler(Handler):
         if name in ONE_SAVE:
             run = persistent(run)
         if writes:
-            done = self.assistant.carry_out(self.session, spec, run, free)
+            done = self.finished(name, a, self.steps(spec), lambda: self.assistant.server.location_lock) if name in FINISHED else self.assistant.carry_out(self.session, spec, run, free)
             if name == 'create_events' and isinstance(done, dict) and done.get('events'):  # a reminder where it is needed, instead of a rule in every message
+                self.session.wrote += [made['id'] for made, e in zip(done['events'], a['events']) if e.get('state') != '草稿']
                 done = {**done, 'next': done.get('next') or NEXT}
             if name == 'edit_line' and 'text' in a:
                 shown[str(a.get('talk_id'))] = str(a['text'])
@@ -461,10 +534,31 @@ class LiveHandler(Handler):
         if name == 'get_event' and project and a.get('mod') == project:
             shown.update((str(tid), text) for tid, text in lines_in(found))
         if name == 'get_outline' and found.get('events') and project:
-            import assistant_story
             import studio_outline
             assistant_story.seen(self.session, found['id'], studio_outline.rows(self.get_studio(), project)[str(found['id'])])
         return found
+
+
+    def steps(self, spec):
+        """How create_events and add_lines are carried out here: first the call itself, then each staging as an operation of its own in the conversation,
+        all in the record of this answer. In between the editor is free."""
+        first, staging = iter([spec]), next(t for t in TOOLS if t['name'] == 'suggest_staging')
+
+        def step(run):
+            now, ident = next(first, None), uuid.uuid4().hex
+            if now:
+                return self.assistant.carry_out(self.session, now, persistent(run) if now['name'] in ONE_SAVE else run, False)
+            tell = lambda status, result='': self.assistant._emit(self.session, {'t': 'tool', 'id': ident, 'name': staging['name'], 'ours': True, 'title': staging['title'], 'status': status, 'result': result,
+                                                                                 'input': {'event': getattr(run, 'event', None), 'apply': True}})
+            tell('run')
+            try:
+                done = self.assistant.carry_out(self.session, staging, persistent(run), False)
+            except BaseException as error:
+                tell('bad', str(getattr(error, 'message', '')))
+                raise
+            tell('ok')
+            return done
+        return step
 
 
 def tools_for(assistant, session):

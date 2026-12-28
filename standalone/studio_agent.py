@@ -14,8 +14,10 @@ import re
 import subprocess
 import time
 import uuid
+import weakref
 from pathlib import Path
 
+import assistant_rules
 import save_all
 import server
 from game_locator import GameLocations
@@ -197,12 +199,14 @@ class Studio:
             raise AgentError('找不到游戏目录。请先打开编辑器完成设置，或用 --game 指定游戏目录。', code='not_configured')
         extra = active.get('extraMods', []) if active and str(Path(mods)) == str(Path(active.get('mods', ''))) else ()
         self.store = server.StudioStore(mods, workshop, game, extra, migrate_cache=False)
+        assistant_rules.native = weakref.ref(self.store)
 
     @classmethod
     def around(cls, store):
         """Work on a store that is already open (the assistant inside the editor)."""
         self = cls.__new__(cls)
         self.store = store
+        assistant_rules.native = weakref.ref(store)  # the handbook quotes the author's own game
         return self
 
     def prepare(self):

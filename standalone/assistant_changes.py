@@ -12,6 +12,7 @@ from collections import Counter
 from contextlib import contextmanager
 
 SIDE = 'StudentAgeStudio/'
+PLANS = SIDE + 'outlines.json'
 DEEP = '\x1f'  # between the two levels of a key in the editor's own files
 TEXT = '\x00'  # the one key of a file that cannot be read as JSON: it travels as text
 # Fields that only lead somewhere or follow from the lines around them. An emptied one is no lost content.
@@ -174,10 +175,11 @@ def shifted(changed):
 
 
 class Step:
-    """One tool call. `allowed` holds the losses the author has agreed to; with `confirm` any write at all is asked about."""
+    """One tool call. `allowed` holds the losses the author has agreed to; with `confirm` any write at all is asked about. `own`: what this very
+    record has brought into the mod is still being made and may change without a question."""
 
-    def __init__(self, store, root, ledger, api, allowed=(), confirm=False):
-        self.store, self.root, self.ledger, self.api, self.allowed, self.confirm = store, str(root), ledger, api, set(allowed), confirm
+    def __init__(self, store, root, ledger, api, allowed=(), confirm=False, own=False):
+        self.store, self.root, self.ledger, self.api, self.allowed, self.confirm, self.own = store, str(root), ledger, api, set(allowed), confirm, own
         self.files, self.gone, self.freely = {}, set(), False
 
     def __enter__(self):
@@ -198,7 +200,8 @@ class Step:
                 raise Closed
             found = {name: compare(name, old, new, self.api) for name, (old, new) in files.items()}
             found = {name: changed for name, changed in found.items() if changed}
-            lost = [] if self.freely else [one for one in self.losses(found) if one['mark'] not in self.allowed]
+            made = lambda one: self.own and (self.ledger.files.get(one['file'], {}).get(one['key']) or [0])[0] is None
+            lost = [] if self.freely else [one for one in self.losses(found) if one['mark'] not in self.allowed and not made(one)]
             if lost or self.confirm and not self.freely:
                 raise Loss(lost, found)
             yield
@@ -358,6 +361,11 @@ def _plain(*lists):
     return all(v is None or isinstance(v, list) and not any(isinstance(x, (dict, list)) for x in v) for v in lists)
 
 
+def _told(value):
+    """What an outline says, without the events its chapters have become."""
+    return [{k: v for k, v in e.items() if k not in ('link', 'marks')} if isinstance(e, dict) else e for e in value] if isinstance(value, list) else value
+
+
 def restored(name, data, changed, api, back=False, force=False):
     """(new bytes or None, keys left alone) for one file with these changes taken back, or made again with `back`."""
     if TEXT in changed:
@@ -376,6 +384,8 @@ def restored(name, data, changed, api, back=False, force=False):
         there = now.get(key)
         if there == want:
             continue
+        if name == PLANS and _told(have) == _told(want) and not (back and there == have):
+            continue  # a chapter keeps the number of its event: one that is gone counts as not written, and gets this number again
         if there != have and not force:
             if shape != 'side' or not isinstance(there, list) or not _plain(there, have, want):
                 kept.append(key)
@@ -397,8 +407,8 @@ def restored(name, data, changed, api, back=False, force=False):
     return api.json_bytes(_deep(now) if shape == 'side' else now if shape == 'map' else now.get('')), kept
 
 
-def put(store, project, files, api, back=False, force=False):
-    """Take an answer's changes back, or make them again. Returns (files written, rows left alone)."""
+def weighed(project, files, api, back=False, force=False):
+    """({file: new bytes}, rows edited since) if an answer's changes were taken back, or made again. Nothing is written."""
     changes, kept = {}, 0
     for name, changed in files.items():
         path = api.safe_path(project.path, name)
@@ -407,6 +417,12 @@ def put(store, project, files, api, back=False, force=False):
             changes[name] = data
         parts = KEPT.get(name.rsplit('/', 1)[-1], ()) if name.startswith(SIDE) else None
         kept += sum(1 for key in alone if parts is None or key.partition(DEEP)[0] in parts)
+    return changes, kept
+
+
+def put(store, project, files, api, back=False, force=False):
+    """Take an answer's changes back, or make them again. Returns (files written, rows left alone)."""
+    changes, kept = weighed(project, files, api, back, force)
     if changes:
         store.commit(project, changes, store.revision(project), raw=True)
     return list(changes), kept
