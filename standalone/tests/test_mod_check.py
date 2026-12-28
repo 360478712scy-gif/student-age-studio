@@ -354,6 +354,8 @@ class Check(World):
         # What takes the place of an action comes when that has been done often enough, not on a date.
         after = lambda **more: self.told(('ActionCfg', {**old[1], 'needExp': 5, 'next': 62}), ('ActionCfg', {**new[1], 'map': 5, **more}))
         self.assertEqual([after(), after(beginTime=[2077, 1]), after(beginTime=[2008, 9])], [{}, {}, {('ActionCfg', 62): (None, None)}])
+        read = lambda *cond: self.told(('ItemCfg', {'id': 5001, 'type': 1, 'btn': '拆开'}), ('EvtCfg', event(901003, '信', [901003001], type=62, npc=5001, condition=[list(c) for c in cond])), late[1])
+        self.assertEqual([list(read()), list(read([3, 1, 901002])), list(read([1, 12, 0, 12]))], [[], [], [('EvtCfg', 901003)]], 'the letter is gone whenever it is opened')
         thing = lambda *effect: self.told(('ItemCfg', {'id': 5001, 'type': 1, 'usingEffect': list(effect)}))
         self.assertEqual([thing([1, 1, 1, 5]), thing([1, 1, 1, 5], [60, -1, 5001, 1])], [{}, {('ItemCfg', 5001): (None, None)}], 'the game takes away what is used')
 

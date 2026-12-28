@@ -943,7 +943,7 @@ def _demands(ctx, found):
 def _coming(ctx, found):
     """Events that are complete and never come: without a chance, without a turn, without anything that starts them, or
     shut out by another one that opens the same round."""
-    from studio_logic import when
+    from studio_logic import span_text, when
     events, began, opening, still = ctx.rows('EvtCfg'), ctx.brought(), [], []
     for key, row in events.items():
         kind, shown = row.get('type') or 0, int(key) in began['shown']
@@ -956,6 +956,8 @@ def _coming(ctx, found):
             still.append((key, '最多触发次数为 0，不会触发。', 'no_turn'))
         if kind == WHEN['使用物品时'][0] and (thing := _one(ctx, ['ItemCfg'], row.get('npc'))) and thing.get('type') != 1:
             found('bad', 'EvtCfg', key, f'“{label(thing)}”不是消耗品，背包中不能使用，事件不会触发。', fix=f'save_records {{"set": {{"ItemCfg": {{"{row.get("npc")}": {{"type": 1, "btn": "使用"}}}}}}}}（btn 为按钮文字；使用后物品消失）。')
+        if kind == WHEN['使用物品时'][0] and thing and thing.get('type') == 1 and when(row.get('condition') or [])[1] and len(when(row['condition'])[0]) < 61:  # BagMgr.UseItem takes the thing away before it asks for an event
+            found('warn', 'EvtCfg', key, f'只在{span_text(row["condition"])}使用“{label(thing)}”时播放。其他时候使用，物品照样消耗，剧情不会播放。', fix=f'不限时间：update_event {{"event": {key}, "time": "不限"}}；需要限定时，改为到那时才给出这件物品。')
         if kind in NEEDS_CONDITION and not row.get('condition') and not (shown or started and kind and kind < 800):  # what comes out of the queue is asked for its condition once more
             still.append((key, '没有触发条件，也没有其他内容引出，不会播放。' if not started else '由其他剧情引出时仍需要触发条件，没有条件时不会播放。', 'no_condition'))
         if row.get('effect') and _ids(row.get('talkId')) and kind not in NO_LINES:

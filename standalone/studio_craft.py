@@ -805,6 +805,8 @@ def _courted(author, doc, events):
             if not knows(r) and e not in tied and (mostly or e not in pressed):
                 line[e] = {'event': e, **({'when': '社交时'} if e in pressed else {}), 'favor': wants, **({'time': time[e]} if time.get(e) else {})}
                 reached, last = wants, open_
+            else:
+                reached = max([reached, *(c[3] for c in craft.conditions(r) if len(c) > 3 and c[:2] == [7, 1] and c[2] == who)])
         if line:
             titles = '、'.join(f'“{doc["events"][str(e)].get("title")}”' for e in line)
             what = f' {len(rows)} 章里有 {len(pressed)} 章由按钮引出，不看关系，会一章接一章地强制播放。原版十位主要人物的 399 章中有 372 章在社交时发生，由玩家找到此人才开始' if mostly else f' {len(rows)} 章都没有好感要求，关系没到也会演下去。原版 372 个社交剧情中 314 个写了好感要求'
@@ -897,7 +899,9 @@ def unfinished(author, pid, doc, events, storyline=None, added=()):
         for f in _held(author, pid, doc, e, set(), events)[0]:
             if ('触发设置' in f['where'] or '开头写着' in f['problem'] or '下一回合才出现' in f['problem'] or '原样显示' in f['problem']) and f['weight'] > 4:
                 wrong.append((e, f"{f['where']}：{f['problem']} 修复：{f['fix']}"))
-    courted = [] if added else _courted(author, doc, events)
+    shelf = next((f for f in author._side(pid, 'EventFolderCfg').values() if events[0] in ids(f.get('events'))), {})  # chapters are often written two at a time; how they are met shows in all of them
+    line = [e for e in ids(shelf.get('events')) if str(e) in doc['events'] and author._own(doc, 'events', e)]
+    courted = [] if added else _courted(author, doc, line if set(events) <= set(line) else events)
     settled = {e for some, _, _ in courted for e in some}
     out += [f'{what} 修复：{fix}' for _, what, fix in courted] + [text for e, text in wrong if e not in settled or '开头写着' in text]
     for usual, some in short.items():

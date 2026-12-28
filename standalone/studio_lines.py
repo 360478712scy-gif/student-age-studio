@@ -10,7 +10,7 @@ import uuid
 
 import server
 from plain import clone
-from studio_agent import CHOICE_LIMITS, ENTRY, EXIT, NOTHING, OPTION_KEYS, PROTAGONIST, SEVERAL, SHOW, AgentError, acts, choices, ids, is_number, number
+from studio_agent import CHOICE_LIMITS, ENTRY, EXIT, NOTHING, OPTION_KEYS, PROTAGONIST, SEVERAL, SHOW, AgentError, acts, choices, ids, is_number, number, shortened
 from studio_stage import BRINGS, TINTS, Scene, beginnings, first_choice, leaving, movement, moves, over, quoted, reader, seen, spoken, through
 
 WAYS = (('talks', ('nextTalk', 'nextTalk2')), ('options', ('talkId', 'talkId2')), ('events', ('talkId',)))
@@ -1324,7 +1324,12 @@ def edit(author, mod, talk_id, expect=None, **given):
     if 'text' in given:
         if not str(given['text'] or '').strip():
             raise AgentError('没有文字的句子会被游戏跳过，写在上面的演出与选项都不会出现。不要这一句时用 delete_lines。')
-        row['content'] = str(given['text'])
+        whole = _pieced(text, expect, given['text'])
+        row['content'] = whole or str(given['text'])
+        if whole:
+            notes.append(f'expect 只是这句的一段，已只改这一段，其余文字保留。现在全句为“{whole}”。')
+        elif shortened(text, row['content'], 24):
+            notes.append(fault(f'原文有一部分没有保留。确实要缩短时不必理会，否则请补全后再写一次。原文：{text}'))
     if 'speaker' in given:
         _give(author, draft, tid, given, base, was, replaced, notes, also)
     if 'displayName' in given:
@@ -1382,6 +1387,18 @@ def _logic():
     return logic()
 
 
+def _pieced(text, part, new):
+    """The whole line with one piece of it changed. Whoever names a piece of a line as what stands there now, and writes that piece anew,
+    means the piece: taken for the whole line, the rest would be gone. None when the new words are the whole line."""
+    import difflib
+    part, new = str(part or '').strip(), str(new or '').strip()
+    if not part or not new or part == text.strip() or part not in text or not .5 <= len(new) / len(part) <= 2:
+        return None
+    rest, match = text.replace(part, '', 1).strip(), lambda a: difflib.SequenceMatcher(None, a, new, autojunk=False)
+    held = match(rest).find_longest_match(0, len(rest), 0, len(new)).size  # the rest is there as well: it is the whole line
+    return text.replace(part, new, 1) if match(part).ratio() >= .5 and held < max(3, .6 * len(rest)) else None
+
+
 def _edit_option(author, mod, draft, option, expect, given):
     """The words of a choice, changed the same way as a line."""
     doc = draft.doc
@@ -1391,6 +1408,7 @@ def _edit_option(author, mod, draft, option, expect, given):
     text = str(doc['options'][str(option)].get('content') or '')
     if expect and str(expect).strip()[:20] not in text:
         raise AgentError(f'选项 {option} 现在的文字是“{text[:60]}”，与 expect 不符。', code='changed')
+    given = {**given, **({'text': whole} if (whole := _pieced(text, expect, given.get('text'))) else {})}
     known = {'text': 'text', 'effect': 'effect', 'check': 'check', 'condition': 'condition', 'next': 'goto', 'next_if_failed': 'goto_if_failed'}
     wrong = [k for k in given if k not in known and k != 'seen']
     if wrong:

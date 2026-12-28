@@ -1989,6 +1989,9 @@ class World(Tools):
         notes = lambda tool, **given: ' '.join(self.ask(tool, **given).get('notes') or ())
         self.assertIn('没有人接话', notes('save_post', by='罗晓', text='今天的晚霞真好看。', comments=[{'text': '在哪拍的？'}])); self.assertNotIn('没有人接话', notes('save_post', by='罗晓', text='明天的晚霞。', comments=[{'text': '在哪拍的？', 'replies': [{'by': '罗晓', 'text': '巷口'}]}]))
         self.assertNotIn('没有人接话', notes('save_post', by='罗晓', text='后天的晚霞。', comments=[{'by': '梁超', 'text': '好看'}]))
+        # “A few days later” is no condition of the game; that the line was heard, but not in this round, is one.
+        event, lines = self.event({'text': '一'}, {'text': '二'}, title='校运会'); told = notes('save_post', by='罗晓', text='跑完了。', condition=[[3, 1, event]]); self.assertIn(f'[[3, 3, {lines[-1]}], [3, -30, {lines[-1]}]]', told)
+        self.assertNotIn('一结束就', notes('save_post', by='罗晓', text='歇了几天。', condition=[[3, 3, lines[-1]], [3, -30, lines[-1]]])); self.assertIn('一结束就收到', notes('save_messages', sender='罗晓', messages=['睡了没'], condition=[[3, 1, event]]))
         self.assertIn('没有再说话', notes('save_messages', sender='罗晓', messages=['在吗', {'replies': [{'text': '在'}]}])); self.assertNotIn('没有再说话', notes('save_messages', sender='罗晓', messages=['走吗', {'replies': [{'text': '走', 'then': ['楼下等你']}]}]))
 
     def test_comments_are_added_under_a_post_without_the_others(self):
@@ -2358,6 +2361,10 @@ class Habits(Tools):
         staged = [{**line, **({'background': 202011, 'cast': {'罗晓': '右', '主角': '左'}} if not n else {}), **({'actions': [['罗晓', '移动', -100]]} if n == 3 else {})} for n, line in enumerate(self.SCENE)]
         again = self.ask('create_events', events=[{'title': '丁', 'when': '社交时', 'who': '罗晓', 'time': '初一', 'lines': staged}, {'title': '草稿', 'when': '社交时', 'who': '罗晓', 'time': '初一', 'state': '草稿', 'lines': self.SCENE}])
         self.assertEqual([f[:2] for f in again['unfinished']], ['篇幅'], 'nothing is asked for that is there, and nothing of a draft')
+        # Written two at a time the chapters are looked at together all the same, and what is advised rises from one to the next.
+        pair = lambda *of: self.ask('create_events', storyline='走廊', events=[{'title': t, 'when': '必选事件按钮', 'who': '罗晓', 'time': time, 'lines': [{'text': f'{t}。'}], **more} for t, time, more in of])['unfinished']
+        self.assertNotIn('由按钮引出', ' '.join(pair(('一', '2007年秋', {}), ('二', '2008年秋', {'after': '一', 'favor': 90})))); told = ' '.join(pair(('三', '2010年秋', {'after': '二'})))
+        self.assertIn('由按钮引出', told); self.assertGreaterEqual(json.loads(re.findall(r'update_event (\{.*?\})(?=；|$|“| )', told)[-1])['favor'], 90)
         fork = self.ask('create_events', events=[{'title': '岔路', 'when': '社交时', 'who': '罗晓', 'time': '初一', 'lines': [*staged[:3], {'text': '去吗？', 'options': [{'text': '去', 'lines': [{'text': '走。'}]}, {'text': '不去', 'lines': [{'text': '算了。'}]}]}, staged[5]]}])
         ids = fork['events'][0]['lineIds']; self.assertIn(f'开场之后 after={ids[1]}，选项之前 before={ids[3]}，“去”之后 after={ids[4]}，“不去”之后 after={ids[5]}，结尾之前 before={ids[6]}', fork['unfinished'][0])
         more = self.ask('add_lines', event=again['events'][0]['id'], lines=[{'text': '你翻开第一页。'}, {'speaker': '罗晓', 'text': '看这里。'}, {'text': '她指着角落。'}])
@@ -2384,6 +2391,11 @@ class Habits(Tools):
         found = self.ask('find', text='温记'); hit = next(r for r in found['results'] if r['table'] == 'EndingPartCfg'); self.assertNotIn('text', hit); self.assertIn('不是全文', found['note'])
         told = save(ident, desc=hit['excerpt'].strip('…').replace('温记', '晚来'))['problems'][0]; self.assertIn('没有保留', told); self.assertIn(whole, told)
         self.assertNotIn('没有保留', json.dumps(save(ident, desc=whole.replace('温记', '晚来')), ensure_ascii=False)); self.assertNotIn('没有保留', json.dumps(save(ident, desc='换一段完全不同的文字。'), ensure_ascii=False))
+        # A piece of a line named as what stands there, and that piece written anew: the rest stays.
+        _, (line, short) = self.event({'text': '话音刚落，雨点就砸了下来。你们一路跑回温记，卷帘门才拉到一半。'}, {'text': '雨停了，街上没有人。'}, title='雨')
+        self.assertIn('已只改这一段', ' '.join(self.ask('edit_line', talk_id=line, expect='你们一路跑回温记，卷帘门才拉到一半。', text='你们一路跑回晚来，卷帘门才拉到一半。')['notes'])); self.assertEqual(self.talk(line)['content'], '话音刚落，雨点就砸了下来。你们一路跑回晚来，卷帘门才拉到一半。')
+        self.ask('edit_line', talk_id=short, expect='雨停了', text='雨停了，街上还是没有人。'); self.assertEqual(self.talk(short)['content'], '雨停了，街上还是没有人。', 'the first words are only named to be sure of the line')
+        self.assertIn('没有保留', ' '.join(self.ask('edit_line', talk_id=line, text='你们一路跑回晚来，卷帘门才拉到一半。')['problems'])); self.assertNotIn('problems', self.ask('edit_line', talk_id=line, text='天晴了，谁也没有说话。'))
         self.event({'text': '短短一句。'}); found = self.ask('find', text='短短', where='mod'); self.assertEqual((found['results'][0]['lines'][0]['text'], 'note' in found), ('短短一句。', False))
 
     def test_a_later_chapter_asks_for_more(self):

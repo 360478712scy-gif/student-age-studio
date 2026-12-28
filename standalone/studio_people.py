@@ -353,6 +353,17 @@ class Thread:
         return out
 
 
+def _later(author, doc, cond, comes):
+    """“触发过” holds the moment the story ends. “A few days later” is the next round: the last line was heard, but not in this one."""
+    asked = [c for c in cond or [] if isinstance(c, list) and c != [999, 1000]]
+    event = str(int(num(asked[0][2]))) if len(asked) == 1 and asked[0][:2] == [3, 1] and len(asked[0]) == 3 else ''
+    row = doc['events'].get(event) if event else None
+    if not row:
+        return []
+    last = author._chain(doc, event)[-1:]
+    return [f'“{row.get("title")}”一结束就{comes}。作者要求隔一阵（下一回合，一至三个月后）再{comes}时，condition 写 {json.dumps([[3, 3, last[0]], [3, -30, last[0]]])}：到过这句，且不是本回合。'] if last else []
+
+
 def _once(there, what, key):
     """The same call sent twice, because its answer was lost or a script ran again, must not leave everything in the mod twice."""
     if there:
@@ -416,6 +427,8 @@ def messages(author, mod, sender=None, messages=None, condition=None, root=None,
     last = next((r for r in made.values() if not num(r.get('role')) and not r.get('next')), None)
     if last and messages:
         result.setdefault('notes', []).append(f'主角回复“{str(last.get("content"))[:20]}”之后对方没有再说话。原版 85% 会再接一句：在该回复里写 then=["……"]。')
+    if condition is not None and (when_ := _later(author, doc, made[str(root)]['cond'], '收到')):
+        result.setdefault('notes', []).extend(when_)
     if not made[str(root)]['cond']:
         result['note'] = f'没有发送条件，不会自动发送。请写 condition，例如 [[3, 1, 事件]]，或剧情刚结束就收到的 [[3, 30, 该事件的一句]]；再次调用时只写 root={root} 与 condition。'
     return result
@@ -529,6 +542,8 @@ def post(author, mod, by=None, text=None, post=None, **given):
     if gone:
         result['removed'] = [{'by': author._person_name(doc, (talk.old[k].get('roles') or [0])[0]), 'text': talk.old[k].get('content')} for k in gone if k in talk.old]
         result['notes'] = ['removed 中的评论不在新的 comments 里，已移除。应当保留时重新写入；只添加评论时改用 add_comments。']
+    if 'condition' in given and (when_ := _later(author, doc, row['cond'], '出现')):
+        result.setdefault('notes', []).extend(when_)
     there = {**talk.old, **talk.made}
     alone = next((c for o in listed(row.get('options')) for c in [there.get(str(o)) or {}] if c and not c.get('comments') and not c.get('options')), None)
     if alone and {'comments', 'add_comments'} & set(given):

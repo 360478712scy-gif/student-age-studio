@@ -5,7 +5,6 @@ The pages of the editor know all this one by one: a piece of news is found by it
 thing that is sold, the next goal is named by its group. Here the tools know it as well. What an author would say is
 taken as it is, what cannot work is refused with what to write instead, and the answer says in words what is there now.
 """
-import difflib
 import json
 import math
 import re
@@ -14,7 +13,7 @@ import references
 import server
 from plain import clone, same
 from record_ids import CHILDREN, LINKED
-from studio_agent import AgentError, SEVERAL, is_number, near, number
+from studio_agent import AgentError, SEVERAL, is_number, near, number, shortened
 from studio_logic import ALWAYS, FIRST_MONTH, GRADES, logic, round_text, rounds_of, season_of, when
 
 SIDE_FIELDS = {'SwitchNoteCfg': ('name', 'note'), 'EventFolderCfg': ('name', 'note', 'color', 'order', 'events'), 'EventNoteCfg': ('state', 'note'), 'PersonOutfitCfg': ('slots',)}
@@ -924,10 +923,8 @@ def _answer(sheet, tables, before, fields, moves, notes, result):
                 title, now = (after.called(table, ident, r) if table == 'InteractCfg' else after.label(table, r) for r in (was, row))
                 for f in fields.get((table, first), ()):
                     old, text = was.get(f), row.get(f)
-                    if isinstance(old, str) and isinstance(text, str) and len(old) >= 40 and len(text) < .75 * len(old):  # written back from what a search had shown of it
-                        same_ = [b.size for b in difflib.SequenceMatcher(None, old, text, autojunk=False).get_matching_blocks()]
-                        if max(same_) >= 10 and sum(same_) >= .6 * len(text):
-                            lost.append(f'{sheet.titled(table)} {ident} 的“{(sheet.schema(table).get(f) or {}).get("label") or f}”由 {len(old)} 字变为 {len(text)} 字，原文有一部分没有保留。若是照着查找结果中的节选改写的，请补全后再写一次。原文：{old}')
+                    if shortened(old, text):  # written back from what a search had shown of it
+                        lost.append(f'{sheet.titled(table)} {ident} 的“{(sheet.schema(table).get(f) or {}).get("label") or f}”由 {len(old)} 字变为 {len(text)} 字，原文有一部分没有保留。若是照着查找结果中的节选改写的，请补全后再写一次。原文：{old}')
                 if title and now != title and len(fields.get((table, first), ())) > 3:  # a whole record written over another one
                     lost.append(f'{sheet.titled(table)} {ident} 原为“{title}”，已被本次内容覆盖。若本意是新增，请按 changed 中箭头左侧的内容改回，再以 new:代号 新建。')
     room = lambda rows: rows if len(json.dumps(rows, ensure_ascii=False)) < 7000 else [{k: e[k] for k in ('table', 'id', 'name', 'was') if k in e} for e in rows[:80]] + ([{'more': f'另有 {len(rows) - 80} 条未列出，用 read_table 查看。'}] if len(rows) > 80 else [])

@@ -90,6 +90,15 @@ def is_number(value):
     return isinstance(value, int) and not isinstance(value, bool) or isinstance(value, str) and re.fullmatch(r'-?\d+', value.strip()) is not None
 
 
+def shortened(old, new, least=40):
+    """Whether a text was written back from an excerpt: much shorter than it was, and nearly all of it taken from the old one."""
+    import difflib
+    if not isinstance(old, str) or not isinstance(new, str) or len(old) < least or len(new) >= .75 * len(old):
+        return False
+    same = [b.size for b in difflib.SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()]
+    return max(same) >= 8 and sum(same) >= .6 * len(new)
+
+
 def near(word, words, count=3, close=.4):
     found = difflib.get_close_matches(str(word), [w for w in dict.fromkeys(words) if w], count, close)
     return f'相近的有：{SEVERAL(found)}。' if found else ''
