@@ -49,7 +49,7 @@ func keep(_ original: String) {
     let clock = DateFormatter(); clock.locale = Locale(identifier: "en_US_POSIX"); clock.timeZone = TimeZone(identifier: "UTC"); clock.dateFormat = "yyyyMMdd'T'HHmmssSSSSSS'Z'"
     let file = URL(fileURLWithPath: folder).appendingPathComponent("error-\(clock.string(from: Date()))-\(UUID().uuidString.lowercased().suffix(12)).log")
     try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    try? "拾光工坊 2.0 · 学生时代模组编辑器 · 错误日志\n系统：macOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n操作：系统听写\n\n错误详情 / 堆栈：\n\(original)".write(to: file, atomically: true, encoding: .utf8)
+    try? "拾光工坊 2.1 · 学生时代模组编辑器 · 错误日志\n系统：macOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n操作：系统听写\n\n错误详情 / 堆栈：\n\(original)".write(to: file, atomically: true, encoding: .utf8)
 }
 
 @available(macOS 26.0, *)

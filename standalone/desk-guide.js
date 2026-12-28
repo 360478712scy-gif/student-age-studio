@@ -170,7 +170,7 @@ addEventListener('desk-arrive', arrive); addEventListener('studio-project-ready'
 /* 第一次打开 2.0 时先看总览的引导 */
 async function welcome() {
   if (memo().welcome || live || !window.STUDIO_CURRENT_PROJECT?.() || document.querySelector('dialog[open]')) return; await load(); note({ welcome: 1 }); open('welcome'); live.steps = []; const w = words.welcome || {};
-  middle({ art: '<img src="/icon.png" alt="">', title: w.title || '拾光工坊 2.0', text: w.text || '', ways: [['stop', w.no || '跳过'], ['go:home', w.yes || '开始引导', true]] });
+  middle({ art: '<img src="/icon.png" alt="">', title: w.title || '拾光工坊 2.1', text: w.text || '', ways: [['stop', w.no || '跳过'], ['go:home', w.yes || '开始引导', true]] });
 }
 
 /* ── 操作说明 ── 全部引导的文字版，可以搜索，也可以从任意一页开始引导 */

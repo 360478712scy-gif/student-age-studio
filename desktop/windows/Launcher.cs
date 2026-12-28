@@ -10,8 +10,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
-[assembly: AssemblyTitle("拾光工坊 2.0")]
-[assembly: AssemblyProduct("拾光工坊 2.0 · 学生时代模组编辑器")]
+[assembly: AssemblyTitle("拾光工坊 2.1")]
+[assembly: AssemblyProduct("拾光工坊 2.1 · 学生时代模组编辑器")]
 class Launcher {
  const string DownloadUrl="https://github.com/360478712scy-gif/student-age-studio/releases/latest";
  const string NetfxUrl="https://dotnet.microsoft.com/zh-cn/download/dotnet-framework/net48";
@@ -151,7 +151,7 @@ class Launcher {
    "请重试启动。仍无法启动时，从完整安装包的顶层启动器打开，并保留日志供排查。";
   bool retry=false;
   using(var form=new Form()) {
-   form.Text="拾光工坊 2.0 · 启动诊断";form.StartPosition=FormStartPosition.CenterScreen;form.ClientSize=new Size(740,500);form.MinimumSize=new Size(680,500);form.Font=new Font("Microsoft YaHei UI",9F);form.AutoScaleMode=AutoScaleMode.Dpi;
+   form.Text="拾光工坊 2.1 · 启动诊断";form.StartPosition=FormStartPosition.CenterScreen;form.ClientSize=new Size(740,500);form.MinimumSize=new Size(680,500);form.Font=new Font("Microsoft YaHei UI",9F);form.AutoScaleMode=AutoScaleMode.Dpi;
    var title=new Label{Text=summary,Location=new Point(18,18),Size=new Size(704,64),Font=new Font(form.Font,FontStyle.Bold),Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};form.Controls.Add(title);
    var hint=new Label{Text=instructions,Location=new Point(18,84),Size=new Size(704,68),Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right};form.Controls.Add(hint);
    var body=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,WordWrap=false,Location=new Point(18,155),Size=new Size(704,240),Text="诊断分类："+Kind(code)+"\r\n详细日志："+(log.Length>0?log:"日志写入失败")+(details.Length>0?"\r\n\r\n原始错误信息可通过“复制诊断”取得。":""),Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right};form.Controls.Add(body);

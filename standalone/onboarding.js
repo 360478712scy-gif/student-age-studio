@@ -27,7 +27,7 @@ function prepare() {
 }
 
 /* ── 画面 ── */
-const mark = '<div class="startup-brand"><i class="su-m"></i><h1>拾光工坊<b>2.0</b></h1><p>学生时代模组编辑器</p>', splash = () => { root.innerHTML = Dive.html(); root.classList.add('dive'); Dive.restore(); };
+const mark = '<div class="startup-brand"><i class="su-m"></i><h1>拾光工坊<b>2.1</b></h1><p>学生时代模组编辑器</p>', splash = () => { root.innerHTML = Dive.html(); root.classList.add('dive'); Dive.restore(); };
 function progress(s) { state = s; if (root.classList.contains('dive') && !Dive.flying) Dive.say(s.phase, s.showProgress && s.total ? s.done / s.total * 100 : undefined); }
 const line = (key, label, path, found, tip, busy) => `<div class="su-r${found ? ' ok' : ''}"><i${busy && !found ? ' class="spinner"' : ''}>${busy && !found ? '' : ico(found ? 'check' : 'warn')}</i><div><strong>${label}</strong><small title="${esc(path)}">${esc(path || tip)}</small></div><button type="button" data-pick="${key}" ${working ? 'disabled' : ''}>${path ? '更改' : '选择文件夹'}</button></div>`;
 function form() {

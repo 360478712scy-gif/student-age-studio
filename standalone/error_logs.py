@@ -13,7 +13,7 @@ from game_locator import settings_path
 from platform_support import lock_file, unlock_file
 import wording
 
-APP_VERSION = '2.0.1'
+APP_VERSION = '2.1.0'
 
 def display_version(value):
     return {'1.4.10-beta.7': '1.4.9.7', '1.4.10-beta.6': '1.4.9.6', '1.4.10-beta.5': '1.4.9.5', '1.4.10-beta.4': '1.4.9.4', '1.4.10-beta.3': '1.4.9.3', '1.4.10-beta.2': '1.4.9.2', '1.4.10-beta.1': '1.4.9.1', '1.4.0': '1.4', '1.3.12-beta.12': '1.3.11.12', '1.3.12-beta.11': '1.3.11.11', '1.3.12-beta.10': '1.3.11.10', '1.3.12-beta.9': '1.3.11.9', '1.3.12-beta.8': '1.3.11.8', '1.3.12-beta.7': '1.3.11.7', '1.3.12-beta.6': '1.3.11.6', '1.3.12-beta.5': '1.3.11.5', '1.3.12-beta.4': '1.3.11.4', '1.3.12-beta.3': '1.3.11.3', '1.3.12-beta.2': '1.3.11.2', '1.3.12-beta.1': '1.3.11.1', '1.3.10-beta.2': '1.3.9.2', '1.3.10-beta.1': '1.3.9.1', '1.3.7-beta.2': '1.3.7.1', '1.3.7-beta.3': '1.3.7.2', '1.3.7-beta.4': '1.3.7.3', '1.3.7-beta.5': '1.3.7.4', '1.3.7-beta.6': '1.3.7.5', '1.3.7-beta.7': '1.3.7.6', '1.3.7-beta.8': '1.3.7.7', '1.3.7-beta.9': '1.3.7.8', '1.3.7-beta.10': '1.3.7.9'}.get(str(value).removeprefix('v'), value)
@@ -115,7 +115,7 @@ class ErrorLogs:
             diagnostic = (''.join(traceback.format_exception(type(error), error, error.__traceback__))
                           if error is not None else str(detail or '未知错误'))
             text = '\n'.join([
-                '拾光工坊 2.0 · 学生时代模组编辑器 · 错误日志', '软件版本：' + APP_VERSION,
+                '拾光工坊 2.1 · 学生时代模组编辑器 · 错误日志', '软件版本：' + APP_VERSION,
                 '时间（UTC）：' + now.isoformat(), '系统：' + platform.platform(),
                 'Python：' + platform.python_version(), '操作：' + str(operation), '',
                 '错误详情 / 堆栈：', diagnostic,

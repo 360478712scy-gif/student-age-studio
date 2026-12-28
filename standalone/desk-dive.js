@@ -13,7 +13,7 @@ const SENSE = [
   ['mind', '记忆', I(P('M11 4H21L27 10V22L21 28H11L5 22V10ZM11 4 12.6 9H19.4L21 4M27 10 22.4 12.4V19.6L27 22M21 28 19.4 23H12.6L11 28M5 22 9.6 19.6V12.4L5 10'))],
   ['voice', '语言', I(P('M4.5 6H27.5V21.5H15.5L9 27V21.5H4.5ZM10 11.5H22M10 16H18'))],
 ];
-const html = () => `<div class="dv"><div class="dv-c"><i></i><b></b></div><h1>拾光工坊<em>2.0</em></h1><ol>${SENSE.map(([k, n, s]) => `<li data-s="${k}">${s}<b>${n}</b><em></em></li>`).join('')}</ol><div class="dv-s"><span class="dv-p"><i></i></span><p role="status">正在同步感官</p></div></div>`;
+const html = () => `<div class="dv"><div class="dv-c"><i></i><b></b></div><h1>拾光工坊<em>2.1</em></h1><ol>${SENSE.map(([k, n, s]) => `<li data-s="${k}">${s}<b>${n}</b><em></em></li>`).join('')}</ol><div class="dv-s"><span class="dv-p"><i></i></span><p role="status">正在同步感官</p></div></div>`;
 const calm = () => FX.calm();
 
 /* ── 声音 ── 五样感官各一声，冲过去一长声。软件窗口允许直接出声；在普通浏览器里打开时，没点过页面就保持安静 */

@@ -180,8 +180,8 @@ class Chinese(unittest.TestCase):
             user.MessageBoxW.side_effect = lambda *a: [watcher(code, 77, 0) for watcher in user.watcher for code in (3, 5)]
             user.SetDlgItemTextW.side_effect = lambda window, button, text: named.append((window, button, text))
             with mock.patch.object(ctypes, 'WinDLL', lambda name: user, create=True), mock.patch.object(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE, create=True):
-                host.notice('编辑器意外停止。', '拾光工坊 2.0')
-            user.MessageBoxW.assert_called_once_with(None, '编辑器意外停止。', '拾光工坊 2.0', 16)
+                host.notice('编辑器意外停止。', '拾光工坊 2.1')
+            user.MessageBoxW.assert_called_once_with(None, '编辑器意外停止。', '拾光工坊 2.1', 16)
             self.assertEqual(named, [] if fault else [(77, 1, '确定'), (77, 2, '确定')])
             self.assertEqual(user.UnhookWindowsHookEx.call_count, 0 if fault else 1)
         self.assertEqual(self.read('windows/main.py').count('MessageBoxW('), 1)  # nowhere else
@@ -193,6 +193,17 @@ class Chinese(unittest.TestCase):
         self.assertNotIn('Write-Error', raw.decode('utf-8-sig'))
         self.assertTrue(batch.isascii())
         self.assertEqual([line for line in batch.splitlines() if re.match(r'(?i)echo\b|pause\s*$', line)], [])
+
+    def test_the_name_carries_the_version_everywhere(self):
+        """“拾光工坊 2.1” stands in the shells, in the first picture and on the bar: none of them may stay behind when the version changes."""
+        version = re.search(r"^APP_VERSION = '(\d+\.\d+)\.", (ROOT / 'standalone/error_logs.py').read_text(encoding='utf-8'), re.M)[1]
+        files = [*(ROOT / 'standalone').glob('*.py'), *(ROOT / 'standalone').glob('*.js'), ROOT / 'standalone/index.html', ROOT / 'standalone/desk-guide-text.json', ROOT / 'README.md',
+                 *(ROOT / 'desktop').glob('*.*'), *(ROOT / 'desktop/windows').glob('*.*')]
+        found = {(p.name, n) for p in files if p.suffix in {'.py', '.js', '.html', '.json', '.md', '.swift', '.cs', '.txt', '.ps1'} for n in re.findall(r'拾光工坊(?: |<b>|<em>)(\d+\.\d+)', p.read_text(encoding='utf-8-sig'))}
+        self.assertGreater(len(found), 12)
+        self.assertEqual([f for f in sorted(found) if f[1] != version], [])
+        notes = ROOT / 'docs/releases' / ('v' + re.search(r"^APP_VERSION = '([^']+)'", (ROOT / 'standalone/error_logs.py').read_text(encoding='utf-8'), re.M)[1].replace('.', '') + '.md')
+        self.assertTrue(notes.is_file(), notes.name)  # the release takes its text from there
 
 
 if __name__ == '__main__':

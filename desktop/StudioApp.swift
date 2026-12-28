@@ -39,8 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = menu
         window = StudioWindow(contentRect: NSRect(x: 0,y: 0,width: 1440,height: 920), styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
-        let version = Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "2.0.0"
-        window.title = "拾光工坊 2.0 · 学生时代模组编辑器 · \(version)"; window.minSize = NSSize(width: 1000,height: 680); if let screen = NSScreen.main { window.setFrame(screen.visibleFrame, display: false) }; window.delegate = self
+        let version = Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "2.1.0"
+        window.title = "拾光工坊 2.1 · 学生时代模组编辑器 · \(version)"; window.minSize = NSSize(width: 1000,height: 680); if let screen = NSScreen.main { window.setFrame(screen.visibleFrame, display: false) }; window.delegate = self
         // 固定了日间或夜间时按设置来，否则跟随系统；网页打开后由网页告知当前主题
         let settings = userData.appendingPathComponent("display-settings.json")
         let saved = ((try? Data(contentsOf: settings)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String:Any])?["theme"] as? String
@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         window.contentView!.addSubview(web); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         let sourceRoot = ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"]
         let resourceRoot = sourceRoot.map { URL(fileURLWithPath:$0) } ?? Bundle.main.resourceURL!
-        if sourceRoot != nil { window.title = "拾光工坊 2.0 · 源码预览（未打包）" }
+        if sourceRoot != nil { window.title = "拾光工坊 2.1 · 源码预览（未打包）" }
         iconRoot = resourceRoot.appendingPathComponent("standalone")
         let mode = ["night","day"].contains(saved ?? "") ? saved! : "auto"
         showTheme(mode: mode, day: mode == "day" || (mode == "auto" && systemIsLight))
@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         i{position:absolute;left:calc(50% - 106px);top:calc(var(--eye) - 106px);width:212px;height:212px;border-radius:50%;background:conic-gradient(var(--c) 0 34%,transparent 34% 50%,var(--c) 50% 62%,transparent 62%);-webkit-mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2.3px) calc(100% - .7px),transparent);animation:t 2.6s linear infinite}
         b{position:absolute;left:calc(50% - 74px);top:calc(var(--eye) - 74px);width:148px;height:148px;background:var(--m) center/contain no-repeat}h1{position:absolute;left:0;right:0;top:calc(var(--eye) + 126px);margin:0;padding-left:.32em;text-align:center;font-size:25px;line-height:1.4;font-weight:600;letter-spacing:.32em}em{margin-left:.2em;font-size:.7em;font-style:normal;letter-spacing:.06em;color:var(--c)}@keyframes t{to{rotate:360deg}}
         @media(max-height:760px){:root{--eye:38%}i,b{scale:.86}h1{top:calc(var(--eye) + 108px);font-size:22px}}
-        @media(prefers-color-scheme:light){:root{--c:#f39a1f;--m:\(mark("mark-day.svg"))}body{color:#24323a;background:radial-gradient(circle at 50% var(--eye),#fff 14vh,#cfe2f1 112vh)}em{color:#a8570a}}</style><i></i><b></b><h1>拾光工坊<em>2.0</em></h1>
+        @media(prefers-color-scheme:light){:root{--c:#f39a1f;--m:\(mark("mark-day.svg"))}body{color:#24323a;background:radial-gradient(circle at 50% var(--eye),#fff 14vh,#cfe2f1 112vh)}em{color:#a8570a}}</style><i></i><b></b><h1>拾光工坊<em>2.1</em></h1>
         """, baseURL: nil)
         startServer(resourceRoot: resourceRoot, sourceRoot: sourceRoot)
     }
@@ -135,7 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             if url == page { return }                                    // 地址与令牌都没有变，界面接着使用
             page = url; allowedOrigin = "\(url.scheme!)://\(url.host!):\(url.port!)"; web.load(URLRequest(url:url))
             // 在线更新与版本回退之后，标题显示实际运行的版本
-            if let running = json["version"] as? String, ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"] == nil { window.title = (running.hasPrefix("1.") ? "拾光工坊 · " : "拾光工坊 2.0 · ") + "学生时代模组编辑器 · \(running)" }
+            if let running = json["version"] as? String, ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"] == nil { window.title = (running.hasPrefix("1.") ? "拾光工坊 · " : "拾光工坊 2.1 · ") + "学生时代模组编辑器 · \(running)" }
         } else if page == nil && (attempts > 800 || server?.isRunning == false) { serviceFailed() }
     }
     /// 编辑服务没有启动：说明原因与错误日志的位置。系统的报错与服务停止前的输出写进日志，不显示
@@ -159,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     @discardableResult func record(_ original: String, _ operation: String) -> String? {
         let clock = DateFormatter(); clock.locale = Locale(identifier: "en_US_POSIX"); clock.timeZone = TimeZone(identifier: "UTC"); clock.dateFormat = "yyyyMMdd'T'HHmmssSSSSSS'Z'"
         let file = logFolder.appendingPathComponent("error-\(clock.string(from: Date()))-\(UUID().uuidString.lowercased().suffix(12)).log")
-        let head = "拾光工坊 2.0 · 学生时代模组编辑器 · 错误日志\n软件版本：\(Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "源码")\n系统：macOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n操作：\(operation)\n\n错误详情 / 堆栈：\n"
+        let head = "拾光工坊 2.1 · 学生时代模组编辑器 · 错误日志\n软件版本：\(Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "源码")\n系统：macOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n操作：\(operation)\n\n错误详情 / 堆栈：\n"
         let text = head + (page?.fragment.map { original.replacingOccurrences(of: $0, with: "[已隐藏]") } ?? original)
         do { try FileManager.default.createDirectory(at: logFolder, withIntermediateDirectories: true); try text.write(to: file, atomically: true, encoding: .utf8); return file.path } catch { return nil }
     }

@@ -77,7 +77,7 @@ def explain_empty_window():
                 name = logs.write(detail=detail, operation='创建编辑器窗口')
                 notice(('另一个拾光工坊窗口仍在运行，且版本或缓存设置不同，无法同时显示。请关闭该窗口后重新打开。' if '8007139f' in detail.lower()  # ERROR_INVALID_STATE
                     else 'WebView2 未能启动，编辑器无法显示。请重新打开；仍无法显示时，修复或重新安装 WebView2 Runtime。')
-                    +'\n\n详细日志：\n'+(str(logs.root / name) if name else '错误日志无法写入：' + str(logs.root)), '拾光工坊 2.0 · 启动诊断')
+                    +'\n\n详细日志：\n'+(str(logs.root / name) if name else '错误日志无法写入：' + str(logs.root)), '拾光工坊 2.1 · 启动诊断')
                 self.form.Close()
             except Exception: pass
         edgechromium.EdgeChrome.on_webview_ready = answered
@@ -211,7 +211,7 @@ def main():
             return result[0] if result else None
     from error_logs import APP_VERSION, display_version
     theme=starting_theme(host.display_path)
-    window=webview.create_window(('拾光工坊 · ' if display_version(APP_VERSION).startswith('1.') else '拾光工坊 2.0 · ')+'学生时代模组编辑器 · '+display_version(APP_VERSION),host.origin+'/#'+host.token,js_api=Bridge(),width=1440,height=920,min_size=(1040,700),background_color='#f1f7fc' if theme=='day' else '#060b10',text_select=True,maximized=True)
+    window=webview.create_window(('拾光工坊 · ' if display_version(APP_VERSION).startswith('1.') else '拾光工坊 2.1 · ')+'学生时代模组编辑器 · '+display_version(APP_VERSION),host.origin+'/#'+host.token,js_api=Bridge(),width=1440,height=920,min_size=(1040,700),background_color='#f1f7fc' if theme=='day' else '#060b10',text_select=True,maximized=True)
     def restart_update():
         host.update_restart_requested=True;close_state['approved']=True;window.destroy()
     host.request_update_restart=restart_update
@@ -279,9 +279,9 @@ if __name__=='__main__':
                     report_path = write_report(report, Path(directory) / 'report.json')
                     subprocess.run([str(launcher), '--startup-error', str(report_path)], check=False)
                 raise SystemExit(43)
-            notice(report['summary']+'\n\n详细日志：\n'+diagnostic,'拾光工坊 2.0 · 启动诊断')
+            notice(report['summary']+'\n\n详细日志：\n'+diagnostic,'拾光工坊 2.1 · 启动诊断')
         elif not WORKER:
             from startup_diagnostics import cause
             why = cause(error)
-            notice('编辑器意外停止'+('：'+why if why else '')+'。未保存的修改保留在草稿中，重新打开后恢复。\n\n详细日志：\n'+diagnostic,'拾光工坊 2.0')
+            notice('编辑器意外停止'+('：'+why if why else '')+'。未保存的修改保留在草稿中，重新打开后恢复。\n\n详细日志：\n'+diagnostic,'拾光工坊 2.1')
         raise

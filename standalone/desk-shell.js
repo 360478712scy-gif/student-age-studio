@@ -49,7 +49,7 @@ const act = (name, icon, tip, on) => `<button class="desk-act" data-nav="${name}
 const mine = p => p && window.STUDIO_PROJECTS?.().find(x => !x.readOnly && x.packageId && x.packageId === p.packageId);
 function paintBar() {
   const s = now, p = s.project, own = s.readOnly && mine(p);
-  morph(bar, `<button class="desk-brand" data-go="home" aria-label="返回总览">${LOGO}<span>拾光工坊<b>2.0</b></span></button>
+  morph(bar, `<button class="desk-brand" data-go="home" aria-label="返回总览">${LOGO}<span>拾光工坊<b>2.1</b></span></button>
 <button class="desk-mod" data-do="mods" aria-haspopup="dialog" ${s.busy && !p ? 'disabled' : ''}><span class="desk-mod-name">${p ? esc(p.name) : '选择模组'}</span>${s.readOnly && p ? '<span class="tag">只读</span>' : ''}${s.original ? '<span class="tag hot">原版修改</span>' : ''}${s.plugins ? '<span class="tag hot">插件</span>' : ''}${ico('down')}</button>${!s.readOnly || !p ? '' : own ? `<button class="desk-fork" data-key="fork" data-own="${own.id}" data-tip="当前打开的是订阅版本，仅供查看。本地有同一模组，可直接编辑">打开本地版本</button>` : '<button class="desk-fork" data-key="fork" data-nav="copy" data-tip="订阅模组仅供查看。创建副本后可编辑，原模组保持不变">创建副本</button>'}
 <span class="desk-steps">${act('back', 'left', '后退 ' + key('Alt+') + '←', s.canBack)}${act('forward', 'right', '前进 ' + key('Alt+') + '→', s.canForward)}</span>
 <label class="desk-find" data-key="find">${ico('search')}<input id="desk-q" type="search" role="combobox" placeholder="搜索页面与内容" aria-label="搜索页面与内容" aria-controls="desk-drop" autocomplete="off" spellcheck="false" ${p ? '' : 'disabled'}><kbd>${key('Ctrl+')}K</kbd></label>
