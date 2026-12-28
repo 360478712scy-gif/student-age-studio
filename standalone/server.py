@@ -19,6 +19,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -5146,7 +5147,20 @@ def keep_compiled(folder):
         time.sleep(.05)
 
 
+def just_updated():
+    """The first start of a version that has just been put in place, up to the moment its window is there."""
+    identifier = os.environ.get('STUDIO_ACTIVE_UPDATE')
+    if not identifier: return False
+    from update_bootstrap import read_state
+    state = read_state()
+    return state.get('active') == identifier and bool(state.get('pending'))
+
+
 def create_server(args):
+    if just_updated():
+        # The Mac client 2.0.0 takes its own restart for a crash and leaves the pages of the old version open, for good.
+        # It loads them anew when the address is another one, and a new port is what makes it another page.
+        os.environ.pop('STUDIO_SESSION_TOKEN', None); args.port = 0
     locations = None if any((args.game, args.mods, args.workshop)) else GameLocations(path=getattr(args, 'qa_location_settings', None))
     active = locations.active if locations else None
     fallback = settings_path().parent / "Unconfigured"

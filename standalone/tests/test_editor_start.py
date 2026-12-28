@@ -327,11 +327,12 @@ class Start(unittest.TestCase):
         host.server_close()
         self.assertEqual(stopped, [True])
 
-    def test_the_command_the_app_runs_answers_and_keeps_the_token_to_the_author(self):
-        self.mod(self.mods / 'A', '甲')
+    def run_as_the_app_does(self, port=0, **env):
+        """The service in a process of its own, leading its group as every child of the Mac window does."""
         ready = self.root / 'ready.json'
-        command = [sys.executable, '-B', str(WEB / 'server.py'), '--mods', str(self.mods), '--workshop', str(self.root / 'Workshop'), '--game', str(self.root / 'Game'), '--ready-file', str(ready)]
-        process = subprocess.Popen(command, env={**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None, sys.path))}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ready.unlink(missing_ok=True)
+        command = [sys.executable, '-B', str(WEB / 'server.py'), '--mods', str(self.mods), '--workshop', str(self.root / 'Workshop'), '--game', str(self.root / 'Game'), '--ready-file', str(ready), '--port', str(port)]
+        process = subprocess.Popen(command, env={**os.environ, 'PYTHONPATH': os.pathsep.join(filter(None, sys.path)), **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.addCleanup(process.wait, 20)
         self.addCleanup(process.kill)
         end = time.monotonic() + 40
@@ -340,10 +341,33 @@ class Start(unittest.TestCase):
         self.assertTrue(ready.exists(), 'the server ended before it was ready')
         told = json.loads(ready.read_text(encoding='utf-8'))
         self.host = SimpleNamespace(server_port=told['port'], token=told['url'].partition('#')[2])
-        self.assertEqual(self.boots(), ['甲'])
         self.assertEqual(told['pid'], process.pid)
         if os.name != 'nt':
             self.assertEqual(ready.stat().st_mode & 0o777, 0o600)
+        return process
+
+    def test_the_command_the_app_runs_answers_and_keeps_the_token_to_the_author(self):
+        self.mod(self.mods / 'A', '甲')
+        self.run_as_the_app_does()
+        self.assertEqual(self.boots(), ['甲'])
+
+    def test_a_restart_shows_the_pages_of_the_version_that_runs(self):
+        """After a crash the open window goes on at its old address. The first start of a new version takes another one: the client 2.0.0 for Mac would go on
+        with the old pages there, too. And a version that is left says so with its exit code, by which every client loads the pages again."""
+        state = self.user / 'Updates/active.json'
+        env = {'STUDIO_UPDATE_MANAGED': '1', 'STUDIO_ACTIVE_UPDATE': 'v9', 'STUDIO_SESSION_TOKEN': 'the-old-one'}
+        self.put('Updates/active.json', {'active': 'v9', 'pending': True, 'attempted': True})
+        new = self.run_as_the_app_does(**env)
+        self.assertNotEqual(self.host.token, 'the-old-one')
+        self.ask('/api/updates/healthy', {})  # what the window says once it is there
+        self.assertFalse(json.loads(state.read_text(encoding='utf-8')).get('pending'))
+        port = self.host.server_port
+        self.ask('/api/updates/rollback', {})
+        self.assertEqual(new.wait(20), 42)
+        self.assertEqual([f.name for f in (self.user / 'ErrorLogs').glob('*')], [])  # leaving is no fault
+        self.put('Updates/active.json', {'active': 'v9'})
+        self.run_as_the_app_does(port, **env)
+        self.assertEqual((self.host.token, self.host.server_port), ('the-old-one', port))
 
     # ── finding and choosing the game ──
     def test_every_game_remembers_its_own_folders(self):
