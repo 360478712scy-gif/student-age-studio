@@ -239,6 +239,7 @@ class Borders:
         for name in sorted(self.people, key=len, reverse=True):
             said = said.replace(name, '　') if len(name) > 1 and ends & set(name) else said
         self.said, self.counts, self.alone, self.measured, self.longer = said, {}, {}, {}, {w: [n for n in self.people if w in n and not n.endswith(w) and len(n) < 4] for w in old if len(w) > 1}  # 林晚晴 is somebody else than 林晚, 程良妈妈 is called after 程良
+        self.whole = set()  # those that are a line of their own from the first letter to the full stop
 
     def count(self, text):
         if not self.counts and self.said:  # every letter and every pair at once: a name may stand on thousands of lines
@@ -265,6 +266,8 @@ class Borders:
     def other(self, text, start, end):
         """The word that stands there instead of the one that was looked for, or nothing."""
         word, before, behind = text[start:end], text[max(0, start - 1):start], text[end:end + 2]
+        if word in self.whole and LETTER.match(before):  # “好。” is a line, and not the end of “我写不好。”
+            return re.split('[，。！？；：、…]', text[:start])[-1] + word
         name = next((n for n in self.longer.get(word, ()) for at in [text.find(n, max(0, start - len(n)), end + len(n))] if at >= 0 and at <= start and end <= at + len(n)), None)
         if name or len(word) < 2 or not self.said:
             return name
@@ -511,6 +514,7 @@ def replace(author, mod, change=None, keep=(), storyline=None, events=None, appl
     fits, limited = _range(author, pid, doc, rows, place, storyline, events, records, since)
     hits = [(t, k, path, text) for t, k, path, text in words(rows) if any(w in text for w in change)] if change else []
     found, borders = [h for h in hits if fits(h[0], h[1]) is True], Borders(author, pid, change)
+    borders.whole = {text for *_, text in found if text in change and text[-1] in '。！？…—”'}
     changed, listed, left, odd = {}, [], [], []
     for table, key, path, text in found:
         new, spared, put = _swap(text, change, keep, borders)

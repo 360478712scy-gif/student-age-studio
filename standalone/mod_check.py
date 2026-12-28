@@ -943,6 +943,7 @@ def _demands(ctx, found):
 def _coming(ctx, found):
     """Events that are complete and never come: without a chance, without a turn, without anything that starts them, or
     shut out by another one that opens the same round."""
+    import craft
     from studio_logic import span_text, when
     events, began, opening, still = ctx.rows('EvtCfg'), ctx.brought(), [], []
     for key, row in events.items():
@@ -962,6 +963,8 @@ def _coming(ctx, found):
             still.append((key, '没有触发条件，也没有其他内容引出，不会播放。' if not started else '由其他剧情引出时仍需要触发条件，没有条件时不会播放。', 'no_condition'))
         if row.get('effect') and _ids(row.get('talkId')) and kind not in NO_LINES:
             found('warn', 'EvtCfg', key, '事件效果在含有对话时不会执行，应写在对话或选项的效果中。', kind='event_effect')
+        if kind == WHEN['节日回合'][0] and not started and key not in ctx.store.catalog_rows('EvtCfg') and (taken := craft.festival(row, {int(k): r for k, r in events.items() if k.isdigit()})):
+            found('bad' if taken[0] > 2 else 'warn', 'EvtCfg', key, taken[1] + '。', fix=f'update_event {{"event": {key}, "when": "必选事件按钮"}}。')
         if kind == 0 and not started and row.get('condition'):
             opening.append((key, row.get('weight') or 0, when(row['condition'])[0]))
     led = ctx.led([k for k, _, _ in still]) if still else {}

@@ -481,6 +481,7 @@ def play(author, mod, event_id, picks=None, gender=None):
     girl = gender in ('女', 'female', 2) if gender else only == 2
     own = lambda found: (found[1] if girl and len(found) > 1 else found[0]) if found else None
     say = lambda rows: '、'.join(logic().say('condition', c, name) for c in rows)
+    choose, picks = (picks, None) if callable(picks) else (None, picks)  # (line, its options, those that can be chosen) → which one, for whoever goes every way by himself
     at, scene, shown, notes, seen_ = own(ids(row.get('talkId'))), Scene(), [], [], set()
     others, entry, chain, count = {}, None, author._chain(doc, event), {}
     tale = tale_of(author, doc, 2 if girl else 1)
@@ -556,7 +557,9 @@ def play(author, mod, event_id, picks=None, gender=None):
             shut = [w for n, w in enumerate(words) if n not in open_]
             if shut:
                 entry['locked'] = shut
-            if picks:
+            if choose and open_:
+                found = choose(at, offered, open_)
+            elif picks:
                 pick = picks.pop(0)
                 found = int(pick) if is_number(pick) and 0 <= int(pick) < len(offered) else next((n for n, w in enumerate(words) if str(pick) == w), next((n for n, w in enumerate(words) if str(pick) in w), None))
                 if found is None:
@@ -658,9 +661,9 @@ def _line(author, doc, pid, name, at, talk, scene, was, notes):
             notes.append(f'对话 {at}：{author._person_name(doc, person)}不在通话中，说话时画面上看不到人物。')
         elif there and not there['side'] and there['lands'] == 3 and person not in was.people and scene.cg is None:
             notes.append(f'对话 {at}：{author._person_name(doc, person)}没有登场就说话，立绘会直接出现在画面正中。请用 cast 写明位置。')
-    if was.call and scene.call == was.call and scene.bg != was.bg:
-        notes.append(f'对话 {at} 在通话中换了背景，之后只显示通话双方。请先在上一句写 screen="挂电话"。')
     code = int((talk.get('screenEffect') or [0])[0])
+    if was.call and scene.call == was.call and scene.bg != was.bg and code != 4007:  # begun once more on the new picture
+        notes.append(f'对话 {at} 在通话中换了背景，之后只显示通话双方。请先在上一句写 screen="挂电话"。')
     if code == 4007 and not scene.people.get(scene.call['holder'] if scene.call else 0):
         notes.append(f'对话 {at} 开始通话时，接电话的人不在场上，游戏会报错。请让主角先登场。')
     if code == 4008 and not was.call or code == 4017 and was.cg is None:

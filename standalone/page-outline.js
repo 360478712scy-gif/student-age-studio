@@ -69,6 +69,8 @@ const chapter = (row, v) => arr(row.events).find(e => e.key === String(v)) || ar
 const optionOf = (row, v) => { const [key, ...rest] = String(v && typeof v === 'object' ? '' : v).split('.'), e = rest.length ? arr(row.events).find(x => x.key === key) : null; return e ? { e, c: arr(e.choices).find((c, i) => (c.key || String(i + 1)) === rest.join('.')) } : null; };
 const before = (row, e) => [...listed(e.after).map(v => chapter(row, v)), ...listed(e.after_option).map(v => optionOf(row, v)?.e), ...arr(row.events).filter(x => listed(x.then).some(v => chapter(row, v) === e))].filter(x => x && x !== e);
 /* 已经写成的事件；改动原版的章以原版编号为准 */
+/* 事件只是新建好，还没有一句话 */
+const blank = (P, e) => !eventOf(P.s, e) || !e.original && D.plot.count(eventOf(P.s, e)) === 0;
 const eventOf = (S, e) => { const id = e.original ? seek(S, 'EvtCfg', e.original)?.id : num(e.link), doc = window.STUDIO_STORY?.window?.() && window.STUDIO_DOC?.S?.doc; return id && (doc ? doc.events?.[id] : S.own.EvtCfg?.has(String(id))) ? id : 0; };
 const freshKey = (row, base = 'c') => { let n = arr(row.events).length + 1; const taken = new Set(arr(row.events).map(e => e.key)); while (taken.has(base + n)) n++; return base + n; };
 /* 与 studio_outline.changes 相同：两份大纲相差哪些章、哪些项。对应哪个事件、写到哪里不算内容 */
@@ -247,6 +249,7 @@ function append(P, items) {
 const taking = n => { const v = text(n.value); if (!v) return false; n.value = ''; return v; };
 
 /* ── 与其他部分 ── */
+const byAI = (row, e) => `按大纲《${row.title}》编写第 ${row.events.indexOf(e) + 1} 章“${e.title || '未命名'}”。`;
 const helper = async words => { await D.need('ai'); return window.DeskAI.ask(words); };
 /* 确认：以眼前这一版为准，写入磁盘后，正在对话中等待的助手随即继续 */
 async function agree(store, id) {
@@ -283,13 +286,13 @@ const acts = {
   'ol-goto'(P, b) { goto(P, b.dataset.k); }, 'ol-event': (P, b) => D.plot.stage(b.dataset.id),
   'ol-more'(P, b) { P.ui.more = spot(P, b.dataset.k); P.draw(); }, 'ol-push': (P, b) => push(P, b.dataset.k), 'ol-pull': (P, b) => pull(P, b.dataset.k),
   async 'ol-menu'(P, b) {
-    const k = b.dataset.k, row = rowOf(P), i = row.events.findIndex(e => e.key === k), e = row.events[i], id = eventOf(P.s, e); await menu(b, [...(id ? [{ label: '编写对话', icon: 'edit', run: () => D.plot.stage(id) }, { label: '事件设置', icon: 'gear', run: () => window.STUDIO_NAV.openPage('story', () => window.STUDIO_WORKSHOP_NAV.select?.('EvtCfg', String(id))) }, e.original ? null : { label: '解除关联', icon: 'x', note: '事件与章节均保留', run: () => D.plot.unlink(P.id, k) }, '-'] : e.original ? [] : [{ label: '关联已有事件', icon: 'link', run: () => tieEvent(P, k) }, '-']),
+    const k = b.dataset.k, row = rowOf(P), i = row.events.findIndex(e => e.key === k), e = row.events[i], id = eventOf(P.s, e); await menu(b, [...(id ? [{ label: '编写对话', icon: 'edit', run: () => D.plot.stage(id) }, { label: '事件设置', icon: 'gear', run: () => window.STUDIO_NAV.openPage('story', () => window.STUDIO_WORKSHOP_NAV.select?.('EvtCfg', String(id))) }, blank(P, e) ? { label: '由 AI 助手编写', icon: 'spark', run: () => helper(byAI(row, e)) } : null, e.original ? null : { label: '解除关联', icon: 'x', note: '事件与章节均保留', run: () => D.plot.unlink(P.id, k) }, '-'] : e.original ? [] : [{ label: '关联已有事件', icon: 'link', run: () => tieEvent(P, k) }, '-']),
       { label: '上移', icon: 'up', disabled: !i, run: () => reorder(P, i, i - 1) }, { label: '下移', icon: 'down', disabled: i === row.events.length - 1, run: () => reorder(P, i, i + 1) }, { label: '复制章节', icon: 'copy', run: () => { const key = put(P, '复制章节', (list, r) => { const { link, marks, ...copy } = structuredClone(e); copy.key = freshKey(r); copy.title = (e.title || '未命名') + '（副本）'; list.splice(i + 1, 0, copy); return copy.key; }); goto(P, key); } }, '-',
       { label: '删除章节', icon: 'trash', danger: true, run: () => { put(P, '删除章节', list => { list.splice(i, 1); for (const x of list) { if (listed(x.after).some(v => String(v) === k)) { const rest = [...listed(x.after).filter(v => String(v) !== k), ...listed(e.after)]; if (rest.length) x.after = rest.length === 1 ? rest[0] : [...new Set(rest)]; else delete x.after; } for (const f of ['after_option', 'then', 'not_after']) if (x[f] !== undefined) { const rest = listed(x[f]).filter(v => String(v) !== k && String(v).split('.')[0] !== k); if (rest.length) x[f] = rest.length === 1 ? rest[0] : rest; else delete x[f]; } for (const c of arr(x.choices)) if (c.to === k) delete c.to; } }); toast('已删除章节，可撤销。'); } }]);
   },
   async 'ol-do'(P, b) {
-    const row = rowOf(P), e = row.events.find(x => x.key === b.dataset.k), n = row.events.indexOf(e) + 1, rest = row.events.filter(x => !eventOf(P.s, x));
-    await menu(b, [{ label: '手动编写', icon: 'edit', note: e.original ? '原版事件加入模组，打开剧本' : '新建事件，打开剧本', run: () => make(P, e.key) }, { label: '由 AI 助手编写', icon: 'spark', run: () => helper(`按大纲《${row.title}》编写第 ${n} 章“${e.title || '未命名'}”。`) }, ...(rest.length > 1 ? ['-', { label: `为未编写的 ${rest.length} 章新建事件`, icon: 'steps', run: () => make(P) }] : [])]);
+    const row = rowOf(P), e = row.events.find(x => x.key === b.dataset.k), rest = row.events.filter(x => !eventOf(P.s, x));
+    await menu(b, [{ label: '手动编写', icon: 'edit', note: e.original ? '原版事件加入模组，打开剧本' : '新建事件，打开剧本', run: () => make(P, e.key) }, { label: '由 AI 助手编写', icon: 'spark', run: () => helper(byAI(row, e)) }, ...(rest.length > 1 ? ['-', { label: `为未编写的 ${rest.length} 章新建事件`, icon: 'steps', run: () => make(P) }] : [])]);
   },
   'ol-write': P => helper(`按大纲《${rowOf(P).title}》编写尚未写成的章节。`), 'ol-draft': () => helper('设计一条剧情线，先给出思路：'),
   async 'ol-agree'(P) { D.commit(); if (await agree(P.s, P.id)) { P.draw(); toast('大纲已确认，后续编写以此为准。'); await window.DeskAI?.agreed?.(P.id, 'only'); } },
@@ -349,7 +352,7 @@ D.page('outline', {
     make: P => { const id = Math.max(0, ...Object.keys(P.s.local(T)).map(Number)) + 1; return { id, title: '新大纲', state: DRAFT, order: id, premise: '', tone: '', people: [], rules: [], events: [] }; }, copyId: P => Math.max(0, ...Object.keys(P.s.local(T)).map(Number)) + 1,
     copied(P, id) { const row = structuredClone(P.s.get(T, id)); P.s.now = { ...P.s.now, [T]: { ...P.s.now[T], [id]: { ...row, title: row.title + '（副本）', state: DRAFT, order: num(id), next: undefined, events: row.events.map(({ link, marks, ...e }) => e) } } }; } },
   mineOnly: true, sideName: '整体',
-  head: (P, r, F) => `<input class="b-name" data-set="${esc(F.at('title'))}" data-kind="text" value="${esc(r.title)}" placeholder="输入大纲名称" aria-label="大纲名称" ${F.ro ? 'disabled' : ''}>${r.state === AGREED ? `<button type="button" class="tag ok" data-do="ol-state" ${F.ro ? 'disabled' : ''}>${ico('check')}已确认</button>${F.ro || !arr(r.events).some(e => !eventOf(P.s, e)) ? '' : `<button type="button" data-do="ol-write">${ico('spark')}由 AI 编写其余章节</button>`}` : F.ro || !r.helped ? '' : `<button type="button" data-do="ol-agree" data-tip="由助手编写时以确认后的大纲为准，助手对大纲的修改须经采用才会生效" ${arr(r.events).length ? '' : 'disabled'}>${ico('check')}确认大纲</button>`}`,
+  head: (P, r, F) => `<input class="b-name" data-set="${esc(F.at('title'))}" data-kind="text" value="${esc(r.title)}" placeholder="输入大纲名称" aria-label="大纲名称" ${F.ro ? 'disabled' : ''}>${r.state === AGREED ? `<button type="button" class="tag ok" data-do="ol-state" ${F.ro ? 'disabled' : ''}>${ico('check')}已确认</button>${F.ro || !arr(r.events).some(e => blank(P, e)) ? '' : `<button type="button" data-do="ol-write">${ico('spark')}由 AI 编写其余章节</button>`}` : F.ro || !r.helped || r.next ? '' : `<button type="button" data-do="ol-agree" data-tip="由助手编写时以确认后的大纲为准，助手对大纲的修改须经采用才会生效" ${arr(r.events).length ? '' : 'disabled'}>${ico('check')}确认大纲</button>`}`,
   /* 确认只对助手有意义：助手没有参与的大纲收在菜单里 */
   menu: P => { const r = rowOf(P); return P.readOnly || !r || r.helped || r.state === AGREED ? [] : [{ label: '确认大纲', icon: 'check', note: '由 AI 助手编写时以此为准', disabled: !arr(r.events).length, run: () => acts['ol-agree'](P) }]; },
   edit: (P, r) => (r.next ? waiting(P, r) : '') + shown(P, r),

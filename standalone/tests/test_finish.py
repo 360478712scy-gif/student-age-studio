@@ -7,10 +7,14 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from test_chapter import FLAT
 from test_studio_tools import Tools
 import craft
 import studio_finish
+from studio_agent import AgentError
 import studio_mcp
+import studio_script
+import studio_stage
 
 CHAPTER = """【背景：202011】【气氛：低落难过／告别分离／4】
 放学以后，你和罗晓坐在教室里，谁也没有先走。
@@ -69,9 +73,74 @@ class Finish(Tools):
         faces = lambda n: [(a[0], a[2]) for a in self.roles(ids[n]) if a[1] == 3000]
         self.assertEqual((faces(3), faces(4), faces(7), faces(8)), ([(101, 4)], [], [(0, 6)], []))
 
-    def test_every_way_is_tried_and_counted_once(self):
-        script = CHAPTER.replace('主角：外面下雨，拿着。', '- 送她\n  主角：我送你。\n  - 撑伞\n    罗晓：伞歪了。\n  - 跑过去\n    罗晓：慢点！\n- 不送\n  主角：路上小心。')
-        self.assertIn('3 种走法都试播过', self.chapter(script)[2]['staged'], 'two questions, one of them behind an answer of the other')
+    def test_the_plan_of_the_writer_brings_on_whoever_never_speaks(self):
+        lines = studio_script.read(CHAPTER.replace('你想说点什么，', '梁超靠在门口，没有进来。你想说点什么，'))
+        lines[0]['there'] = ['罗晓', '梁超', '没有这个人']
+        made = studio_finish.create(self.handler.studio, self.project.id, [{'title': '罗晓主线', 'when': '社交时', 'who': '罗晓', 'time': '初一', 'lines': lines}])
+        ids = made['events'][0]['lineIds']
+        self.assertEqual([n for n, t in enumerate(ids) if any(a[0] == 3 and a[1] in craft.ENTER for a in self.roles(t))], [7], 'on the line that shows him')
+        self.assertNotIn('there', json.dumps(self.read('TalkCfg'), ensure_ascii=False))
+        self.assertFalse([t for t in self.chapter(CHAPTER.replace('你想说点什么，', '梁超靠在门口，没有进来。你想说点什么，'), title='二')[1] if any(a[0] == 3 for a in self.roles(t))], 'without a plan the narrator may only speak of him')
+
+    def test_what_was_taken_off_by_hand_does_not_come_back(self):
+        event, ids, _ = self.chapter()
+        self.ask('edit_line', talk_id=ids[9], exit='无', actions='无')
+        self.assertFalse([a for a in self.roles(ids[9]) if a[1] in craft.LEAVE])
+        self.ask('suggest_staging', event=event, feelings={str(ids[1]): '担心'}, apply=True)
+        self.assertEqual([a for a in self.roles(ids[9]) if a[1] != 3000], [], 'she stays, as she was told to')
+        other = self.another()  # somebody else knows nothing of it
+        self.call('suggest_staging', {'event': event, 'apply': True}, other); self.assertTrue([a for a in self.roles(ids[9]) if a[1] in craft.LEAVE])
+
+    def test_where_ways_meet_everybody_sees_the_same(self):
+        """What a line gets was settled on the first way that reaches it. After another answer she said it with the face she had before, whoever was sent off stood there still,
+        and somebody who had come on one of the ways only spoke in the middle of the picture."""
+        asks = '【背景：202011】\n你和罗晓坐在教室里，谁也没有先走。\n罗晓：周六去看电影吗？\n- 去\n  主角：去！\n  罗晓（高兴）：说好了。\n- 叫上梁超\n  主角：梁超，过来一下！\n  梁超：来了来了。\n  罗晓（难过）：……哦。\n' + \
+               '罗晓（高兴）：那我把票根留给你！\n主角：好。\n【退场：罗晓，梁超】\n铃响了，走廊上全是人。\n你一个人留在教室里擦黑板。\n主角：周六……穿什么好。'
+        event, shown = self.chapter(asks)[0], lambda *way: {line['text']: line['onStage'] for line in self.ask('play_event', event=event, choices=[*way])['lines']}
+        for pick in (0, 1):
+            self.assertIn('高兴', shown(pick)['那我把票根留给你！']['罗晓']); self.assertEqual([*shown(pick)['你一个人留在教室里擦黑板。']], ['白雨'])
+        event = self.chapter('【背景：202011】\n你和罗晓坐在教室里，谁也没有先走。\n罗晓：下雨了。\n【条件：智力达到 30】\n  罗晓：你听，有人来了。\n  梁超：是我。\n【表情：罗晓 高兴】梁超：伞给你们！\n罗晓：你自己呢？\n梁超：我跑回去。\n主角：别跑，地上滑。', title='二')[0]
+        self.assertNotEqual([*shown()], [*shown('失败')], 'two ways')
+        for way in ((), ('失败',)):
+            self.assertIn('梁超', shown(*way)['伞给你们！']); self.assertNotIn('未写登场', json.dumps(shown(*way), ensure_ascii=False))
+
+    def test_what_the_script_says_stays(self):
+        """An exit was dropped when the same person speaks again within two lines, though the script brings her back, and in a short chapter with many faces those of the writer went."""
+        _, ids, _ = self.chapter('【背景：202011】\n罗晓趴在桌上转笔，看见你就坐直了。\n罗晓（高兴）：我去买水，你等着。\n主角：快去快回。\n【退场：罗晓】\n罗晓抓起钱包跑了出去。\n教室里一下子安静了，只剩下风扇在转。\n【登场：罗晓 左】\n罗晓（担心）：……我忘了带钱。\n主角：钱包不是在你手里吗？\n罗晓：空的。\n主角：哈哈哈。\n罗晓：别笑了！')
+        moves = lambda n: {a[1] for a in self.roles(ids[n]) if a[0] == 101}
+        self.assertTrue(moves(3) & {*craft.LEAVE}); self.assertTrue(moves(5) & {*craft.ENTER})
+        faces = [a[2] for t in ids for a in self.roles(t) if a[:2] == (101, 3000)]
+        self.assertEqual([n for n in faces if n], [1, 12], 'glad and worried, as it says there')
+
+    def test_every_option_is_tried_however_the_questions_stand(self):
+        """One answer was dealt out for every question of the event, in the order of the lines: a question that only some of them meet, or a single button in front of one, and the
+        rehearsal of a sound chapter failed."""
+        for title, script in (('一', '- 送她\n  主角：我送你。\n  - 撑伞\n    罗晓：伞歪了。\n  - 跑过去\n    罗晓：慢点！\n  - 等雨停\n    罗晓：好。\n- 不送 【结束】\n  主角：路上小心。'), ('二', '- 打开信\n  信封里只有一张票。\n主角：去看吗？\n- 去\n  罗晓：说好了。\n- 不去\n  罗晓：哦。')):
+            seen, play = [], studio_stage.play
+            with mock.patch('studio_stage.play', side_effect=lambda *a, **k: seen.append(play(*a, **k)) or seen[-1]):
+                event, _, made = self.chapter(CHAPTER.replace('主角：外面下雨，拿着。', script + '\n罗晓：明天呢？\n- 明天见\n  罗晓：好。\n- 再说\n  罗晓：嗯。'), title=title)
+            told = json.dumps(made, ensure_ascii=False)
+            self.assertIn('每个选项都试播过', made['staged']); self.assertNotIn('没有用到', told); self.assertNotIn('没有编排完', told)
+            offered = {o for t in self.read('TalkCfg').values() if t['id'] // 1000 == event for o in t['option'] if o != 1}
+            self.assertEqual({line['choose'] for p in seen for line in p['lines'] if 'choose' in line}, {self.read('OptionCfg')[str(o)]['content'] for o in offered}); self.assertLessEqual(len(seen), 4)
+        never = self.chapter(CHAPTER.replace('主角：外面下雨，拿着。', '- 送她\n  主角：我送你。\n- 不送\n  主角：路上小心。\n- 回去 【条件：选过「三.送她」】\n  主角：走吧。'), title='三')[2]
+        self.assertIn('2 种走法都试播过', never['staged'], 'the third one can never be chosen, and nobody says that it has been')
+
+    def test_a_staging_reads_and_saves_the_mod_once(self):
+        """On a mod of 30,000 lines every reading and saving takes a second and more, and a chapter had three saves and a dozen readings."""
+        author, count = self.handler.studio, {'_load': 0, '_save': 0}
+        event, _, _ = self.chapter(state='草稿')
+        kind = type(author)
+        spies = [mock.patch.object(kind, name, autospec=True, side_effect=(lambda real, name: lambda *a, **k: (count.update({name: count[name] + 1}), real(*a, **k))[1])(getattr(kind, name), name)) for name in count]
+        with spies[0], spies[1]:
+            studio_finish.lay(author, self.project.id, event, [studio_finish.beat('低落难过／告别分离', self.read('EvtCfg')[str(event)]['talkId'][0])])
+            self.assertEqual(count, {'_load': 1, '_save': 1}); self.assertTrue(self.side('audio-cues.json')['bgm'])
+            made = self.ask('create_events', events=[{'title': f'罗晓主线{n}', 'when': '社交时', 'who': '罗晓', 'time': '初一', 'script': CHAPTER} for n in range(3)])
+            self.assertEqual(count['_save'], 1 + 2, 'three chapters are written once and staged once'); self.assertIn('3 个事件的站位', made['staged'])
+        self.assertFalse({'_load', '_draft', '_save', '_faults'} & set(vars(author)), 'and afterwards it works on the disk again')
+        with mock.patch.object(kind, '_save', side_effect=AgentError('模组刚被编辑器修改。')), mock.patch('studio_author.Author.create_events', return_value={'events': made['events']}):
+            lost = studio_finish.create(author, self.project.id, [{'title': 'x', 'lines': studio_script.read(CHAPTER)} for _ in range(3)])
+        self.assertEqual(([f[0]['problem'] for f in lost['left'].values()], 'staged' in lost), (['演出没有编排完：模组刚被编辑器修改。'] * 3, False), 'nothing of it was saved, and it says so')
 
     def test_short_events_drafts_and_events_staged_by_hand_stay_as_they_were_written(self):
         few = '\n'.join(CHAPTER.split('\n')[:7])
@@ -91,6 +160,17 @@ class Finish(Tools):
         self.assertEqual([self.talk(t) for t in ids if t != ids[4]], [before[t] for t in ids if t != ids[4]])
         self.assertEqual(self.talk(ids[4])['roles'], before[ids[4]]['roles'])
         self.assertTrue([a for t in more['lineIds'] for a in self.roles(t) if a[1] in craft.SORTS['动作']])
+
+    def test_lines_that_are_added_meet_the_stage_as_it_is(self):
+        """The old lines were played with everything the program would do to them, which it does not: a feeling went to the narration in front and was never written, an exit was
+        left out because she had gone there already."""
+        script = '【登场：罗晓 右，主角 左】' + '\n'.join(CHAPTER.split('\n')[:9]) + '\n罗晓低下头，不说话了。'
+        event, ids, _ = self.chapter(script, staging='manual')
+        more = self.ask('add_lines', event=event, after=ids[-1], script='罗晓（害羞）：其实我不想走。\n主角：那就别走。\n罗晓：嗯。')['lineIds']
+        self.assertIn((101, 3000, 4), self.roles(more[0])); self.assertEqual(self.roles(ids[-1]), [])
+        event, ids, _ = self.chapter(script.replace('罗晓低下头，不说话了。', '罗晓接过伞，转身跑出了教室。'), title='二', staging='manual')
+        more = self.ask('add_lines', event=event, after=ids[-1], script='【退场：罗晓】\n她的脚步声越来越远。\n你在座位上坐了很久。\n主角：……鹏城啊。')['lineIds']
+        self.assertTrue([a for a in self.roles(more[0]) if a[0] == 101 and a[1] in craft.LEAVE]); self.assertEqual([*self.ask('play_event', event=event)['lines'][-1]['onStage']], ['白雨'])
 
     def test_whatever_goes_wrong_while_staging_the_lines_are_saved_and_the_answer_says_so(self):
         with mock.patch('studio_craft.suggest', side_effect=RuntimeError('x')):
@@ -148,6 +228,13 @@ class Finish(Tools):
         self.ask('edit_line', **{k: v for k, v in found['lines'][0].items() if k != 'text'})
         self.assertEqual((self.codes(ids[1]), look()), ([(101, 1001)], []))
 
+    def test_a_flat_sentence_that_stands_there_twice_is_named_by_its_line(self):
+        """All of them are rewritten in one call that has them as keys: what two people say became the same new sentence in both places."""
+        twice = '他低下头，手指在桌面上划了一下。'
+        event, ids, _ = self.chapter('【背景：202011】' + FLAT.strip().replace('楼下有人拍球，一下，又一下。', twice))
+        fix = next(p['fix'] for p in self.ask('review_event', event=event)['problems'] if p['where'].endswith('的文字'))
+        self.assertIn(f'edit_line {{"talk_id": {ids[5]}, "text": "……"}}', fix); self.assertNotIn(twice, fix[fix.index('batch_edit {'):]); self.assertEqual(self.talk(ids[5])['content'], twice)
+
     def test_a_program_outside_gets_the_text_to_read_it_through_once(self):
         event, ids, _ = self.chapter()
         other = self.another()
@@ -165,8 +252,7 @@ class Finish(Tools):
         other = self.another()
         other.told = {'剧情规则'}
         write = lambda: self.call('create_events', {'events': [{'key': 'a', 'script': CHAPTER}]}, other)
-        made = write()
-        made = (write() if made[0] else made)[1]  # what a chapter still lacks before it is written is said once
+        made = next(answer for wrong, answer in (write() for _ in range(3)) if not wrong)  # what a chapter still lacks before it is written is said first, and once more that it is short
         call = json.loads(re.search(r'get_outline (\{.*?\})', made['next'])[1])
         self.assertIn('第 2 章“来信”', self.call('get_outline', call, other)[1]['nextChapter'])
         self.assertNotIn('get_outline', self.ask('create_events', events=[{'key': 'b', 'script': CHAPTER.replace('转学', '走')}]).get('next', ''), 'nothing is left to write')
@@ -178,9 +264,9 @@ class Inside(Tools):
     def test_every_staging_is_an_operation_of_its_own(self):
         lock, steps, told = threading.RLock(), [], []
 
-        def carry_out(session, spec, run, free=False):
+        def carry_out(session, spec, run, free=False, own=False):
             with lock:
-                steps.append(spec['name'])
+                steps.append((spec['name'], own))
                 return run()
         session = SimpleNamespace(id='s', data={'project': self.project.id, 'projectName': '测试模组', 'items': [], 'link': 'codex', 'mode': 'auto', 'agreed': {'at': 0, 'new': True}}, work=self.root / 'work', shown={}, held={}, wrote=[], kept=None)
         assistant = SimpleNamespace(server=SimpleNamespace(store=self.store, location_lock=lock), settings=dict, before_write=lambda *_: None, carry_out=carry_out, _emit=lambda s, event: told.append((event['name'], event['status'], event['input'])))
@@ -189,7 +275,7 @@ class Inside(Tools):
             answer = live.handle({'method': 'tools/call', 'params': {'name': 'create_events', 'arguments': {'events': [{'title': t, 'when': '社交时', 'who': '罗晓', 'time': '初一', 'script': CHAPTER} for t in ('一', '二')]}}})
         self.assertFalse(answer['isError'], answer['content'])
         made = json.loads(answer['content'][0]['text'])
-        self.assertEqual(steps, ['create_events', 'suggest_staging', 'suggest_staging'])
+        self.assertEqual(steps, [('create_events', False), ('suggest_staging', True), ('suggest_staging', True)], 'what this answer has just written is moved without a question')
         self.assertEqual([(name, status, given['event']) for name, status, given in told], [('suggest_staging', status, e['id']) for e in made['events'] for status in ('run', 'ok')])
         self.assertIn('2 个事件的站位', made['staged'])
 
@@ -218,6 +304,11 @@ class Staging(unittest.TestCase):
         self.assertEqual({w: v[1] for w, v in on[-1].items()}, {0: '左', 3: '右'} if on[-1][3][0] < on[-1][0][0] else {0: '右', 3: '左'})
         self.assertIn([3, 1001], [m[:2] for m in moves[1]])
 
+    def test_whoever_speaks_again_at_once_only_turned_to_go(self):
+        lines = [(-1, '你和罗晓纯站在教室门口。', 202011), (101, '我走了。'), (-1, '罗晓纯转身走向门口。', 0, [[101, 2002, 0]]), (101, '……算了。'), (0, '嗯。')]
+        leaves = lambda **more: [m[1] for m in self.play(*lines, fresh=range(1, 6), **more)[1][2] if m[1] in craft.LEAVE]
+        self.assertEqual((leaves(), bool(leaves(brought=[4]))), ([], False)); lines[3] = (101, '……算了。', 0, [[101, 1002, 1, 3, 0]]); self.assertTrue(leaves(brought=[4]), 'the script says that she comes back')
+
     def test_hunched_shoulders_are_not_crouching(self):
         self.assertEqual(craft.low('你缩着脖子往渡口走。', [0, 101], self.PEOPLE), {})
         self.assertEqual(craft.low('罗晓纯蹲在墙角，你缩着肩站在旁边。', [0, 101], self.PEOPLE), {101: -150})
@@ -239,10 +330,47 @@ class Staging(unittest.TestCase):
             self.assertIn((3, 2001), [tuple(m[:2]) for m in self.play((-1, '你和梁超杰站在教室门口。', 202011), (0, '再见。'), (3, '明天见。'), (-1, last))[1][-1]])
         self.assertNotIn(2001, [m[1] for m in self.play((-1, '你和梁超杰站在教室门口。', 202011), (0, '过来。'), (3, '来了。'), (-1, '他走向你，把伞递了过来。'))[1][-1]])
 
-    def test_whoever_has_said_all_they_have_to_say_goes(self):
+    def test_whoever_has_said_all_they_have_to_say_goes_when_two_others_go_on(self):
+        """Of three people 73 of 100 who say no more are gone within five lines in the original, of four and five hardly half: there somebody vanished while the text went on
+        about all of them."""
         talk = [(w, f'{t}。') for t in ('风停了', '几点了', '还早', '那走吧', '再等等', '好') for w in (0, 101)]
-        _, moves = self.play((-1, '你和罗晓纯站在校门口，保安坐在一旁。', 202051), (9002, '同学，这里不能停车。'), (0, '马上走。'), (-1, '你把车推到一边。'), *talk)
-        self.assertEqual([n for n, line in enumerate(moves) for m in line if m[0] == 9002 and m[1] in craft.LEAVE], [3])
+        gate = [(-1, '你和罗晓纯站在校门口，保安坐在一旁。', 202051), (9002, '同学，这里不能停车。'), (0, '马上走。'), (-1, '你把车推到一边。')]
+        gone = lambda *lines, who=9002, **more: [n for n, line in enumerate(self.play(*lines, **more)[1]) for m in line if m[0] == who and m[1] in craft.LEAVE]
+        every = lambda *lines: {'fresh': range(1, len(lines) + 1)}
+        self.assertEqual(gone(*gate, *talk, **every(*gate, *talk)), [3])
+        self.assertEqual(gone(*gate, *talk), [], 'only what has just been written: later on somebody may have taken that off')
+        for later in ((-1, '你们三个人都没有说话。'), (0, '保安，几点关门？'), (-1, '保安站了起来。')):
+            lines = [*gate, *talk[:9], later, *talk[9:]]
+            self.assertEqual([n for n in gone(*lines, **every(*lines)) if n < 12], [], later[1])
+        more = [(-1, '你和罗晓纯站在校门口，梁超杰推着车，保安坐在一旁。', 202051), (9002, '同学，这里不能停车。'), (3, '马上走。'), (-1, '你把车推到一边。'), *talk]
+        self.assertEqual((gone(*more, **every(*more)), gone(*more, who=3, **every(*more))), ([], []))
+
+    def test_a_movement_goes_with_what_is_said_and_told(self):
+        """What the original hardly ever has on such words is not laid on: a bob on a sigh, a laughing face over somebody who gives thanks, a startled one over a mother who
+        says that she has known all along."""
+        some = lambda who, text: [m[1:3] for m in self.play((-1, '你和罗晓纯站在教室里，小贩坐在一旁。', 202011), (101, '你来了。'), (0, '嗯。'), (9001, '来得正好。'), (who, text), (0, '好。'))[1][4] if m[0] > 0 and m[1] in craft.SORTS['动作']]
+        for who, text in ((101, '（叹气）算了！'), (101, '唉！'), (-1, '罗晓纯叹了口气，低下头。'), (9001, '原来你早就知道了，怎么了？'), (9001, '谢谢你，真的谢谢你。'), (9001, '哈哈……我怎么办，我难过死了。'), (9001, '（苦笑）没事。')):
+            self.assertEqual(some(who, text), [], text)
+        self.assertEqual(some(9001, '哈哈哈，你看你！'), [[3009, 64]])
+        self.assertEqual((some(101, '（跳起来）快跑！！')[0][0], some(9001, '你给我站住！！')[0][0]), (3001, 3002))
+
+    def test_whoever_shows_a_feeling_already_does_not_show_it_twice(self):
+        lines = [(-1, '你和小贩站在教室门口。', 202011), (9001, '哈哈哈，太好了！！', 0, [[9001, 3009, 64, 0]]), (0, '嗯。'), (9001, '哈哈，走吧。')]
+        _, moves = self.play(*lines)
+        self.assertEqual(([m for m in moves[1] if m[1] in craft.SORTS['动作']], [m for m in moves[3] if m[1] == 3009]), ([[9001, 3009, 64, 0]], []))
+
+    def test_a_silent_one_is_seen_when_he_belongs_to_the_scene(self):
+        """The original stages 73 of 104 who speak elsewhere in the event and do two things here, and 31 of 160 who never say a word: these only when the plan of the writer
+        has them there."""
+        talk = [(w, '嗯，我知道了。') for _ in range(4) for w in (0, 101)]
+        there = lambda *lines, who=9002, **more: [n for n, on in enumerate(self.play(*lines, **more)[0]) if who in on]
+        mute = [(-1, '你和罗晓纯走到校门口。', 202051), (-1, '保安站在门口，朝你们点了点头。'), *talk]
+        self.assertEqual((there(*mute), there(*mute, there={1: {9002}})[:2]), ([], [1, 2]))
+        self.assertEqual(there(*mute[:1], (0, '保安呢？'), *talk, there={1: {9002}}), [], 'nobody shows him')
+        later = [*mute[:1], *talk[:4], (-1, '第二天，你们又走到校门口。'), *mute[1:]]
+        self.assertEqual(there(*later, there={1: {101}, 6: {9002}})[:1], [6], 'a scene of the plan that goes on in front of the same picture')
+        both = [(9002, '进来吧。', 202011), (0, '谢谢。'), *mute]
+        self.assertEqual(there(*both)[:2], [0, 1]); self.assertIn(3, there(*both), 'he has spoken before, and is told to do two things here')
 
     def test_somebody_comes_in_every_chapter_unless_all_of_them_sit_there(self):
         talk = [(w, '嗯。') for _ in range(11) for w in (3, 0)]

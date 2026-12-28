@@ -632,8 +632,48 @@ class Undo(Assisted):
         self.undo(next(i for i in self.session.data['items'] if i['k'] == 'changes'))
         self.assertEqual(self.read('ItemCfg')['5001'], BERRY)
 
+    def test_the_way_back_is_on_disk_before_the_change(self):
+        """The editor ends right between the two: what never came to pass is neither taken back nor put in."""
+        record, kept = lambda: next((self.helper.root / 'undo' / self.session.id).glob('*.json.gz')), []
+
+        def ended(*_):
+            kept.append((record(), record().read_bytes()))
+            raise SystemExit
+
+        def work():
+            self.call('save_records', set={'ItemCfg': {'5001': {'price': 9}}})
+            with patch.object(api.StudioStore, '_write_files', ended):
+                self.call('save_records', set={'ItemCfg': {'5001': {'price': 12}, '5002': {'price': 7}}})
+        self.answer(work)
+        self.session.data['items'] = [i for i in self.session.data['items'] if i['k'] != 'changes']
+        self.session.save()
+        kept[0][0].write_bytes(kept[0][1])  # nothing of what comes after a crash has happened
+        self.reopen()
+        card = next(i for i in self.session.data['items'] if i['k'] == 'changes')
+        self.assertEqual((card['counts'], self.read('ItemCfg')), ({'ItemCfg': {'add': 0, 'edit': 1, 'cut': 0}}, {'5001': {**BERRY, 'price': 9}, '5002': CHERRY}))
+        for there in (BERRY, {**BERRY, 'price': 9}):
+            self.assertEqual((self.undo(card)['kept'], self.read('ItemCfg')), (0, {'5001': there, '5002': CHERRY}))
+
+    def test_a_file_that_is_held_leaves_nothing_behind(self):
+        path = self.helper.root / 'work' / 'held.json'
+        assistant._write(path, b'1')
+        with patch.object(assistant, 'replace_file', Mock(side_effect=PermissionError(13, 'held'))) as patient, self.assertRaises(PermissionError):
+            assistant._write(path, b'2')
+        self.assertEqual((patient.call_count, [p.name for p in path.parent.glob('held*')], path.read_bytes()), (1, ['held.json'], b'1'), 'whoever waits on Windows does it in here')
+
 
 class Conversations(Assisted):
+    def test_an_additional_request_that_fails_does_not_spoil_a_finished_answer(self):
+        def work():
+            if asked:
+                raise links.LinkError('额度已用完')
+            asked.append(1)
+            self.tool.emit({'t': 'text', 'id': 'a', 'delta': '写好了。'})
+        asked, logged = [], []
+        with patch.object(self.helper, '_lacks', lambda s: '还差配乐。'), patch.object(self.server.error_logs, 'write', lambda error=None, **_: logged.append(str(error))):
+            self.answer(work)
+        self.assertEqual(([i['k'] for i in self.session.data['items']], logged), (['user', 'text'], ['额度已用完']), 'no 重试 under what is done')
+
     def test_a_conversation_survives_a_restart(self):
         def work():
             self.tool.emit({'t': 'native', 'id': 'n-1'})
@@ -1039,7 +1079,7 @@ class Story(Assisted):
         rows = []
         for e in CHAPTERS:
             if e['key'] in keys:
-                lines = [{'speaker': '薛诗蕾', 'text': '雨下得好大。', 'expression': '惊讶', **({'options': [{'key': 'share', 'text': '一起撑伞'}, {'text': '再等一会'}]} if e['key'] == 'rain' else {})}, {'text': '屋檐滴着水。'}, *({'text': f'又过了一会儿，雨小了 {n} 分。'} for n in range(45))]  # as long as a chapter is, and with a feeling: anything else is asked about first
+                lines = [{'speaker': '薛诗蕾', 'text': '雨下得好大。', 'expression': '惊讶', **({'options': [{'key': 'share', 'text': '一起撑伞'}, {'text': '再等一会'}]} if e['key'] == 'rain' else {})}, {'text': '屋檐滴着水。'}, *({'text': f'又过了一会儿，雨小了 {n} 分。', **({'speaker': '薛诗蕾'} if n % 3 else {})} for n in range(45))]  # as long as a chapter is, with a feeling, and mostly speech: anything else is asked about first
                 rows.append({**{k: v for k, v in e.items() if k in ('key', 'title', 'when', 'who', 'time') or k == 'after_option' and 'rain' in keys}, 'lines': lines})
         return self.call('create_events', events=rows)
 

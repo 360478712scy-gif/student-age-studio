@@ -39,6 +39,9 @@ def person(author, mod, who=None, **given):
     was = rows.get(str(ident))
     if was is None and not str(given.get('name') or '').strip():
         raise AgentError('新人物需要写明 name（姓名）。修改已有人物时写 person。')
+    name = str(given.get('name') or '').strip()
+    if was and was.get('name') and name and name != was['name'] and len({'gender', 'birthday', 'introduction', 'personality', 'start', 'space', 'outfits', 'portraits'} & set(given)) > 2:
+        raise _other(f'人物 {ident}', f'“{was["name"]}”', f'“{name}”的整套资料', 'person', '改名时先只写 person 与 name，再改其余资料。')
     row = clone(was or {**author.PERSON, 'id': ident})
     if 'birthday' in given:
         given['birthday'] = _birthday(given['birthday'], row.get('birthday'))
@@ -77,6 +80,11 @@ def person(author, mod, who=None, **given):
     if given.get('portraits'):
         result['portraits'] = author.import_assets(mod, [{'as': 'portrait', 'person': str(ident), **p} for p in given['portraits']])['items']
     return {**result, 'now': _shown(author, sheet, ident, tables, before, was is None, given), **({'notes': notes} if notes else {})}
+
+
+def _other(what, there, sent, key, instead):
+    """The number of something that exists, and everything about something else: a new one was meant, and the old one would be gone."""
+    return AgentError(f'{what} 是{there}，这次提交的是{sent}，没有保存，原来的内容不变。新建时不写 {key}；{instead}', code='exists')
 
 
 def profile(author, project, doc, ident):
@@ -394,6 +402,8 @@ def messages(author, mod, sender=None, messages=None, condition=None, root=None,
     who = author._speaker(doc, sender) if sender not in (None, '') else int(num(old.get('role')))
     if who <= 0:
         raise AgentError('sender 应为人物。')
+    if messages and old and who != num(old.get('role')) and not set(_texts(messages)) & {plain(r.get('content')) for k, r in rows.items() if int(k) // 100 == root // 100}:
+        raise _other(f'短信 {root}', f'“{author._person_name(doc, int(num(old.get("role"))))}”发来的“{str(old.get("content") or "")[:20]}”一段', f'“{author._person_name(doc, who)}”的另一段', 'root', '要改换这一段的发件人时，先只写 root 与 sender。')
     thread = Thread(author, project, doc, root or int(author.store.record_ids.allocate('PhoneMsgCfg', rows)), who, names)
     if messages:
         thread.said = set(_texts(messages))
@@ -500,6 +510,8 @@ def post(author, mod, by=None, text=None, post=None, **given):
         _once([k for k, r in author.store.editing_rows(author.store.project(pid), 'KZoneContentCfg').items() if num(r.get('role')) == author._speaker(doc, by) and plain(r.get('content')) == plain(text) and plain(r.get('title')) == plain(given.get('title'))], '这条动态', 'post')
         ident = next(i for i in range(9930001, 9999999) if str(i) not in rows) if given.get('title') else int(author.store.record_ids.allocate('KZoneContentCfg', rows))
     row = {'id': ident, 'role': 0, 'title': '', 'content': '', 'imgs': [], 'thumbs': [], 'comments': [], 'options': [], 'cond': [], 'thumbCnt': 0, 'visitCnt': 0, **clone(rows.get(str(ident)) or {})}
+    if post is not None and by not in (None, '') and text and row['content'] and author._speaker(doc, by) != row['role'] and not {*plain(text)} & {*plain(row['content'])} - {*'的了是我你他她不在有，。！？…'}:
+        raise _other(f'动态 {ident}', f'“{author._person_name(doc, row["role"])}”发布的“{row["content"][:20]}”', f'“{author._person_name(doc, author._speaker(doc, by))}”的另一条', 'post', '要改换发布人时，先只写 post 与 by。')
     row['role'] = author._speaker(doc, by) if by not in (None, '') else row['role']
     if text is not None:
         row['content'] = str(text)

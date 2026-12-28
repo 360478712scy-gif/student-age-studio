@@ -26,6 +26,7 @@ import assistant_changes as changes
 import assistant_links as links
 import assistant_memory
 import wording
+from platform_support import replace_file
 
 WINDOWS = os.name == 'nt'
 MODES = ('auto', 'ask', 'read')
@@ -46,8 +47,12 @@ def _write(path, data):
     """Replace a file in one step, so that a crash never leaves half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + '.' + uuid.uuid4().hex[:8])
-    temporary.write_bytes(data)
-    os.replace(temporary, path)
+    try:
+        temporary.write_bytes(data)
+        replace_file(temporary, path)  # with patience: on Windows a virus scanner or whoever reads the file holds it for a moment
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def _load(path, default):
@@ -130,7 +135,7 @@ class Session:
 
     def brief(self):
         d = self.data
-        return {k: d.get(k) for k in ('id', 'title', 'project', 'projectName', 'link', 'model', 'effort', 'mode', 'work', 'created', 'updated')} | {'running': self.running, 'count': sum(1 for i in d['items'] if i['k'] == 'user')}
+        return {k: d.get(k) for k in ('id', 'title', 'project', 'projectName', 'link', 'model', 'effort', 'mode', 'work', 'created', 'updated')} | {'running': self.running, 'writes': bool(self.run), 'count': sum(1 for i in d['items'] if i['k'] == 'user')}
 
 
 class Assistant:
@@ -337,14 +342,17 @@ class Assistant:
 
     def _recover(self, s):
         """What an answer had written when the editor was closed in the middle of it: it can be taken back like any other."""
-        known = {i['turn'] for i in s.data['items'] if i['k'] == 'changes'}
+        known = {i['turn'] for i in s.data['items'] if i['k'] == 'changes'} | {r['open'] for i in s.data['items'] if i['k'] == 'write' for r in i['rows'] if r.get('open')}  # half a chapter: the run sees to it
         runs = {r['turn']: i['id'] for i in s.data['items'] if i['k'] == 'write' for r in i['rows'] if r.get('turn')}
         for path in (self.root / 'undo' / s.id).glob('*.json.gz'):
             turn = path.name.split('.')[0]
             if turn not in known:
                 try:
-                    s.data['items'].append({**self._summary(s, turn, json.loads(gzip.decompress(path.read_bytes()))['files']), **({'of': runs[turn]} if turn in runs else {})})
-                except (OSError, ValueError, EOFError, KeyError):
+                    saved = json.loads(gzip.decompress(path.read_bytes()))
+                    files = changes.known(self.server.store.project(saved['project']), saved, self.api)
+                    self._record(s, turn, files)
+                    s.data['items'] += [{**self._summary(s, turn, files), **({'of': runs[turn]} if turn in runs else {})}] if files else []
+                except (OSError, ValueError, EOFError, KeyError, self.api.ApiError):  # damaged, or the mod is not there at the moment
                     continue
 
     def _keep(self, session):
@@ -517,6 +525,7 @@ class Assistant:
                 raise self.api.ApiError('正在回复，请等待结束或先停止。', 409, 'busy')
             if given.get('again') and self._cut_short(s):
                 return self.write({**given, 'action': 'write-on'})
+            s.data.pop('write', None)  # of a message that was refused halfway
             if given.get('mode') in MODES:
                 s.data['mode'] = given['mode']
             if given.get('work') in WORK:
@@ -538,8 +547,13 @@ class Assistant:
 
     def _start(self, s, item=None):
         s.data['updated'], s.used, s.allowed, s.stopping = _now(), time.monotonic(), False, False
-        s.save()
         s.thread = threading.Thread(target=self._answer, args=(s, item), daemon=True)
+        try:
+            s.save()
+        except OSError:
+            s.thread = None
+            s.data.pop('write', None)
+            raise
         self.publish({'t': 'state', 's': s.id, 'running': True})
         s.thread.start()
 
@@ -642,15 +656,19 @@ class Assistant:
             raise
         return {'id': ident, 'name': name, 'size': target.stat().st_size}
 
+    def keep(self, s):
+        """The conversation goes to disk. When that is not possible at this moment it goes with the next step: no reason to break off what is being done."""
+        try:
+            s.save()
+        except OSError as error:
+            self.server.error_logs.write(error, operation='AI 助手：保存对话')
+
     def _put(self, s, item):
         with s.lock:
             s.data['items'].append(item)
             index = len(s.data['items']) - 1
         if s.running and (item['k'] == 'ask' or time.monotonic() - s.saved > 10):  # a crash must not take the plan the author is reading with it
-            try:
-                s.save()
-            except OSError as error:
-                self.server.error_logs.write(error, operation='AI 助手：保存对话')
+            self.keep(s)
         self.publish({'s': s.id, 'i': index, 'item': item})
         return index
 
@@ -723,6 +741,9 @@ class Assistant:
         options = given.get('options') or [{'id': 'allow', 'label': '允许'}, {'id': 'always', 'label': '本次对话内允许同一操作'}, {'id': 'deny', 'label': '拒绝'}]
         item = {'k': 'ask', 'id': ident, 'title': given.get('title') or '请选择', 'detail': str(given.get('detail') or '')[:given.get('room') or 3000], 'reason': given.get('reason') or '', 'options': options, 'free': bool(given.get('free')), **{k: given[k] for k in ('danger', 'form', 'kind', 'text', 'outline', 'row', 'was', 'problems') if given.get(k)}}
         s.asks[ident] = (box, item)
+        if s.stopping or s.deleted:  # pressed while nothing was open that it could have answered
+            item['answer'] = ''
+            box.set()
         index = self._put(s, item)
         if not box.wait(1800):
             item['answer'] = ''
@@ -744,7 +765,7 @@ class Assistant:
     def stop(self, ident):
         s = self.session(ident)
         thread = s.thread
-        if s.running:
+        if s.running or thread and thread.ident is None:  # or just about to
             s.stopping = True
         for box, item in list(s.asks.values()):
             item.setdefault('answer', '')
@@ -810,7 +831,10 @@ class Assistant:
                     s.driver.prompt(self._parts(s, item))
                     s.data.pop('handover', None)
                     if lacks := self._lacks(s):
-                        s.driver.prompt([{'type': 'text', 'text': lacks}])
+                        try:
+                            s.driver.prompt([{'type': 'text', 'text': lacks}])
+                        except links.LinkError as error:  # the answer is complete and everything is saved: asked once more, the model would write it a second time
+                            self.server.error_logs.write(error, operation='AI 助手：补齐写入的剧情')
                     break
                 except BaseException as error:
                     for k in carried:  # nothing of this has arrived
@@ -894,10 +918,7 @@ class Assistant:
             self._put(s, {'k': 'note', 'text': '已停止。'})
         if s.driver and hasattr(s.driver, 'messages'):
             s.data['history'] = s.driver.messages
-        try:
-            s.save()
-        except OSError as error:
-            self.server.error_logs.write(error, operation='AI 助手：保存对话')
+        self.keep(s)
         s.thread = None
         self.publish({'t': 'state', 's': s.id, 'running': False, 'title': s.data['title']})
 
@@ -1053,7 +1074,7 @@ class Assistant:
         except Exception as error:  # the write itself has happened: showing it must not turn it into a failure
             self.server.error_logs.write(error, operation='AI 助手：显示修改')
         self.publish({'t': 'data', 's': s.id, 'project': s.data['project'], 'tables': [Path(n).stem for n in files if n.startswith('Cfgs/')], 'files': list(files)})
-        s.save()
+        self.keep(s)
 
     SHOWN = {'OptionCfg': 1, 'TalkCfg': 1}
 
@@ -1111,21 +1132,18 @@ class Assistant:
         self.publish({'t': 'work', 's': s.id, 'project': s.data['project'], 'tool': name, 'rows': work})
 
     # ── what an answer changed ──
-    def _ledger(self, s, turn=None):
-        """Everything the tools write from now on belongs to one record. `turn`: it goes on with the record of that name."""
-        s.ledger, turn = changes.Ledger() if s.data['project'] else None, turn or uuid.uuid4().hex
+    def _ledger(self, s):
+        """Everything the tools write from now on belongs to one record."""
+        s.ledger, turn = changes.Ledger() if s.data['project'] else None, uuid.uuid4().hex
         if s.ledger:
-            path = self.root / 'undo' / s.id / (turn + '.json.gz')
-            if path.is_file():
-                s.ledger.files = json.loads(gzip.decompress(path.read_bytes()))['files']
-            s.ledger.turn, s.ledger.keep = turn, lambda files: self._record(s, turn, files)
+            s.ledger.turn, s.ledger.keep = turn, lambda files, step=None: self._record(s, turn, files, step)
         return turn
 
-    def _record(self, s, turn, files):
-        """The way back, written with every step and not only at the end of the answer."""
+    def _record(self, s, turn, files, step=None):
+        """The way back, written with every step and not only at the end of the answer. `step`: the change that is about to be made."""
         path = self.root / 'undo' / s.id / (turn + '.json.gz')
         if files and not s.deleted:
-            _write(path, gzip.compress(json.dumps({'project': s.data['project'], 'files': files}, ensure_ascii=False).encode('utf-8', 'replace'), 5))
+            _write(path, gzip.compress(json.dumps({'project': s.data['project'], 'files': files, **({'step': step} if step else {})}, ensure_ascii=False).encode('utf-8', 'replace'), 5))
         else:
             path.unlink(missing_ok=True)
 
@@ -1135,13 +1153,21 @@ class Assistant:
         s.ledger = None
         if files and not s.deleted:
             self.quotas.pop(s.data['link'], None)
-            card = {**self._summary(s, ledger.turn, files), **more}
-            index = next((n for n, i in enumerate(s.data['items']) if i['k'] == 'changes' and i['turn'] == ledger.turn), None)
-            if index is None:
-                self._put(s, card)
-            else:  # a record that was begun before a restart
-                s.data['items'][index] = card
-                self.publish({'s': s.id, 'i': index, 'item': card})
+            self.settled(s, ledger.turn, files, **more)
+
+    def settled(self, s, turn, files, **more):
+        """A record is complete: it gets its card in the conversation."""
+        try:
+            self._record(s, turn, files)
+        except OSError as error:
+            self.server.error_logs.write(error, operation='AI 助手：保存修改记录')
+        card = {**self._summary(s, turn, files), **more}
+        index = next((n for n, i in enumerate(s.data['items']) if i['k'] == 'changes' and i['turn'] == turn), None)
+        if index is None:
+            self._put(s, card)
+        else:
+            s.data['items'][index] = card
+            self.publish({'s': s.id, 'i': index, 'item': card})
 
     def _summary(self, s, turn, files):
         """The card at the end of an answer: how much was added, edited and removed."""
@@ -1158,7 +1184,7 @@ class Assistant:
                 'also': [name for file, name in {**self.SIDE, 'audio-cues.json': '音乐与音效', 'manifest.json': '模组信息'}.items() if any(n.rsplit('/', 1)[-1] == file and _differs(rows_) for n, rows_ in files.items())]}
 
     def undo(self, given):
-        """Put back the rows one answer changed. Rows edited again since then are left alone and reported."""
+        """Put back the rows one answer changed. Rows edited again since then are left alone and reported. A chapter goes and comes as a whole: assistant_writer."""
         s, api = self.session(given.get('id')), self.api
         path = self.root / 'undo' / s.id / (str(given.get('turn')) + '.json.gz')
         if not re.fullmatch(r'[a-f0-9]{32}', str(given.get('turn'))) or not path.is_file():
@@ -1167,19 +1193,22 @@ class Assistant:
             raise api.ApiError('请等待当前回复结束后再撤回。')
         saved = json.loads(gzip.decompress(path.read_bytes()))
         item = next((i for i in s.data['items'] if i['k'] == 'changes' and i['turn'] == given['turn']), None)
+        if item and item.get('of'):
+            import assistant_writer
+            files = assistant_writer.turned(self, s, item, saved)
+            self.keep(s)
+            self.publish({'t': 'data', 's': s.id, 'project': saved['project'], 'tables': [Path(n).stem for n in files], 'files': files})
+            return {'ok': True, 'kept': 0}
         back = bool(item and item.get('undone'))  # taking back an undo puts the answer's version in again
         store = self.server.store
         with self.server.location_lock, store.lock, store.catalog_scope():
-            files, kept = changes.put(store, store.project(saved['project'], writable=True), saved['files'], api, back, bool(given.get('force')))
+            project = store.project(saved['project'], writable=True)
+            files, kept = changes.put(store, project, saved['files'] if back else changes.known(project, saved, api), api, back, bool(given.get('force')))
         if item:
             item['undone'], item['kept'] = not back, kept
             self.publish({'s': s.id, 'i': s.data['items'].index(item), 'item': item})
-        if item and item.get('of'):
-            import assistant_writer
-            assistant_writer.undone(self, s, item)
-        else:
-            runs = [x for x in (s.data.get('told') or '').split('\n\n') if x.startswith('编辑器按大纲')]  # what chapters were written has not been told yet
-            s.data['told'] = '\n\n'.join([*runs, ('用户恢复了之前撤回的修改。' if back else '用户撤回了之前一次回复的修改，模组内容已恢复到那之前。') + (f'其中 {kept} 项在那之后又被编辑过，保持现状。' if kept else '') + '再次修改前请重新读取。'])
+        runs = [x for x in (s.data.get('told') or '').split('\n\n') if x.startswith('编辑器按大纲')]  # what chapters were written has not been told yet
+        s.data['told'] = '\n\n'.join([*runs, ('用户恢复了之前撤回的修改。' if back else '用户撤回了之前一次回复的修改，模组内容已恢复到那之前。') + (f'其中 {kept} 项在那之后又被编辑过，保持现状。' if kept else '') + '再次修改前请重新读取。'])
         s.save()
         self.publish({'t': 'data', 's': s.id, 'project': saved['project'], 'tables': [Path(n).stem for n in files], 'files': files})
         return {'ok': True, 'kept': kept}

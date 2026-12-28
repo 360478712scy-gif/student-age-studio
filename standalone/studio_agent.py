@@ -961,9 +961,10 @@ class Studio:
         over = {}  # {id(lines of a branch): who stands where, and the picture, when it is over}
 
         def shared(states):
-            """Where ways meet, only who stands in the same place on all of them is sure to be there: an entrance written for the others is needed."""
+            """Where ways meet, only who stands in the same place on all of them is sure to be there: for the others (their side is None) an entrance is needed, and so is
+            an exit that sends them off."""
             first, *rest = states
-            return {p: s for p, s in first[0].items() if all(p in o[0] and o[0][p] == s for o in rest)}, first[1] if all(o[1] == first[1] for o in rest) else None
+            return {p: first[0].get(p) if all(p in o[0] and o[0][p] == first[0].get(p) for o in states) else None for o in states for p in o[0]}, first[1] if all(o[1] == first[1] for o in rest) else None
 
         def chain(items, onward, present, background):
             mine, asked, before = [numbers[id(s)] for s in items], None, None

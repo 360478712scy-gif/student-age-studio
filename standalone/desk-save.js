@@ -107,10 +107,12 @@ function keep(now = false) {
 }
 function soon() {
   const id = pid(); if (!id || fixed(project(id))) return; const t = Date.now(); first ||= t; clearTimeout(timer); timer = setTimeout(() => keep().catch(() => {}), t - first > 4000 ? 0 : 900);
-  clearTimeout(autoTimer); if (window.STUDIO_NAV?.autoSave && dirty(id)) autoTimer = setTimeout(auto, 2600);
+  clearTimeout(autoTimer); if (saves() && dirty(id)) autoTimer = setTimeout(auto, 2600);
 }
+/* 编辑器逐章编写期间也随手保存：下一章以作者刚改过的内容为准 */
+const saves = () => window.STUDIO_NAV?.autoSave || window.DeskAI?.writing;
 /* 有窗口开着时不打断，关上以后补存 */
-function auto() { if (!window.STUDIO_NAV.autoSave || !dirty()) return; if (modal()) { autoTimer = setTimeout(auto, 1500); return; } run({ quiet: true }); }
+function auto() { if (!saves() || !dirty()) return; if (modal()) { autoTimer = setTimeout(auto, 1500); return; } run({ quiet: true }); }
 const restored = new Set(), joining = new Map();
 function restore(id) { if (!joining.has(id)) joining.set(id, join(id).finally(() => joining.delete(id))); return joining.get(id); }
 async function join(id) {

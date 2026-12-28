@@ -2,13 +2,16 @@
 Nobody's version gets lost: an agreed outline is not changed behind the author's back, and two people may edit at once."""
 import contextlib
 import json
+import os
 import random
 import re
 import unittest
+from pathlib import Path
 
 from test_studio_tools import Tools
 import craft
 import save_all
+import studio_logic
 import studio_outline
 import studio_plot
 from workspace import api
@@ -375,6 +378,74 @@ class Outlines(Tools):
         self.assertIn('outlines.json', workshop_publish.STAGING_SKIP_FILES)
 
 
+class Words(Tools):
+    """What programs write in another form than the fields ask for. It is read, or named together with everything else that is wrong; nothing is dropped in silence."""
+
+    def chapter(self, **more):
+        return {'key': 'a', 'title': '绞带', 'when': '社交时', 'who': '罗晓', 'time': '初二', 'plot': '复读机绞带，两人商量怎么办。', **more}
+
+    def kept(self, *chapters, **more):
+        """(the answer, the chapters as they are stored)"""
+        saved = self.ask('save_outline', title=f'线{len(self.side("outlines.json") or ()) + 1}', events=list(chapters), **more)
+        return saved, self.side('outlines.json')[str(saved['id'])]['events']
+
+    def test_choices_written_as_a_sentence_are_choices(self):
+        fix, pen = {'text': '去修', 'leads': '约好周末'}, {'text': '用铅笔卷回', 'leads': '走音'}
+        for given in ('选项一：去修，约好周末。选项二：用铅笔卷回，走音。', 'A. 去修，约好周末\nB. 用铅笔卷回，走音', '去修：约好周末；用铅笔卷回：走音', ['去修，约好周末', '用铅笔卷回（走音）'], {'去修': '约好周末', '用铅笔卷回': '走音'}, [{'option': '去修', 'result': '约好周末'}, {'label': '用铅笔卷回', 'leads': '走音'}]):
+            self.assertEqual(self.kept(self.chapter(choices=given))[1][0]['choices'], [fix, pen], given)
+        keyed = self.kept(self.chapter(choices='选项一（修）：去修，约好周末。选项二（卷）：用铅笔卷回，走音。'), self.chapter(key='b', title='修机铺', after_option='修'))
+        self.assertEqual((keyed[1][1]['after_option'], keyed[0].get('problems')), ('a.修', None), 'later chapters can hang on them')
+        for nothing in ('无', '无，直接推进', []):
+            self.assertNotIn('choices', self.kept(self.chapter(choices=nothing))[1][0])
+        said = '两种都可以，由玩家决定要不要告诉她'
+        saved, (chapter,) = self.kept(self.chapter(choices=said))
+        self.assertEqual(([p['key'] for p in saved['problems']], said in saved['problems'][0]['problem'], said in chapter['plot']), (['a'], True, True), 'what nobody can read is not lost either')
+
+    def test_a_plot_that_names_choices_gives_the_chapter_its_choices(self):
+        texts = lambda plot, **more: [c['text'] for c in self.kept(self.chapter(plot=plot, **more))[1][0].get('choices', ())]
+        for plot in ('带子绞住了。选项：去修或用铅笔卷回。师傅摇头。', '带子绞住了。你可以去修，也可以用铅笔卷回。', '带子绞住了，要选择“去修”还是“用铅笔卷回”。', '带子绞住了。选项一：去修，约好周末。选项二：用铅笔卷回。上课铃响了。'):
+            self.assertEqual(texts(plot), ['去修', '用铅笔卷回'], plot)
+        for plot in ('她可以骑车，也可以走路。', '两人决定去看海还是去爬山，最后抓阄。', '①你在修带子；②她来了；③铃响了。'):
+            self.assertEqual(texts(plot), [], plot)
+        self.assertEqual(texts('你可以去修，也可以用铅笔卷回。', choices='无'), [], 'an answer is an answer')
+        self.assertIn('用铅笔卷回', self.kept(self.chapter(plot='选项：去修或用铅笔卷回。'))[0]['notes'][0])
+
+    def test_everything_else_that_came_as_a_sentence_is_read(self):
+        _, (first, second, third) = self.kept(self.chapter(after='无', then='无', who='罗晓（女主）', favor='好感 20 以上', gains=['好感 +5', '信任 +1 份']), self.chapter(key='b', title='修机铺', after='第一章'), self.chapter(key='c', title='走廊录音', after='绞带、修机铺', not_after='无'),
+                                              people='罗晓：从怕到接受；梁超：旁人', rules='一、不写手机\n二、只预设认识罗晓', tone=['平实', '日常'])
+        row = self.side('outlines.json')['1']
+        self.assertEqual((row['people'], row['rules'], row['tone']), ([{'who': '罗晓', 'part': '从怕到接受'}, {'who': '梁超', 'part': '旁人'}], ['不写手机', '只预设认识罗晓'], '平实、日常'))
+        self.assertEqual((first['who'], first['condition'], first['gains'], 'after' in first, second['after'], third['after']), ('罗晓', [[7, 1, 101, 20]], '好感 +5\n信任 +1 份', False, 'a', ['a', 'b']))
+        self.assertIn('“雨”', self.refused('save_outline', outline=1, remove=['雨']), 'a chapter that is not there')
+        self.ask('save_outline', outline=1, remove='走廊录音')
+        self.assertEqual(len(self.side('outlines.json')['1']['events']), 2)
+
+    def test_a_year_and_a_grade_that_contradict_each_other_are_named_with_both_meanings(self):
+        for time in ('2012年春（高三）', '高三 2012年春', {'grade': '高三', 'year': 2012, 'season': '春'}, {'from': '2012年春（高三）', 'to': '2013年夏'}):
+            for work in (lambda: self.refused('create_events', events=[{'title': '乙', 'when': '社交时', 'who': '罗晓', 'time': time, 'lines': [{'text': '一'}]}]), lambda: self.kept(self.chapter(time=time, chance='高'))[0]['problems']):
+                told = str(work())
+                self.assertIn('2012年春是高二，高三的春天是2013年春', told, time)
+        self.assertIn('chance', told, 'the other fault of the same chapter comes with it')
+        same = {'2012年春（高二）': [54], '2012年（高三）': [57, 58], '高三（2012年秋）': [57], '初二（2008年）': list(range(33, 39)), '2007年秋（升初一）': [27], '2005年1月（四年级）': [20], '高二寒假后（2012年春）': [54], '毕业那天': []}
+        self.assertEqual({t: studio_logic.rounds_of(t) for t in same}, same)
+
+    # A number of something else, and everything new: the old outline was gone, with its premise and its people.
+    def test_a_whole_new_thing_is_not_written_over_an_old_one(self):
+        self.ask('save_outline', confirmed=True, **STORY)
+        other = [{'key': k, 'title': t, 'when': '社交时', 'who': '梁超', 'plot': p} for k, t, p in (('jam', '断弦', '吉他断了一根弦，他急得满头汗。'), ('c2', '登台', '晚会上他忘了词，全场安静。'))]
+        told = self.refused('save_outline', outline=1, title='吉他社', premise='他想上台。', events=other)
+        self.assertTrue('旧磁带' in told and 'outline' in told, told)
+        self.ask('save_outline', outline=1, title='旧磁带与雨', events=[{'key': 'rain', 'plot': '改成在天台避雨。'}])  # another title for the same story
+        self.ask('save_outline', title='吉他社', events=other)
+        root, post = self.ask('save_messages', sender='罗晓', messages=['在吗', '想问你件事'])['root'], self.ask('save_post', by='罗晓', text='今天的晚霞')['post']
+        person, item = self.ask('save_person', name='小满', gender='女', introduction='转学生')['person'], {'name': '透明雨伞', 'desc': '下雨用。', 'price': 9, 'type': 2}
+        for tool, given, there in (('save_messages', {'root': root, 'sender': '梁超', 'messages': ['打球去']}, '在吗'), ('save_post', {'post': post, 'by': '梁超', 'text': '谁来打球'}, '晚霞'),
+                                   ('save_person', {'person': person, 'name': '阿福', 'gender': '男', 'introduction': '门卫', 'birthday': [1960, 1, 1]}, '小满'), ('save_records', {'set': {'ItemCfg': {'5133': item}}}, '草莓')):
+            self.assertIn(there, self.refused(tool, **given), tool)
+        for tool, given in (('save_messages', {'root': root, 'sender': '梁超'}), ('save_messages', {'root': root, 'messages': ['重写']}), ('save_person', {'person': person, 'name': '阿福'}), ('save_records', {'set': {'ItemCfg': {'5133': {**item, 'name': '大草莓'}}}})):
+            self.ask(tool, **given)
+
+
 PLOT = '罗晓和主角在天台整理一箱旧磁带，箱底的一盘写着主角的名字，主角以为是谁的恶作剧，听到一半才知道是她小学时录的，两个人谁都没有先开口说话。'
 
 
@@ -535,10 +606,173 @@ class Advice(Tools):
         self.assertIn('第 2 章“第b章”', now['nextChapter'])
         self.assertNotIn('differs', now['events'][0], 'a chapter that is no event yet shuts nothing out')
 
+    # The person stood in the title, the story and the list of people, the chapters only said “she”: no advice at all.
+    def test_an_outline_about_one_person_need_not_say_so_in_every_chapter(self):
+        self.assertNotIn(102, [p for p in self.read('PersonCfg')])
+        plots = ('你在天台整理旧书，她忽然探头进来，说有一箱磁带没人要。', '她把录音机摔坏了，蹲在地上捡零件，你帮她找螺丝。', '你以为她忘了约定，结果她一直等在校门口。', '她说家里要搬走，你想劝她，话到嘴边又咽了回去。')
+        chapters = [{'key': k, 'title': f'第{k}章', 'when': BUTTON, 'time': t, 'plot': p + PLOT.replace('罗晓', '她'), **FORK, **({'after': a} if a else {})} for k, t, p, a in zip('abcd', ('2005年秋', '2008年春', '2010年秋', '2012年秋'), plots, ' abc') for a in [a.strip()]]
+        about = {'title': '罗晓的磁带', 'premise': '罗晓和主角借旧磁带面对升学。', 'people': [{'who': '罗晓', 'part': '从怕旧物损毁到接受变化'}, {'who': '主角', 'part': '帮忙的人'}]}
+        saved = self.ask('save_outline', events=chapters, **about)
+        self.follow(saved['fix'])
+        now = self.side('outlines.json')['1']
+        self.assertEqual([(e['when'], e['who']) for e in now['events']], [(MEET, '罗晓')] * 3 + [(now['events'][3]['when'], '罗晓')])
+        self.assertEqual([f for f in studio_outline.habits(self.handler.get_studio(), self.project.id, now) if f[2]], [])
+        bare = self.ask('save_outline', events=[{**e, 'plot': PLOT} for e in chapters], title='旧磁带', premise='两个人借旧磁带面对升学。')
+        self.assertIn('“罗晓”的 4 章', bare['advice'][0], 'only the chapters name her')
+        family = [{**e, 'plot': '妈妈把工资袋数了三遍，还是不够，她叹了口气，把灯关了。' + PLOT.replace('罗晓', '妈妈')} for e in chapters]
+        self.assertNotIn('罗晓', str(self.ask('save_outline', events=family, title='工资袋', premise='妈妈下岗以后的几年。', people=[{'who': '妈妈', 'part': '撑起一家'}, {'who': '罗晓', 'part': '借过一次钱的同学'}]).get('advice')))
+
+    def test_chapters_that_are_tied_to_a_day_are_told_by_which_words(self):
+        days = zip('abcdef', ('2009年秋', '2010年春', '2011年寒假', '2012年秋', '2013年春', '2013年夏'), ('教师节那天', '自行车链条掉了，', '寒假聚会上', '高三开学，', '高考前一百天的誓师会上', '快毕业了，'))
+        saved = self.ask('save_outline', title='卡片', events=[{**line((k, BUTTON, time, 0, {'after': 'abcdef'['abcdef'.index(k) - 1], **FORK} if k != 'a' else FORK))[0], 'plot': day + PLOT} for k, time, day in days])
+        told = saved['advice'][0]
+        for words in ('“第a章”（教师节）', '“第c章”（寒假）', '“第e章”（高考）', '“第f章”（毕业）', '只有 1 章', '至少再有 2 章'):
+            self.assertIn(words, told)
+
+    def test_a_line_through_four_grades_is_spread_over_them(self):
+        """The original's chapters of one person: 35 of 36 lines through three grades and more have beginnings in several of them."""
+        same = lambda *last: line(*[(k, MEET, {'grade': ['初三', '高三']}, 120 + 10 * n, {'after': 'abcd'[n - 1], **FORK} if n else FORK) for n, k in enumerate('abcd')], *last)
+        end = ('e', MEET, '高三', 160, {'after': 'd', **FORK})
+        saved = self.ask('save_outline', title='广播站', events=same(end))
+        self.assertIn('初三写到高三', saved['advice'][0])
+        self.follow(saved['fix'])
+        row = self.side('outlines.json')['1']
+        self.assertEqual([e['time']['grade'] for e in row['events']], [['初三', '高三'], ['高一', '高三'], ['高二', '高三'], ['高二', '高三'], '高三'])
+        self.assertEqual([f for f in studio_outline.habits(self.handler.get_studio(), self.project.id, row) if f[2]], [])
+        self.assertIn('分到经过的年级', self.ask('save_outline', title='广播站二', premise='从初三到高三的广播站。', events=same())['advice'][0], 'the story says how far it goes')
+        self.assertNotIn('advice', self.ask('save_outline', title='一年', events=same()))
+
+    # Somebody opens a meeting for two rounds instead of one, and was told “saved” and nothing else.
+    def test_half_a_repair_is_answered_as_one(self):
+        first, second = self.written('线', line(('a', MEET, {'grade': ['初二', '高三']}, 40, {}), ('b', MEET, '2010年秋', 80, {'after': 'a'})))
+        told = self.ask('update_event', event=second, time={'from': '2010年秋', 'to': '2010年冬'})['problems']
+        self.assertEqual((len(told), '2 个回合' in told[0]), (1, True), told)
+        self.follow(told[0])
+        self.assertGreater(len(craft.rounds(self.read('EvtCfg')[str(second)])), 3)
+        self.assertNotIn('problems', self.ask('update_event', event=second, title='第b章，改名'))
+        self.assertIn('1 个回合', self.ask('order_events', events=[first, {'event': second, 'time': '2011年秋'}])['problems'][0])
+        words = [{'text': '高三了，教室里的灯总是最后一个关。'}, *({'speaker': '罗晓', 'text': f'第{n}题怎么写？'} for n in range(12)), {'text': '你收拾书包回家。'}]
+        lamp = self.ask('create_events', events=[{'title': '灯', 'when': MEET, 'who': '罗晓', 'time': '高三', 'favor': 180, 'lines': words}])['events'][0]['id']
+        told = self.ask('update_event', event=lamp, time={'grade': ['高一', '高三']})['problems']
+        self.assertEqual((len(told), '开头写着“高三”' in told[0]), (1, True), told)
+        self.follow(told[0])
+        self.assertEqual({craft.data()['times']['rounds'][r][4] for r in craft.rounds(self.read('EvtCfg')[str(lamp)])}, {12})
+
+    # The answer said “先照 fix 修改，接着写第 1 章”, and the change waited beside the agreed outline while the chapters were written as they had been.
+    def test_what_the_author_has_agreed_to_is_mended_without_asking_again(self):
+        chapters = line(*[(k, BUTTON, time, 0, {'after': 'abcd'[n - 1], **FORK} if n else FORK) for n, (k, time) in enumerate(zip('abcd', ('初一', '初二', '高一', '高二')))])
+        saved = self.ask('save_outline', title='信', confirmed=True, events=chapters)
+        self.assertIn('"confirmed": true', saved['fix'])
+        self.follow(saved['fix'])
+        now = self.side('outlines.json')['1']
+        self.assertEqual((now['state'], 'next' in now, now['events'][0]['when']), ('已确认', False, MEET))
+        self.assertNotIn('confirmed', self.ask('save_outline', title='另一封信', events=chapters)['fix'], 'nobody has agreed to this one')
+        self.assertNotIn('confirmed', self.ask('save_outline', outline='信', events=chapters)['fix'], 'this one waits beside the agreed one')
+        agreed = self.ask('save_outline', outline='另一封信', confirmed=True)
+        self.assertEqual(('confirmed' in agreed['fix'], '照 fix 修改。' in agreed['next'], '等待作者确认' in agreed['next']), (False, False, True), 'the author has just said yes to exactly these settings')
+
+    # 好感 10 for a chapter in 高二: the time could not be read, and the advice is only given once.
+    def test_a_time_that_contradicts_itself_still_says_about_when_it_is(self):
+        for time in ('2012年春（高三）', '高三 2012年春', {'grade': '高三', 'year': 2012, 'season': '春'}):
+            saved = self.ask('save_outline', title=f'墙报{len(str(time))}', events=line(('a', BUTTON, time, 0, FORK), ('b', BUTTON, '2013年春', 0, {'after': 'a', **FORK}), ('c', BUTTON, '2013年夏', 0, {'after': 'b', **FORK})))
+            self.assertIn('只写其中一种', saved['problems'][0]['problem'])
+            mend = json.loads(saved['fix'].split(' ', 1)[1])['events'][0]
+            self.assertTrue(mend['favor'] > 90 and 'time' not in mend, mend)
+
+    # The advice for the whole outline was lost with an entry in the error log.
+    def test_a_chapter_that_does_not_say_yet_what_sets_it_off_is_advised_all_the_same(self):
+        saved = self.ask('save_outline', title='搬家', events=[{'key': 'a', 'title': '搬走', 'who': '罗晓', 'plot': '初二的冬天，罗晓在电话里说她要搬走了，' + PLOT, **FORK}])
+        self.assertIn('没有写 time', saved['advice'][0])
+        self.assertIn('"time": {"grade": "初二"}', saved['fix'])
+
+    def test_a_short_chapter_that_names_nobody_is_no_finished_one(self):
+        lines = [{'text': '又停电了。'}, {'speaker': '罗晓', 'text': '我去看看。'}, {'speaker': '梁超', 'text': '小心点。'}, *[{'text': f'第{n}级台阶。'} for n in range(8)]]
+        left = lambda **more: str(self.ask('create_events', storyline='家里', events=[{'title': f'停电{len(more)}{len(str(more))}', 'when': '回合结束时', 'time': '初二', 'lines': lines, **more}]).get('unfinished'))
+        self.assertIn('写到 19 至 46 句', left())
+        self.assertNotIn('篇幅', left(lines=[*lines[:2], *lines[3:]]), 'one voice and no choice may be a word in passing')
+        self.assertNotIn('篇幅', left(when='由其他剧情引出', time=None), 'a piece of another story')
+        self.ask('save_outline', title='停电', confirmed=True, events=[{'key': 'dark', 'title': '黑楼道', 'when': '新回合开始时', 'time': '初三', 'plot': PLOT}])
+        self.assertIn('写到 19 至 46 句', left(key='dark', title='黑楼道', when=None, time=None, lines=[*lines[:2], *lines[3:]]))
+
+    def test_the_calendar_has_one_place_a_round_and_the_original_comes_first(self):
+        """CommonEvtMgr.AddEvt, kind 90. Of the original's own the first of each kind is sure to be there: 2005年冬, 2006年夏, 2010年秋, 2011年春."""
+        feast = lambda time, n: {'key': f'k{n}', 'title': f'节{n}', 'when': '节日回合', 'time': time, 'plot': ('元旦晚会，', '国庆升旗，', '端午节，', '腊八那天，', '重阳节，')[n] + PLOT, **FORK}
+        taken, free = ('2005年冬', '2010年秋', '2006年夏'), ('2010年冬', {'from': '2010年秋', 'to': '2010年冬'})
+        saved = self.ask('save_outline', title='节日', events=[feast(t, n) for n, t in enumerate((*taken, *free))])
+        self.assertEqual([p['key'] for p in saved['problems']], ['k0', 'k1', 'k2'])
+        self.follow(saved['fix'])
+        self.assertEqual([e['when'] for e in self.side('outlines.json')['1']['events']], [BUTTON] * 3 + ['节日回合'] * 2, 'a story about her, but each of these is about its day')
+        taken = '2005年冬', '2010年秋', '2011年秋'
+        made = self.ask('create_events', events=[{'title': f'节{n}', 'when': '节日回合', 'time': t, 'lines': [{'text': '灯笼亮了。'}, {'speaker': '罗晓', 'text': '看！'}]} for n, t in enumerate((*taken, *free))])
+        found = {p['id']: p for p in self.ask('check_mod')['problems'] if '日历' in p['problem']}
+        self.assertEqual([e['id'] in found for e in made['events']], [True] * 3 + [False] * 2)
+        self.assertIn('往年', found[made['events'][2]['id']]['problem'], 'whoever has opened it the year before finds the place free')
+        self.assertIn('日历', self.ask('update_event', event=made['events'][3]['id'], time='2011年春')['problems'][0])
+        self.follow(found[made['events'][0]['id']]['fix'])
+        self.assertEqual(self.read('EvtCfg')[str(made['events'][0]['id'])]['type'], 101)
+
     def test_a_chapter_cannot_wait_for_one_of_its_own_round(self):
         told = lambda when, **more: [p['problem'] for p in self.ask('save_outline', title=when + str(more), events=line(('a', BUTTON, '2009年秋', 40, more.get('first', {})), ('b', when, '2009年秋', 0, {'after': 'a'}))).get('problems', ())]
         self.assertIn('等不到前一章', ' '.join(told('接听来电时')))
         self.assertEqual((told(BUTTON), told('接听来电时', first={'then': 'b'})), ([], []), 'a button may still light up later in the round, and what is brought up need not wait')
+
+
+@unittest.skipUnless(os.environ.get('STUDIO_TABLES'), 'needs the tables of the game as JSON: STUDIO_TABLES=<folder>')
+class Counted(unittest.TestCase):
+    """How often the advice about outlines would strike the original itself. Only what is so in fewer than five of a hundred may be said."""
+
+    def setUp(self):
+        whole = lambda text: int(float(text)) if float(text).is_integer() else float(text)
+        table = lambda name: {int(float(k)): r for k, r in json.loads((Path(os.environ['STUDIO_TABLES']) / f'{name}.json').read_text(encoding='utf-8'), parse_float=whole).items()}
+        self.events, self.talks, self.options = map(table, ('EvtCfg', 'TalkCfg', 'OptionCfg'))
+        self.home, self.asker = {}, {o: t for t, r in self.talks.items() for o in craft.ints(r.get('option'))}
+        for e, row in self.events.items():
+            todo = craft.ints(row.get('talkId'))
+            while todo:
+                t = todo.pop()
+                if t in self.talks and t not in self.home:
+                    self.home[t] = e
+                    r = self.talks[t]
+                    todo += [*craft.ints(r.get('nextTalk')), *craft.ints(r.get('nextTalk2')), *(x for o in craft.ints(r.get('option')) for f in ('talkId', 'talkId2') for x in craft.ints((self.options.get(o) or {}).get(f)))]
+        at = {1: lambda v: v, 2: lambda v: self.home.get(self.asker.get(v)), 3: self.home.get}
+        self.waits = {e: {x for a in map(studio_plot.asked, row.get('condition') or []) if a and a[1] and a[0] in at for v in a[2] for x in [at[a[0]](v)] if x in self.events and x != e} for e, row in self.events.items()}
+
+    def lines(self, fits):
+        """Events that wait for one another, as far as they fit."""
+        mine = [e for e, row in self.events.items() if craft.ints(row.get('talkId')) and fits(row)]
+        near, out, seen = {e: {x for x in self.waits[e] if x in mine} for e in mine}, [], set()
+        for e in mine:
+            for x in list(near[e]):
+                near[x].add(e)
+        for e in mine:
+            line, todo = set(), [e] if e not in seen else []
+            while todo:
+                x = todo.pop()
+                todo += [y for y in near[x] if y not in line]
+                line.add(x)
+            seen |= line
+            out += [line] if line else []
+        return out
+
+    def test_the_stories_of_one_person(self):
+        sex = lambda row: next((c[2] for c in row.get('condition') or [] if c[:2] == [1, 99]), 0)
+        lines = [line for who in craft.data()['times']['persons'] for side in (1, 2) for line in self.lines(lambda row: row.get('npc') == who and row.get('type') in (1, 2, 101, 102, 522) and sex(row) in (0, side)) if len(line) > 3]
+        met, spread, wide = sum(2 * sum(self.events[e]['type'] in (2, 522) for e in line) < len(line) for line in lines), 0, 0
+        for line in lines:
+            begins = {}
+            for e in studio_plot.ordered(sorted(line), lambda e: [x for x in self.waits[e] if x in line]):
+                begins[e] = max([(craft.rounds(self.events[e]) or [1])[0], *(begins[x] for x in self.waits[e] if x in begins)])
+            grades = [craft.data()['times']['rounds'][r][4] for r in begins.values()]
+            wide += max(grades) - min(grades) > 1
+            spread += max(grades) - min(grades) > 1 and max(map(grades.count, grades)) >= len(grades) - 1
+        print(f'{len(lines)} lines of four chapters and more, {met} mostly behind buttons; {wide} through three grades and more, {spread} with all chapters but one in the same grade')
+        self.assertEqual(met, 0)
+        self.assertLess(spread, .05 * wide)
+
+    def test_the_calendar(self):
+        feasts = {e: craft.rounds(row) for e, row in self.events.items() if row.get('type') == 90 and craft.odds(row) >= 1 and all(c[0] in (1, 2) for c in craft.conditions(row))}
+        self.assertEqual(feasts, {k: r for k, (r, _) in craft.data()['times']['festivals'].items()})
+        self.assertEqual({self.events[e]['maxcount'] for e in feasts}, {1}, 'whoever has opened one does not find it the year after')
 
 
 if __name__ == '__main__':

@@ -55,45 +55,69 @@ def heard(author, doc, event):
 
 
 # ── how long, and how it ends ──
-NUMERAL = '\\d{1,4}|[一二两三四五六七八九十百千]{1,6}'
-AMOUNT, UNIT = f'(?<!第)(?<!第 )({NUMERAL})', '\\s*(?:来|多|几)?\\s*([句行字])(?!话)'
+NUMERAL = '\\d+(?:\\.\\d+)? ?[千万]?|[一二两三四五六七八九十百千][一二两三四五六七八九十百千万]{0,7}'
+AMOUNT, UNIT = f'(?<![第\\d.一二两三四五六七八九十百千万])(?<!第 )({NUMERAL})', '\\s*(?:来|多|几)?\\s*([句行字])(?!话)'
 RANGE = re.compile(f'{AMOUNT}\\s*(?:至|到|[-–—~～])+\\s*({NUMERAL}){UNIT}')
 ROUGH = re.compile(f'([二三四五六七八])([三四五六七八九])十{UNIT}')  # “三四十句”
 ONE = re.compile(f'(至少|不少于|不低于|起码|超过)?(不超过|最多|至多|不多于|控制在|少于)?[^，。；\\d第]{{0,4}}?{AMOUNT}{UNIT}\\s*(以上)?(以内|以下|之内)?')
-ABOUT = re.compile('篇幅|长度|[每全本整一]章|全文|正文|总共|一共|短篇')  # what an outline says of the length of a chapter, not of what happens in it
-OTHER = re.compile('台词|旁白|对白|选项|短信|每句|句子|短句|长句|第 ?[0-9一二三四五六七八九十]+[^，。；章]{0,8}[句行]')  # a clause about something else than how much there is to read
-SHORT, LONG = re.compile('短篇|短一?[点些]|简短|精简|写短'), re.compile('长一?[点些]|写[长足]|加长|更长|详细')
+TOTAL, LINE = '总共|一共|共计|合计|全文|全篇|总(?:篇幅|长度|字数|句数)', '全线|整条|整个故事'
+ABOUT = re.compile(f'篇幅|长度|[每全本整一]章|{TOTAL}|{LINE}|正文|短篇')  # what an outline says of the length of a chapter, not of what happens in it
+EACH = re.compile('[每本这各单全整]一?章|(?<![第\\d二两三四五六七八九十])[一1] ?章|第[^，章]{1,8}章')
+SEVERAL = re.compile(f'(?<![第、到至和\\d一二两三四五六七八九十百])(?<![第到至] )({NUMERAL}) ?章')
+OTHER = re.compile('台词|旁白|对白|选项|短信|每一?场|每句|句子|短句|长句|第 ?[0-9一二三四五六七八九十]+[^，。；章]{0,8}[句行]')  # a clause about something else than how much there is to read
+SHORT, LONG = re.compile('短篇|短一?[点些]|短小|简短|精简|写短|(?:别|不要|不用|不必)(?:写)?得?(?:太|那么|这么)长'), re.compile('长一?[点些]|写[长足]|加长|更长|详细')
 OTHERS = (28, 38, 64)  # 19 chapters of the original in the storylines of people other than its ten main ones
 TELLS = {0, 1, 2, 3, 20, 21, 101, 102, 520, 522, *range(801, 1000)}  # the kinds of events in which the original tells a story of somebody; the others are over in a few lines
 LETTERS = 24  # in one line of the original on the average
 
 
 def _amount(text):
-    thousand, _, rest = text.rpartition('千')
-    return mod_advice.figure(thousand) * 1000 + mod_advice.figure(rest or '零') if thousand else mod_advice.figure(text)
+    text = text.replace(' ', '')
+    if hit := re.fullmatch('([\\d.]+)([千万]?)', text):
+        return float(hit[1]) * {'千': 1000, '万': 10000}.get(hit[2], 1)
+    for sign, by in (('万', 10000), ('千', 1000)):
+        head, found, rest = text.partition(sign)
+        if found:  # “一千二” is 1200
+            return (_amount(head) if head else 1) * by + (_amount(rest) * (by // 10 if len(rest) == 1 and rest != '十' else 1) if rest else 0)
+    return mod_advice.figure(text)
 
 
-def _wished(text, sure=False):
-    """(least, from, to) in lines, where somebody has said how long a chapter should be. `sure`: the text is what the author asks of this chapter."""
-    for part in re.split('[，。；！\n]', str(text or '')):
-        if OTHER.search(part) or not sure and not ABOUT.search(part):
-            continue
-        for sign in (RANGE, ROUGH, ONE):
-            hit = sign.search(part)
-            if not hit:
+def _among(said, part, n, sure, chapters, run):
+    """How many chapters share a figure: “全线五章，总共约 200 句” means forty for each of them. `said`: the sentence as far as `part`, the clause with the figure."""
+    several = SEVERAL.findall(said)
+    if EACH.search(part):
+        return 1
+    if several and (re.search(TOTAL, part) or SEVERAL.search(part)):
+        return max(1, _amount(several[-1]))
+    total = re.search(TOTAL, part) and not EACH.search(said)
+    return run if total and run > 1 else chapters if re.search(LINE, part) or n > 200 or total and (n > 130 or not sure) else 1  # the longest chapters of the original have about 130 lines
+
+
+def _wished(text, sure=False, chapters=1, run=1):
+    """(least, from, to) in lines, where somebody has said how long a chapter should be. `sure`: the text is what the author asks of this chapter, or of the `run`
+    chapters that are written at once. `chapters`: how many the outline has."""
+    short = False
+    for sentence in re.split('[。；！\n]', str(text or '')):
+        parts = sentence.split('，')
+        for at, part in enumerate(parts):
+            if OTHER.search(part) or not sure and not ABOUT.search(part):
                 continue
-            by = LETTERS if '字' in hit.groups() else 1
-            if sign is ONE:
-                n = _amount(hit[3]) / by
-                size = (n, n, 1.3 * n) if hit[1] or hit[5] else (.5 * n, .7 * n, n) if hit[2] or hit[6] else (.8 * n, .9 * n, 1.15 * n)
-            else:
-                n, most = (_amount(hit[1]) / by, _amount(hit[2]) / by) if sign is RANGE else (_amount(hit[1]) * 10, _amount(hit[2]) * 10)
-                size = .85 * n, n, max(n, most)
-            if n > 4:  # “两三句” is about a moment, not about a chapter
-                return tuple(map(round, size))
-        if SHORT.search(part):
-            return 1, 12, 25
-    return None
+            for sign in (RANGE, ROUGH, ONE):
+                hit = sign.search(part)
+                if not hit:
+                    continue
+                by = LETTERS if '字' in hit.groups() else 1
+                if sign is ONE:
+                    n = _amount(hit[3]) / by
+                    size = (n, n, 1.3 * n) if hit[1] or hit[5] else (.5 * n, .7 * n, n) if hit[2] or hit[6] else (.8 * n, .9 * n, 1.15 * n)
+                else:
+                    n, most = (_amount(hit[1]) / by, _amount(hit[2]) / by) if sign is RANGE else (_amount(hit[1]) * 10, _amount(hit[2]) * 10)
+                    size = .85 * n, n, max(n, most)
+                by = _among('，'.join(parts[:at + 1]), part, n, sure, chapters, run)
+                if n / by > 4:  # “两三句” is about a moment, not about a chapter
+                    return tuple(round(v / by) for v in size)
+            short = short or bool(SHORT.search(part))
+    return (1, 12, 25) if short else None  # “短篇，五章，全文约 6000 字”: the figure says more
 
 
 def _settings(author, pid, chapter):
@@ -113,7 +137,8 @@ def _settings(author, pid, chapter):
 def length(author, pid, row, chapter, event=None, wish=''):
     """{'least', 'low', 'high'}: how many lines one should see on one way through a chapter: as the author wants it, else as the original has it."""
     row, wish = row or {}, wish or getattr(author, 'wish', '')
-    asked = _wished(wish, True) or next(filter(None, (_wished(text) for text in (chapter.get('note'), chapter.get('staging'), *(row.get('rules') or []), row.get('tone')))), None)
+    several = max(1, len(row.get('events') or []))
+    asked = _wished(wish, True, several, getattr(author, 'run', 1)) or next(filter(None, (_wished(text, False, n) for text, n in ((chapter.get('note'), 1), (chapter.get('staging'), 1), *((text, several) for text in (*(row.get('rules') or []), row.get('tone')))))), None)
     if asked:
         return dict(zip(('least', 'low', 'high'), asked))
     event = event or _settings(author, pid, chapter)
@@ -128,7 +153,7 @@ def length(author, pid, row, chapter, event=None, wish=''):
     elif who > 0:
         usual = OTHERS if line else known['人物支线']
     else:
-        usual, share = known['按钮'], 1
+        usual, share = craft.NAMELESS, 1
     more = any(LONG.search(part) and not OTHER.search(part) for part in re.split('[，。；！\n]', wish))
     return {'least': round(usual[1] * (1 if more else share)), 'low': round(usual[1] * (1.25 if more else 1)), 'high': round(usual[2] * (1.25 if more else 1))}
 
@@ -149,7 +174,7 @@ def ends_apart(chapter, row=None):
 
 def scenes(high):
     """(fewest, most) scenes in a chapter of this length."""
-    return (1, 2) if high < 26 else (2, 3) if high < 42 else (3, 4)
+    return (1, 2) if high < 26 else (2, 3) if high < 48 else (3, 4)
 
 
 # ── what has to be known about one chapter ──
@@ -176,27 +201,32 @@ def _plot(e, size=0):
     return text if not size or len(text) <= size else (sentences(text) or [text])[0][:size] + '……'
 
 
-def tried(store, pid, shelf, chapter, lines):
-    """(what the event of a chapter would be, its row): the real call without the writing. It refuses what the real one refuses."""
+def tried(author, pid, shelf, chapter, lines):
+    """(what the event of a chapter would be, its row): the real call without the writing. It refuses what the real one refuses. `author`: whoever would write it, or
+    just the store. The version a new one is to take the place of may still stand in the mod."""
     import studio_author
     import studio_lines
+    author = author if isinstance(author, studio_author.Author) else studio_author.Author.around(author)
 
-    class Dry(studio_author.Author):
+    class Dry(type(author)):
+        def _once(self, *_):
+            pass
+
         def _save(self, draft, summary, tables=None):
             studio_lines.settle(self, draft)
             self.made = draft.doc['events']
             return {'saved': False, **summary}
 
     def quiet(lines):
-        """Without the moods: they are for whoever stages it."""
+        """Without the moods and the cast of the scenes: they are for whoever stages it."""
         for one in lines if isinstance(lines, list) else ():
             if isinstance(one, dict):
-                one.pop('mood', None)
+                one.pop('mood', None), one.pop('there', None)
                 for o in one.get('options') or ():
                     if isinstance(o, dict):
                         quiet(o.get('lines')), quiet(o.get('fail_lines'))
         return lines
-    dry = Dry.around(store)
+    dry = Dry.around(author.store)
     done = dry.create_events(pid, [{'key': chapter['key'], 'title': _title(chapter), 'lines': quiet(clone(lines)), 'state': '草稿'}], storyline=shelf or None)
     made = done['events'][0]
     return {**made, 'apart': [p for p in done.get('problems') or [] if '与大纲不同' in p]}, dry.made[str(made['id'])]
@@ -429,7 +459,7 @@ def _facts(author, pid, outline, key, wish=''):
     if e.get('original') not in outlines.EMPTY:
         raise AgentError(f'“{_title(e)}”改写的是原版事件，不按整章编写。', code='bad_argument')
     options, shelf = [c for c in e.get('choices') or [] if c.get('text')], outlines.shelf(author, pid, doc, row)
-    told, event = tried(author.store, pid, shelf, e, [{'text': '……', **({'options': [{'text': c['text']} for c in options]} if options else {})}])
+    told, event = tried(author, pid, shelf, e, [{'text': '……', **({'options': [{'text': c['text']} for c in options]} if options else {})}])
     known, about, code, who = picks(author, doc, row, n), scoring.about(event), int(craft.num(event.get('type'))), int(craft.num(event.get('npc')))
     who, text = who if code not in (30, 60, 62, 131) else 0, '。'.join([_title(e), _plot(e), *(str(c.get('leads') or '') for c in options)])
     chapters, name = _chapters_of(author, doc, who, about['lover'] or code in (520, 522)), author._person_name(doc, who) if who in craft.drawn() - {0} else ''
@@ -437,8 +467,9 @@ def _facts(author, pid, outline, key, wish=''):
             'stage': about['stage'], 'size': length(author, pid, row, e, event, wish), 'text': text, 'chapters': chapters}
 
 
-def material(author, pid, outline, key, wish=''):
-    """Everything about one chapter for somebody who can look nothing up. Raises before anybody has been asked for a word when its settings are no good."""
+def material(author, pid, outline, key, wish='', said=''):
+    """Everything about one chapter for somebody who can look nothing up. Raises before anybody has been asked for a word when its settings are no good. `said`: what the
+    author has written to whoever made the outline."""
     f = _facts(author, pid, outline, key, wish)
     doc, row, n, e, told, stage, about = f['doc'], f['row'], f['n'], f['e'], f['told'], f['stage'], f['text']
     before = _before(author, doc, row, n, f['event'])
@@ -460,8 +491,9 @@ def material(author, pid, outline, key, wish=''):
         import assistant_rules
         chapter.append('\n' + ((assistant_rules._book()['topics'].get('剧本格式') or {}).get('text') or ''))
     past = '\n\n'.join(f'{name}\n{text}' for _, name, text in before)
-    parts = (('大纲', '\n'.join(filter(None, plan))), ('前文', past and '玩家已经看过以下剧情，本章与它们一致：\n\n' + past), ('原版片段', voice and '学它的语气、节奏与长短，不沿用情节，不照抄句子。\n\n' + '\n\n'.join(voice)), ('本章', '\n'.join(filter(None, chapter))), ('动笔前', first(f['options'])))
-    return {'n': n, 'title': _title(e), 'text': '\n\n'.join(f'<{name}>\n{text}\n</{name}>' for name, text in parts if text), **f['size'], 'options': [c['text'] for c in f['options']], 'owed': f['owed'], 'apart': f['apart'], 'shelf': f['shelf'], 'chapter': e, 'before': past}
+    parts = (('大纲', '\n'.join(filter(None, plan))), ('前文', past and '玩家已经看过以下剧情，本章与它们一致：\n\n' + past), ('原版片段', voice and '学它的语气、节奏与长短，不沿用情节，不照抄句子。\n\n' + '\n\n'.join(voice)), ('作者的原话', said and '作者提出这份大纲时说的话。大纲与它不同的地方以大纲为准，大纲没有写到的细节照它写。\n\n' + said), ('本章', '\n'.join(filter(None, chapter))), ('动笔前', first(f['options'])))
+    return {'n': n, 'last': n == len(row['events']), 'title': _title(e), 'text': '\n\n'.join(f'<{name}>\n{text}\n</{name}>' for name, text in parts if text), **f['size'], 'options': [c['text'] for c in f['options']], 'owed': f['owed'], 'apart': f['apart'], 'shelf': f['shelf'], 'chapter': e, 'before': past,
+            'rules': [r for r in row['rules'] if r], 'cast': [str(p.get('who') or '').strip() for p in row['people']], 'titles': [w for x in row['events'] for w in (_title(x), *(str(c.get('text') or '') for c in x.get('choices') or []))]}
 
 
 def pack(author, pid, outline, key):
@@ -509,9 +541,12 @@ def wanting(author, pid, e, lines, chapter=None):
     row = found.get(at) or {}
     n = next((n for n, x in enumerate(row.get('events') or [], 1) if x['key'] == (chapter or {}).get('key')), 0)
     own, options = {**(chapter or {}), **{k: v for k, v in e.items() if k in ('title', 'when', 'who', 'place', 'time', 'condition') and v not in outlines.EMPTY}}, [c['text'] for c in (chapter or {}).get('choices') or [] if c.get('text')]
+    own.update({'note': '；'.join(filter(None, (own.get('note'), str(e['note']))))} if e.get('note') else {})
     kind = _settings(author, pid, own)
     out, far, size, every = [], studio_script.longest(lines), length(author, pid, row, own, kind), [*_said(lines)]
-    if (chapter or own.get('who') and kind['type'] in {*TELLS, 71}) and far < .6 * size['least'] and not enough:
+    voices, chosen = {str(one['speaker']) for one in every if one.get('speaker') not in (None, '', '旁白', '主角', -1, 0, '-1', '0')}, any(len(one.get('options') or ()) > 1 for one in every)
+    told = chapter or kind['type'] in {*TELLS, 71} and (own.get('who') or own.get('when') != '由其他剧情引出' and voices and (chosen or e.get('storyline') and len(voices) > 1))  # what names nobody may be a word in passing; of the original's 147 stories by this rule 6 are over before twelve lines
+    if told and far < .6 * size['least'] and not enough:
         out.append(f"一次只看到 {far} 句，这一章应有 {size['low']} 至 {size['high']} 句。按场写足，每一场先写你怎么来的、来干什么，再用你来我往的对话和发生的事推进，不用一句旁白带过：\n{_dealt(chapter, size, options)}")
     asks = {outlines._bare(o.get('text')): (o, one) for one in every for o in one.get('options') or [] if isinstance(o, dict)}
     lost = [o for o in options if outlines._bare(o) not in asks]
@@ -525,9 +560,23 @@ def wanting(author, pid, e, lines, chapter=None):
     due = owed(row, n, picks(author, doc, row, n)) if n else []
     if due and not any(one.get('condition') for one in every):
         out.append('大纲要求提到之前的选择，剧本没有写到。每一种各写一两句，在那一句之前写：' + ' '.join(f'【条件：{p}】' for p in due))
+    if told and far > 19 and not enough and sum(one.get('speaker') in (None, '', '旁白', -1, '-1') for one in every) > ALL_TOLD * len(every):
+        out.append(f'{len(every)} 句里大半是旁白，人物很少开口。原版的旁白多占三成到四成半：要紧的事由在场的人你一言我一语说出来，写成“人物：台词”，旁白只留动作和你的反应。')
     if far > 19 and not enough and sum(bool(one.get('speaker')) for one in every) > 7 and not any(one.get('expression') or one.get('expressions') for one in every):  # a journey told by the narrator alone has nobody to feel anything
         out.append('没有一句写了情绪。情绪改变的那一句，在人物后加一个词，如“梁超杰（难过）：……”，其余的句子不加。')
     return out
+
+
+def sent_back(name, mark, lacks, fresh, again=True):
+    """What one chapter goes back with: everything `wanting` has found, once; its length a second time when it comes again as short as it was (`again`: not in edit
+    mode). The third time it is written. `fresh`: takes marks and says which of them nobody has left yet."""
+    size = re.match('一次只看到 (\\d+) 句', lacks[0]) if lacks else None
+    if lacks and fresh([mark]):
+        fresh([f'{mark} {int(size[1]) + n}' for n in range(-2, 3)] if size else [])  # a line more or less is no work on it
+        return f'“{name}”还差以下内容：\n' + '\n'.join(f'{n}. {x}' for n, x in enumerate(lacks, 1))
+    if size and again and not fresh([f'{mark} {size[1]}']) and fresh([mark + ' 再']):
+        return f'“{name}”仍只有 {size[1]} 句，几秒就看完了。按以下场次写足后再提交，只有作者原话要求短篇时才在 note 写“短篇”：\n' + lacks[0].split('：\n', 1)[-1]
+    return ''
 
 
 # ── where a short one has room ──
@@ -575,7 +624,10 @@ HE, PUTS = re.compile('[他她](?![们俩])'), re.compile('[他她]把')
 THEM, FICTION = re.compile('主角|他们俩|(?<![你们这那他她])两个人'), re.compile('故事|漫画|画|电影|剧|戏')  # the narrator speaks of the player as of somebody else
 MIND = re.compile('你[^。！？]{0,16}(?:觉得|以为|想[着起到了去问说看要]|[心本正还]想|决定|打算|不禁|忍不住|好奇|担[心忧]|搞不懂|不懂|明白|不知|知道|意识到|发现|注意到|感[到觉]|猜|怀疑|后悔|心虚|犹豫|纠结|期待|[害生]怕|庆幸|疑惑|满腹|一头雾水|'
                   '恍然|好笑|无[奈语]|心[里中头]|内心|脑[海子]|回想|记得|忘|惊讶|吃惊|震惊|惊喜|愣|紧张|尴尬|不好意思|松了|羡慕|开心|高兴|生气|难过|失落|愧疚)')
+ALL_TOLD, HALF = .65, .5  # none of the 274 chapters about people has more narration than the first, one in nine more than the second; over the first a text is brought down to the second
+REPORTS = re.compile('[“"「].{2,}[”"」]|说|问|答|告诉|解释|抱怨|嘟囔|嚷|喊|提起|讲|劝|催|念叨|道歉|承认|坦白|叮嘱|嘱咐|打听|商量|吵')  # narration that tells what could be heard
 HOW = {
+    '旁白比例': '把这几句改成在场的人自己说出来，写成“人物：台词”，一句可以换成两三句你来我往的话；旁白只留动作和你的反应，不再转述。好：“梁超杰：（翻遍口袋）完了，我的饭卡呢？！”坏：“梁超杰说饭卡不见了，急得直跺脚。”',
     '玩家称呼': '旁白里的玩家永远是“你”，两个人在一起时写“你们”。好：“你们同时把头低了下去。”坏：“两个人同时把头低了下去。”',
     '旁白句长': '把这几句各写到 35 至 60 字：从“你”写起，说清正在做的事、当时怎么想、紧跟着怎么了，用“于是”“没想到”“只好”连成一句，不添新情节；其余的句子不加长。'
             '好：“你本想装作没看见，没想到他抓起书包就往外跑，你只好丢下扫了一半的地，跟着追下楼去。”坏：“他低下头，手指在表格上划。”',
@@ -612,7 +664,8 @@ def prose(rows, fresh=False):
     """[{'sign', 'say', 'rows', 'how'}]: what sets a text off from the original, what differs most first. One of the seven signs proves nothing: only two and more are
     reported, which is so in 2 of 100 chapters of the original. `fresh`: a model has just written it, and models stop as soon as nobody complains. Then one sign is
     enough, a text is held against what three of four chapters of the original reach, and as many lines are named as it takes to get there. Besides them, and always:
-    narration that forgets who the player is (1 of 100 chapters of the original, every fourth of a weak model)."""
+    narration that forgets who the player is (1 of 100 chapters of the original, every fourth of a weak model) and people who hardly ever speak (none of 274 chapters
+    about people; a journey the narrator tells alone is a form of its own)."""
     told = {n: t for n, r in enumerate(rows) for t in [bare(r[1])] if t and not r[0]}
     said = {n: t for n, r in enumerate(rows) for t in [bare(r[1])] if t and r[0] not in ('', CHOICE)}
     words, mine = {n: ASIDE.sub('', t) for n, t in said.items()}, [n for n in said if rows[n][0] == ME]
@@ -628,6 +681,9 @@ def prose(rows, fresh=False):
     least, of = lambda share, count: -int(-share * count // 1), lambda n: f'只有 {n} 句' if n else '没有一句'
     strange = sorted(those(told, lambda n: '你' not in told[n] and THEM.search(told[n]) and not FICTION.search(told[n])))
     wrong, out = [{'sign': '玩家称呼', 'say': f'有 {len(strange)} 句旁白把玩家写成了旁人；原版的旁白始终称玩家为“你”。', 'rows': strange, 'how': HOW['玩家称呼']}] if strange else [], []
+    if many + talk > 19 and talk > 2 and many > ALL_TOLD * (many + talk):  # first what tells of words, then what is long; the first and the last line stay the narrator's
+        some = sorted([*told][1:-1], key=lambda n: (not REPORTS.search(told[n]), -len(told[n])))[:many - int(HALF * (many + talk))]
+        wrong.append({'sign': '旁白比例', 'say': f'{many + talk} 句里有 {many} 句旁白，人物很少开口；原版的旁白多占三成到四成半，人物剧情没有一章超过六成半。', 'rows': sorted(some), 'how': HOW['旁白比例']})
     for sign, enough, hit, lack, count, lines, say in (  # hit: hardly ever so in the original; lack: so many lines are missing to be like most of it
             ('旁白句长', many > 7, not wide, least(.27, many) - len(wide), many, among(set(told) - wide), f'{many} 句旁白里{of(len(wide))}超过 35 字，最长 {most} 字；原版十句里有四句。'),
             ('旁白主语', many > 7, len(he) >= .25 * many, len(he) - max(1, int(.06 * many)), many, among(he), f'{many} 句旁白里有 {len(he)} 句以“他”“她”开头，像在看别人；原版二十句里有一句。'),

@@ -40,10 +40,18 @@ def _book():
         stamp = path.stat().st_mtime_ns
         if getattr(_book, 'stamp', None) != stamp:
             value = json.loads(path.read_text(encoding='utf-8'))
-            _book.value, _book.stamp = {'topics': value.get('topics') or {}, 'people': value.get('people') or {}}, stamp
+            _book.value, _book.stamp, _book.words = {'topics': value.get('topics') or {}, 'people': value.get('people') or {}}, stamp, None
         return _book.value
     except (OSError, ValueError, AttributeError):
         return {'topics': {}, 'people': {}}
+
+
+def words():
+    """Everything the handbook says, as one text: a short name that stands in it is an everyday word as well."""
+    book = _book()
+    if getattr(_book, 'words', None) is None:
+        _book.words = '\n'.join(v.get('text') or '' for part in book.values() for v in part.values())
+    return _book.words
 
 
 def topic(name=None):
@@ -118,13 +126,13 @@ NAMED = re.compile(r'《[^》]*》|“[^”]*”|「[^」]*」|"[^"\n]{0,80}"')
 TURNED_DOWN = re.compile(r'(?:(?<![要用])不[用要必]|不需要|不想|不准|不是要?|无需|无须|用不着|别|勿|甭|(?<!要)不)(?:再|去|给我|帮我|帮忙|做|进行|什么|任何|多|太|全部|都|过度|来|怎么|特意|着急)*$')
 LEFT_ALONE = re.compile(r'(?:[、和与跟及][^，。；！？,;!?、\n]{1,10})*[^，。；！？,;!?、\n]{0,10}?(?:照旧|原样|别动|不变|别改|不[要用必改动](?:再)?(?:动|改|管|换|加|写|做|润|了|$)|不[动改](?=$|[，。；！？,;!?\n])|跟着走|保留|保持|算了|免了)')
 OVER = re.compile(r'(?:就|的话|先|暂时|也|都|什么的)*(?:不[用要必写做管出改]|不需要|算了|免了|省了)')
-COUNT = r'[一两几三四五六七八九十\d]+'
+COUNT = r'[一二两几三四五六七八九十\d]+'
 MAKE = r'(?:续写|扩写|编写|新写|重写|写|编(?![辑号码排入])|设计|规划|策划|构思|创作|制作|新建|新增|(?<![原后本起出过以将上下回看说])来|(?<![演拿写提说指找发超付])出|列|加|补|安排|想(?=[一个条段出要写有])|需要|希望有)(?![过着的了错好完到进回自现])'
 STORY = {  # something is to be told: a new event or storyline (`outline`: named so), lines in one that is there, one single line
     'new': re.compile(rf'{MAKE}[^，。；：！？\n]{{0,14}}?(?:剧情|故事|支线|主线|暗线|自己的线|事件|{COUNT} ?章|(?<!那)[下新后]一?章|续集|番外|约会|表白|告白|[戏幕](?!剧))|(?:[写来开]一?小?[条段场]|加一?小?[条场])(?=《|，|。|$|他|她|新|小?故事|剧情)|(?:往下|接着|继续|接下去)(?:写|编)'
                       rf'|{COUNT}章重写|这一?场戏?就?叫|还差[^，。]{{0,10}}(?:章|场|段|《|大寿|戏)|单独一条线|应该[^，。]{{0,8}}(?:有点|有个|有一|发生|反应)|有个(?:想法|点子|主意|灵感)'),
     'outline': re.compile('大纲|提纲'),
-    'passage': re.compile(rf'续写|扩写|重新?写|[提说问讲回]一句|[写补]完|[写补]长|写细|展开|[加补添插写](?:上|个)?{COUNT}?小?[句段](?!话?不)|[加补添插写][^，。；：《]{{0,8}}(?:[句段]|台词|对白|对话|旁白)|后面再?[加写](?![着过了])|[台对]?[词白话]太少|太短|太(?:平|干|淡|冷淡|突兀|仓促|赶|直白)|[加添多]点|波折|冲突|铺垫|悬念|伏笔|转折|说话不像|说点别的|让[^，。；！？\n]{{1,10}}(?:哭|笑|说|走|留下|出现|生气|道歉|开口)|(?:结尾|开头|这[段章]|那[段章])[^，。]{{0,4}}改(?!名)'),
+    'passage': re.compile(rf'续写|扩写|重新?写|[提说问讲回]一句|[写补]完|[写补]长|写细|展开|[加补添插写](?:上|个)?{COUNT}?小?[句段](?!话?不)|[加补添插写][^，。；：《]{{0,8}}(?:[句段]|台词|对白|对话|旁白)|后面再?[加写](?![着过了])|[台对]?[词白话]太少|太短|太(?:平|干|淡|冷淡|突兀|仓促|赶|直白)|[加添多]点|波折|冲突|铺垫|悬念|伏笔|转折|说话不像|说点别的|让[^，。；！？\n]{{1,10}}(?:哭|笑|说|走|留下|出现|生气|道歉|开口)|(?:结[尾局]|开头|这[段章]|那[段章])[^，。]{{0,4}}改(?!名)'),
     'line': re.compile(rf'(?:[这那]|第{COUNT}|最后|开头|末尾)一?句[^，。]{{0,10}}(?:改|换|写|太|怪|不好|自然|顺|加|补)|[改换][^，。]{{0,6}}[这那]一?句')}
 FOLLOWS = re.compile(r'以[^，。]{0,10}(?:剧情|事件|成稿|写好的|写成的|对话)[^，。]{0,4}为准|没?跟上|对一遍|同步|对齐|对不上|更新大纲|大纲[^，。]{0,6}更新')  # an outline is to say what has been written
 ABOUT = {
@@ -145,8 +153,9 @@ ABOUT = {
     'how': re.compile(r'^(?:请问)?(?:怎么|如何|怎样|在哪|从哪)|教我|教程')}
 LATER = re.compile('演完|之后|以后|过后|后来|选了?|看过|完成|当天|当晚|那天|事件')  # something outside the dialogue hangs on the story
 DOING = re.compile(r'改|换|加|减|做|弄|写|删|去掉|调|配|设|给|让|帮|来[一个]|能不能|想要|希望|太[多少大小长短贵快慢]|再')
-POLISH = re.compile(r'润色|修饰|校对|校正|精修|错别?字|别字|[写打]错[的了]?字|的地得|病句|语病|通顺|(?<![目坐])标点(?!击)')  # the author's own words are to be gone over
-CLOSER = re.compile(r'拗口|绕口|啰嗦|别扭|生硬|读[着起]来[^，。]{0,4}(?:怪|不顺)|口语化|书面化|自然[一点些]|更像原版|贴近原版|原版的?(?:口吻|语气|文风|味)|AI ?[味腔]')  # the same, unless something new is asked for
+POLISH = re.compile(r'润色|修饰|校对|校正|精修|错别?字|别字|[写打]错[的了]?字|的地得|病句|语病|不?通顺|(?<![目坐])标点(?!击)')  # the author's own words are to be gone over
+CLOSER = re.compile(r'拗口|绕口|啰嗦|别扭|生硬|读[着起]来[^，。]{0,4}(?:怪|不顺)|口语|书面化|太书面|自然[一点些]|更像原版|贴近原版|原版的?(?:口吻|语气|文风|味)|AI ?[味腔]')  # the same, unless something else is asked for
+MORE = re.compile(r'[补加添](?:上|进|个|点|[一两几三])|删|去掉|[改换]成(?!《)|让(?:[她他我]|主角)(?!的)|重新?(?:写|编|来)|多(?:聊|说|写)|结[局尾][^，。]{0,3}改')  # what is told changes, whatever is done to the words
 LESS = re.compile(r'压(?:到|缩|成|一压)|砍|删减|缩[短减]|精[简炼]|短一?[点些]|太长|(?:句|行|字)(?:以内|之内|以下)|(?:段|场|章|剧情|事件|对话)[^，。]{0,6}啰嗦')  # there is to be less of it: lines go, which polishing never does
 NEW = re.compile(r'续|扩|(?<![描改])写(?=[一两几三出个段新点上下些]|剧情|故事|台词|对话|结局|结尾)|编[一个段写出]|新建|新增|创建|设计|重写|加[一两几上段句]|补[一两几上写段句]|来一')
 READS = re.compile('检查|排查|核对|[写弄出]错|修正|有问题|[过理]一遍|毛病|断[了掉]')  # said of words as well as of settings
@@ -164,16 +173,25 @@ def wants(pattern, text, kept=LEFT_ALONE):
     return any(not TURNED_DOWN.search(text[max(0, m.start() - 16):m.start()]) and not kept.match(text, m.end()) for m in pattern.finditer(text))
 
 
+def _beside(text):
+    """Whether a clause that does not speak of the wording asks for something: then more is wanted than going over the words."""
+    return any(re.search('[加补添插写续编删去换改让要想多]', c) and re.sub('说法|[全部都掉顺理调整通过更不换]', '', FILLER.sub('', c)) for c in re.split('[，。；！？,;!?\n]+', text) if not CLOSER.search(c) and not re.search('(?:别|不[要用])[改动]', c))
+
+
 def about(text):
     """What a message asks for: words of STORY and ABOUT, `polish` for the author's own words, `sync` for an outline that follows the story."""
     t = bare(text)
     t = t if len(t) < 800 else t[:400] + '\n' + t[-400:]  # a story pasted into the message: what is wanted stands before or behind it
     less = wants(LESS, t, OVER)
-    polish = not less and (wants(POLISH, t, OVER) or not NEW.search(t) and not STORY['line'].search(t) and wants(CLOSER, t, OVER)) and not (PICTURES.search(t) and not TELLING.search(t))
+    polish = not less and (wants(POLISH, t, OVER) or not NEW.search(t) and not STORY['line'].search(t) and wants(CLOSER, t, OVER) and not _beside(t)) and not (PICTURES.search(t) and not TELLING.search(t))
     story = {k for k, p in STORY.items() if wants(p, t, OVER)}
     if polish:  # “检查有没有错字” is about the words, “触发不了的也修好” is not
-        story = story & {'new', 'passage'} if NEW.search(t) else set()
+        more = wants(MORE, t)
+        story = story & {'new', 'passage'} if more or NEW.search(t) else set()
+        story |= {'passage'} if more and not story else set()
         t = READS.sub('', t)
+    else:  # “改得更像原版” is about nothing of the original
+        t = CLOSER.sub('', t)
     out = {k for k, p in ABOUT.items() if wants(p, t)} | ({'lines'} if less and not STORY['line'].search(t) else set())
     if 'outline' in story:
         story = {'sync'} if FOLLOWS.search(t) else {'new'}
@@ -190,6 +208,67 @@ def about(text):
     if 'draw' in out and not re.search('演出|站位|登场', t):
         out.discard('staging')
     return ({'polish'} if polish else set()) | story | out - ({'draw'} if 'files' in out else set())
+
+
+# ── write, not yet, or something else ──
+# What is said about writing is told by clauses of which every word is known. One word more, and the clause is a wish, a question or a part of the story:
+# “可以” is a yes and “可以多一点冲突” is none, “接着写下一章” asks for a chapter and “接着写短信” does not. Whoever is in doubt begins nothing.
+# The table in test_assistant_inside.py says what comes of which words: a word goes into a list here only for a line there.
+CHAPTER = re.compile(rf'(?:第|前){COUNT}(?:[、和到至~-]第?{COUNT})*章|(?:(?:[下后]一?|每一?|各|逐|所有|全部|后面|剩[下余]|其余|余下)的?)?(?:{COUNT})?章节?|(?:剩[下余]|其余|余下|后面)的?')
+YES = re.compile('嗯+|可以|行|好|对(?!话)|是|没啥?问题|没意见|同意|确认|通过|不错|喜欢|满意|棒|定|不变|ok|(?<=[就先])这[样么]|(?<=按)这[个样]', re.I)
+WRITE, GO = re.compile('[编开]?写(?!得)|动笔'), re.compile('开始|继续|接着|往下')
+OFF = re.compile('别|不要|不用|不(?=写|动|编|按|开始|继续)|暂时?|[放存]|等[等会]?|再说|以后|晚点|明天|改天|(?:(?<![帮给你])(?:我来|我?自己来?)|(?<![帮给])我(?=写))(?!写(?:好|完|过|了|的))')  # not now, or not by the assistant
+THINKS = re.compile('(?:(?<![给帮])我(?:先|再|还|得|要|自己|没)*(?:想|看|改|考虑)|(?<!你)(?:[再先没](?:想|看|考虑)|[再没]定))(?!了|过|完了|好了|可以|行)')
+KNOWN = re.compile('|'.join(p.pattern for p in (CHAPTER, YES, WRITE, GO, OFF)) + '|不过|[的了吧啊呀啦哦耶滴哒那就但先都也还很挺太我你来把帮给让里着完看试只仅和再没得要想改动]|觉得|感觉|整体|大纲|本线|这[个份]?|全部?|一起|一下?|按照?|照着?|请|麻烦|现在|然后|直接|正文|剧情|对话|出来|接?下[去来]|效果|考虑|回复', re.I)
+TOLD = re.compile('没(?!啥?问题|意见)|改|写的|写(?:完|好|出来).*了$|写(?:完|好|出来)?了(?!吧|$)')  # it is told or asked what has been written, or something has to be changed
+
+
+def clauses(text, names=()):
+    """The clauses of a text without their blanks. `names`: [(a title, the word that takes its place)]; a title that is an everyday word counts only as 《…》."""
+    for name, by in names:
+        for said in (f'《{name}》', f'“{name}”', *([name] if len(name) > 1 and KNOWN.sub('', name) else [])):
+            text = text.replace(said, by)
+    out = []
+    for parts in map(str.split, re.findall(r'[^，。；：！？,;:!?\n]+[？?]?', bare(text))):
+        whole = ''.join(parts)
+        out += [whole] if len(parts) < 2 or heard(whole) else parts  # some write a blank instead of a comma
+    return [c for c in out if c]
+
+
+def heard(clause):
+    """What a clause says about writing: `go` (all of it), `some` (the chapters it names), `on` (go on, with whatever it was), `yes`, `only` (a yes to the outline, for the
+    time being), `held` (not now, or not by the assistant), `later` (not decided yet), or '' for everything else."""
+    if clause[-1:] in '？?' or len(clause) > 30 or KNOWN.sub('', clause):
+        return ''
+    some, writes, off, thinks = CHAPTER.search(clause), WRITE.search(clause), OFF.search(clause), THINKS.search(clause.split('写')[0])  # “写出来我看看” puts nothing off
+    if off or thinks:
+        if some or writes or re.search('动|放|正文|剧情', clause):
+            return 'held'
+        return 'later' if thinks or not re.search('不(?!过)|别', clause) else ''
+    if TOLD.search(clause) or re.search('写了$', clause) and not re.search('把|帮|可以', clause):
+        return ''
+    rest = re.sub('[按照依][^章]{0,4}大纲', '', clause)
+    if writes and '大纲' in rest and (not some and not re.search('正文|剧情|对话', rest) or re.search('大纲[先再都也就你我]*[写完]|写.{0,8}大纲(?!里|中|的?[第剩后])', rest)):
+        return ''  # the outline itself is to be written, nothing by it
+    if writes or GO.search(clause):
+        return ('some' if some else 'go') if writes else 'on'
+    if not YES.search(clause) or re.search(COUNT + '章', clause):  # “第一章可以” is no yes to the rest
+        return ''
+    return 'only' if re.search('[只仅先](?:确认|定|这[样么])', clause) else 'yes'
+
+
+def chapters(clause, left):
+    """Which chapters a clause names. `left`: the numbers of those that are not written yet, in their order."""
+    import mod_advice
+    out = set()
+    for m in CHAPTER.finditer(clause):
+        found, first = [mod_advice.figure(x) for x in re.findall(COUNT, m[0])], m[0][0]
+        if first in '第前':  # “第一章”, “第一到第三章”, “前两章”
+            out |= {*range(1 if first == '前' else found[0], found[-1] + 1)} if first == '前' or re.search('[到至~-]', m[0]) else {*found}
+        else:  # “下一章”, “两章”, or all that are left
+            few = re.match(rf'[下后]?(?:{COUNT})?章(?!节)', m[0])
+            out |= {*left[:few and (found or [1])[0] or None]}
+    return out & {*left}
 
 
 REQUEST = re.compile(r'[加补添插写续编润]|再?来一|安排|设计|扩|长一点|想要')
@@ -400,6 +479,7 @@ def for_message(session, text, context, agreed=None, known=(), cast=()):
 
 VOICE = re.compile(r'润色|修饰|精修|通顺|病句|语病|' + CLOSER.pattern)  # more than mistakes: how somebody speaks begins to matter
 AS_IT_IS = '本条要求润色作者写好的文字，按专题“润色规范”处理：只改字面，句子不增加、不删除、不合并，说话人、先后、演出与选项走向不变，没有毛病的句子不动。没有说明程度时按“通顺”；要求贴近原版时，先用 read_guide 读说话人的“人物 名字”。'
+BESIDES = '本条要求中有一项是润色。润色的部分按专题“润色规范”处理：原有的句子只改字面，不改说话人与先后，没有毛病的不动。作者另外要求增加、删去或改写的内容照做，不受此限。'
 BY_LINE = {True: '在回复中逐句列出改前与改后，不写入模组。', False: '先读原文，再用 edit_line 逐句只改 text，不需要用 propose 提交方案。完成后说明改了几句、主要改了哪些地方。'}
 READY = '写剧情'  # everything that has to be known before a story is written, as one topic
 STAGED = {'enter', 'cast', 'expression', 'expressions', 'exit', 'actions', 'background', 'outfit', 'screen', 'cg'}
@@ -452,7 +532,7 @@ def decisions(tool, given):
 SCALE = '篇幅 '  # and the key or title of a chapter: it is sent back for what it lacks only once
 
 
-def lacking(author, mod, given, fresh):
+def lacking(author, mod, given, fresh, again=True):
     """What whole chapters lack before anything is written, everything at once: afterwards nobody writes them anew. `fresh`: takes the marks of the chapters and
     says which of them have not been sent back yet."""
     import studio_chapter
@@ -464,10 +544,11 @@ def lacking(author, mod, given, fresh):
     found = {k: r for k, r in outlines.rows(author, pid).items() if r['state'] == outlines.AGREED}
     for e in events:
         chapter = (outlines.meant(found, e, given.get('storyline')) or (0, None))[1]
-        lacks = studio_chapter.wanting(author, pid, e, e['lines'], chapter)
-        if lacks and fresh([SCALE + str(e.get('key') or e.get('title') or '')]):
-            out.append(f'“{e.get("title") or (chapter or {}).get("title") or e.get("key") or "未命名"}”还差以下内容：\n' + '\n'.join(f'{n}. {x}' for n, x in enumerate(lacks, 1)))
-    return '\n'.join([*out, '补好后再次提交，一次可以只提交一两章。作者要求如此的，原样再提交即可，不会再退回。', studio_chapter.first()]) if out else ''
+        lacks = studio_chapter.wanting(author, pid, {**e, 'storyline': e.get('storyline') or given.get('storyline')}, e['lines'], chapter)
+        back = studio_chapter.sent_back(e.get('title') or (chapter or {}).get('title') or e.get('key') or '未命名', SCALE + str(e.get('key') or e.get('title') or ''), lacks, fresh, again)
+        out += [back] * bool(back)
+    again = [x for x in out if '还差以下内容' not in x]
+    return '\n'.join([*out, *(['补好后再次提交，一次可以只提交一两章。篇幅以外的几处，作者要求如此的，原样再提交即可，不会再退回。', studio_chapter.first()] if len(again) < len(out) else [])])
 
 
 def before_writing(session, tool, given, author=None):
@@ -487,7 +568,7 @@ def before_writing(session, tool, given, author=None):
                 names = [*(['编辑惯例'] if edit else []), *(['剧情规则'] if whole else []), *([] if own else [SMALL[0]]), *names]
             else:
                 names = [*WRITING[own:]]  # the words of the author themselves are not gone over
-    lacks = lacking(author, session.data['project'], given, lambda marks: _fresh(session, marks)) if whole and not polish and not own else ''
+    lacks = lacking(author, session.data['project'], given, lambda marks: _fresh(session, marks), not edit) if whole and not polish and not own else ''
     return '\n\n'.join(filter(None, [lacks, inside(_text(_fresh(session, [*names, *cards], unless=['人物 主角'])))]))  # for the protagonist's card alone nothing is turned back
 
 
@@ -592,13 +673,17 @@ def context(assistant, session, item):
         if session.data['mode'] != 'read' and agreed is None:
             told, agreed = assistant_story.at_hand(assistant, session, text, c)
             lines += told
+        try:
+            lines += assistant_story.mentioned(assistant, session, text, '\n'.join(lines))
+        except Exception as error:  # the same
+            assistant.server.error_logs.write(error, operation='AI 助手：读取模组')
     import assistant_memory
     lines += assistant_memory.notes(assistant, session, item)
     told = session.data.pop('told', None)
     if told:
         lines.append(told)
     if 'polish' in asked:
-        lines.append((AS_IT_IS if asked == {'polish'} else AS_IT_IS.replace('本条要求润色', '本条要求中有一项是润色')) + BY_LINE[session.data['mode'] == 'read' or not session.data['project']])
+        lines.append((AS_IT_IS if asked == {'polish'} else BESIDES) + BY_LINE[session.data['mode'] == 'read' or not session.data['project']])
     names, text = for_message(session, text, c, agreed, known, cast)
     if names:
         item['topics'] = names

@@ -18,6 +18,243 @@ import studio_outline
 topics = lambda text: re.findall(r'^〈(.+)〉$', text.replace('\\n', '\n'), re.M)
 
 
+# ── what authors say, and what comes of it ──
+# In the conversation, while the mod has one outline (《雨天》, 第 1 章“一起躲雨”, 第 2 章“还伞”) of which nothing is written: what comes of a message | while the outline is a draft | once it is
+# agreed to | topics that have to come along | the title of the outline, when it is another | edit mode. 写: its chapters are asked for; -: nothing begins, nothing is agreed to.
+MESSAGES = """
+写第一章 | - | 写
+按大纲写 | 写 | 写
+按大纲开始写吧 | 写 | 写
+就按这份大纲写 | 写 | 写
+就按《雨天》写第一章 | 写 | 写
+把《雨天》剩下的章都写完 | 写 | 写
+大纲没问题，开始写正文吧 | 写 | 写
+雨天那条线，照大纲把第一章写出来 | 写 | 写
+帮我把大纲里的第二章写了，短一点 | 写 | 写
+写第二章，结尾要轻松一点 | - | 写
+接下来写第二章 | - | 写
+接着写下一章 | - | 写
+继续写后面的章节 | - | 写
+剩下的两章都写了吧 | - | 写
+全部写完 | - | 写
+大纲就这样定了，写吧 | 写 | 写
+大纲OK 可以开始写了 | 写 | 写
+按大纲把每一章都写出来，对话自然一点 | 写 | 写
+第一章可以写了 | - | 写
+你写第二章，第一章我自己来 | - | 写
+把第一章的对话写出来 | - | 写
+现在请写第一章 | - | 写
+大纲我写好了，你按大纲写第一章吧 | 写 | 写
+按大纲写第一章，注意几点：1、薛诗蕾不要一上来就热情；2、下雨的声音要写出来；3、最后不要表白 | 写 | 写
+先别写，大纲我再想想 | - | -
+大纲先放着，暂时不写 | - | -
+第二章先别写 | - | -
+先不要开始写，我还没看完 | - | -
+剩下的我自己写 | - | -
+明天再写第二章 | - | -
+等我把大纲改完再写 | - | -
+晚点再写吧，先聊聊人物 | - | -
+不要按这个大纲写 | - | -
+大纲不要了，写点别的 | - | -
+先不按大纲写，我还要想想 | - | -
+大纲改一下再写 | - | -
+第二章不写了 | - | -
+按大纲写第一章？我再考虑一下 | - | -
+要不要现在就开始写第一章呢 | - | -
+今天先到这里，后面的以后再写 | - | -
+把大纲写详细一点 | - | -
+帮我把大纲写完 | - | -
+大纲写得不错 | - | -
+大纲第二章改成在图书馆 | - | -
+大纲里第二章的选项写具体一些 | - | -
+给罗晓纯写个大纲 | - | - | 大纲写法
+再写一份大纲，关于毕业旅行 | - | - | 大纲写法
+写第二章的大纲 | - | -
+大纲先写三章 | - | -
+大纲里写了第二章 | - | -
+大纲先定下来，然后写第一章吧 | 写 | 写
+第二章的标题写错了，应该叫《还你伞》 | - | -
+第二章写到哪了 | - | -
+大纲里写没写她妈妈 | - | -
+你觉得第一章怎么写比较好 | - | -
+第一章写得太短，帮我加长 | - | -
+大纲里每章写清楚发生在哪一年 | - | -
+照着大纲的格式给罗晓纯也写一份 | - | -
+继续画薛诗蕾的立绘 | - | - | 画风 立绘
+接着给薛诗蕾写几条短信 | - | - | 其他内容
+继续检查有没有问题 | - | - | 检查与修复
+接着配乐 | - | - | 配乐规律
+开始做一个新物品：红豆糖水 | - | - | 其他内容
+剩下的错别字也改掉 | - | - | 润色规范
+下一章先不急，先把人物立绘画了 | - | - | 画风 立绘
+继续润色《放学后》 | - | - | 润色规范
+写一条罗晓纯的支线，和雨天那条没关系 | - | - | 大纲写法
+写一段雨天的戏，她把伞借给我 | - | - | 剧情流程
+给雨天这条线的背景音乐换一首 | - | - | 配乐规律
+第一章的背景换成书店，别的不动 | - | -
+开始吧 | - | -
+谢谢，写得真好 | - | -
+按《先别说再见》写第一章 | 写 | 写 |  | 先别说再见
+把《我自己写的信》剩下的写完 | 写 | 写 |  | 我自己写的信
+接着写《重新开始》的下一章 | 写 | 写 |  | 重新开始
+《继续》的大纲改一下第二章 | - | - |  | 继续
+写《不用等我》的第二章 | 写 | 写 |  | 不用等我
+《开始的地方》配什么音乐好 | - | - | 配乐规律 | 开始的地方
+给《写信》的第一章加一个选项 | - | - |  | 写信
+《先别说再见》先别写 | - | - |  | 先别说再见
+大纲我看了，整体可以，不过第二章我想改成两个人在图书馆碰见，她先把伞还我，再聊到昨天的事，你先把大纲改好，正文先不要写 | - | -
+今天先到这里，第一章我自己写完了，你帮我看一下有没有错别字，别的不用动 | - | - | 润色规范
+我想先把薛诗蕾的性格定下来再写大纲，你先帮我把她的人物介绍写了 | - | -
+写第二章 | - | 写 |  |  | 编辑
+第一章的好感加到 3 | - | - | 效果与数值 要点 |  | 编辑
+接着改下一句 | - | - |  |  | 编辑
+先别动大纲里的第二章 | - | - |  |  | 编辑
+"""
+# Typed on the card of that outline. 写: agreed, all chapters; 写1: only the first; 定: agreed, nothing is written yet; 改: it goes back and is shown once more; 改写: it goes back and is then written without
+# another card; 等: nothing is decided.
+ON_THE_CARD = """
+可以 | 写
+好，就这样写 | 写
+嗯 | 写
+没问题，开始吧 | 写
+我觉得可以，写吧 | 写
+按大纲写 | 写
+ok | 写
+不错，很喜欢，直接写吧 | 写
+行，都写了吧 | 写
+挺好的，就按这个来 | 写
+对，写吧 | 写
+好滴 | 写
+好啊，两章一起写吧 | 写
+感觉很满意，开始编写 | 写
+可以，先不写 | 定
+大纲先这样，正文我自己写 | 定
+好的，明天再写 | 定
+大纲可以，正文先别动 | 定
+可以，先不要写 | 定
+可以，改天写 | 定
+大纲先这样 | 定
+仅确认 | 定
+可以，先写第一章看看 | 写1
+只写第一章 | 写1
+行，先写一章试试 | 写1
+可以，第二章我写 | 写1
+可以加一章结局 | 改
+可以多一点冲突 | 改
+第二章改成在图书馆 | 改
+通过率太低 | 改
+不行，太老套了 | 改
+好像太长了 | 改
+可以把第二章放到冬天吗 | 改
+第一章不错，第二章不行 | 改
+换成冬天的故事 | 改
+要是第二章也下雨就好了 | 改
+我再想想 | 等
+可以，等我看完再说 | 等
+等等，我自己改一下 | 等
+可以，我还没看完 | 等
+我改一下 | 等
+我还要考虑一下 | 等
+我得想想 | 等
+先存着 | 等
+可以，不过先等等 | 等
+可以，第二章标题改成《多了一针》 | 改
+可以，但是短一点 | 改
+可以，第二章标题改成《多了一针》，直接写吧 | 改写
+行，还伞换到车站，然后直接写 | 改写
+"""
+# A request for a story: whether its outline is shown before anything is written. RULES: the same with a rule in the long-term memory.
+SHOWN = """
+直接写一份大纲给我看 | 看
+帮我直接写个大纲 | 看
+写一条薛诗蕾的支线，她没和家里商量，直接改志愿去了外地 | 看
+先出大纲，好感加多少不用问我 | 看
+写一条线，旁白直接写动作，不要比喻 | 看
+不用写思路了，直接出大纲 | 看
+写一条雨天的线，直接写成两章，先给我看大纲 | 看
+写一条薛诗蕾的线，不用给我看大纲，直接写 | 免
+写一条支线，直接写吧，别问我了 | 免
+写两章薛诗蕾的剧情，不用等我确认 | 免
+大纲跳过，直接写正文 | 免
+直接写一条薛诗蕾的支线，你定就好 | 免
+"""
+RULES = """
+以后好感加多少不用问我，你来定 | 看
+旁白直接写动作，不要写比喻 | 看
+以后错别字直接改 | 看
+以后短信不用给我看，直接发 | 看
+以后先出大纲再写 | 看
+以后配乐不用等我确认 | 看
+以后写剧情不用出大纲，直接写 | 免
+以后剧情直接写，不用问我 | 免
+写剧情不用等我确认 | 免
+"""
+WORDING = """
+薛诗蕾那段太生硬了，改自然一点 | 只润色
+读起来不顺，帮我顺一下 | 只润色
+台词口语化一点 | 只润色
+改得自然一些，别改剧情 | 只润色
+别扭，换个说法 | 只润色
+读起来怪怪的，帮我重新写 | 不止
+这段有点生硬，让她先生气再原谅我 | 不止
+改得更像原版，把结局改成分手 | 不止
+润色一下，结尾补上她道歉 | 不止
+口语化一点，把第三句删掉 | 不止
+润色，顺便把结局改了 | 不止
+自然一点，不要一上来就表白 | 不止
+"""
+# How many lines a chapter gets by it at most, about; -: nothing was said of that.
+LENGTHS = """
+写一条薛诗蕾的线，每章八百字左右 | 33
+写一条薛诗蕾的线，每章一千字 | 42
+写一条薛诗蕾的线，每章不超过五百字 | 21
+写一条薛诗蕾的线，每章别写太长 | 25
+写一条薛诗蕾的线，短小一点 | 25
+写一条薛诗蕾的线，每章三十句 | 30
+写五章薛诗蕾的剧情，全部加起来五千字 | 42
+写一条线，她给我写了一封三千字的信 | -
+写一条线，罗晓纯要写八百字检讨 | -
+"""
+# What a message calls by its name, in a mod with these names.
+MOD = {'剧情线': ['广播站', '日常', '薛诗蕾'], '大纲': ['雨天', '开始'], '事件': ['放学后', '生日', '停刊', '还伞', '第一次见面', '继续', '考试', '旧磁带', '车站', '结局'], '人物': ['江小满', '老师', '邓一舟'], '物品': ['雨伞', '红豆糖水', '磁带', '信']}
+NAMES = """
+广播站这条线从头到尾过一遍 | 广播站
+广播站太长了，砍一章 | 广播站
+把停刊的结尾改一下 | 停刊
+《生日》的好感加多了 | 生日
+他生日那天送她红豆糖水 | 红豆糖水
+给放学后补一段 | 放学后
+放学后她来找我，两个人去吃粉 | -
+继续 | -
+接着写还伞 | 还伞
+让江小满在第一次见面里多说两句 | 第一次见面，江小满
+小满的台词太少了 | 江小满
+加点日常的互动 | -
+日常这条线的事件太散了 | 日常
+考试前一天晚上她打电话来 | -
+“考试”改到初三 | 考试
+旧磁带这个事件触发不了 | 旧磁带
+磁带卖五块钱 | 磁带
+把雨伞给她 | 雨伞
+她没带雨伞 | -
+老师进来了，大家安静 | -
+《雨天》的大纲再改改 | 雨天
+雨天那条线先别动 | 雨天
+下雨天她没带伞 | -
+开始吧 | -
+把那封信拿给他 | -
+《信》的图标换一个 | 信
+邓一舟和江小满吵架 | 江小满，邓一舟
+在车站碰见他 | -
+把事件车站删掉 | 车站
+检查旧磁带和停刊 | 旧磁带，停刊
+你觉得结局怎么样 | -
+加一个悲伤的结局 | -
+"""
+rows = lambda table: [[x.strip() for x in line.split(' | ')] for line in table.strip().split('\n')]
+ROW = {'title': '雨天', 'events': [{'title': '一起躲雨'}, {'title': '还伞'}]}
+
+
 class Words(unittest.TestCase):
     """What a message says, without a mod."""
 
@@ -35,10 +272,36 @@ class Words(unittest.TestCase):
             self.assertLess(rules.tells(open_, ['放学后', '邓一舟']), 3, open_)
             self.assertGreater(rules.tells(told, ['放学后', '邓一舟']), 3, told)
 
-    def test_a_yes_in_words_is_a_yes(self):
-        for words, agrees, wish in (('可以，第二章标题改成《多了一针》，直接写吧', True, True), ('可以，直接写吧，不用大纲', True, False), ('没问题，开始吧', True, False), ('其余不变，第一章放到秋天', True, True), ('要不换成冬天的故事吧', False, None), ('好像太长了', False, None), ('对话太少', False, None),
-                                    ('可以再轻松一点', False, None), ('可以，改好再给我看一下', False, None), ('行不行啊？', False, None), ('确认一下第二章的时间', False, None)):
-            self.assertEqual((story.agrees(words), story.wish(words) if agrees else None), (agrees, wish), words)
+    def test_only_a_clear_yes_is_a_yes(self):
+        """Every clause of a yes consists of words that are known. One word more, and the outline goes back instead of being written."""
+        for words, wanted in rows(ON_THE_CARD):
+            how, numbers = story.answered(words, ROW, [1, 2])
+            self.assertEqual({'write': '写' + ''.join(map(str, numbers or [])), 'only': '定', 'wait': '等', 'says': '改', 'then': '改写' if story.waived(words) else '改'}[how], wanted, words)
+        for words, how in (('可以，第二章加一处波折', 'then'), ('其余不变，第一章放到秋天', 'then'), ('可以，直接写吧，不用大纲', 'then'), ('没问题，开始吧', 'write'), ('要不换成冬天的故事吧', 'says'), ('可以再轻松一点', 'says'), ('行不行啊？', 'says'), ('确认一下第二章的时间', 'says')):
+            self.assertEqual(story.answered(words)[0], how, words)
+        self.assertEqual([story.answered(t, ROW, left) for t, left in (('先写下一章', [2]), ('第一章先写', [2]), ('剩下的写了吧', [1, 2]))], [('write', None), ('only', None), ('write', None)], 'what is written already is not written again')
+
+    def test_permission_covers_what_it_is_about(self):
+        for table, rule in ((SHOWN, False), (RULES, True)):
+            for words, wanted in rows(table):
+                self.assertEqual('免' if story.waived(words, rule=rule) else '看', wanted, words)
+        for words, wanted in (('以后改台词不用给我看方案', True), ('以后错别字直接改', False)):  # a few lines instead of a story
+            self.assertEqual((story.waived(words, False, True), story.waived(words, True, True)), (wanted, False), words)
+        self.assertEqual([story.waived(t, False) for t in ('加一段吵架的戏，直接加就行', '给放学后补一段，不用给方案', '给放学后补一段')], [True, True, False])
+
+    def test_going_over_the_words_is_not_changing_the_story(self):
+        for words, wanted in rows(WORDING):
+            self.assertEqual('只润色' if rules.about(words) == {'polish'} else '不止', wanted, (words, rules.about(words)))
+        self.assertTrue({'polish', 'passage'} <= rules.about('润色一下，结尾补上她道歉'))
+        self.assertEqual([rules.about(t) for t in ('重新润色一遍', '有几句不通顺，帮忙改改', '润色一下，让台词更通顺')], [{'polish'}] * 3)
+
+    def test_how_long_it_is_to_be_arrives_in_every_way_of_saying_it(self):
+        import studio_chapter
+        class Session: ledger = None
+        for words, wanted in rows(LENGTHS):
+            Session.data = {'items': [{'k': 'user', 'text': words}]}
+            size = studio_chapter._wished(story.length(Session, 'create_events')[0], True, 5)  # in an outline of five chapters
+            self.assertTrue(size is None if wanted == '-' else size and size[0] <= int(wanted) <= size[2] + 1, (words, size))
 
     def test_the_window_and_the_everyday_words_bring_what_they_take(self):
         class Session: data = {}
@@ -157,7 +420,8 @@ class Inside(base.Assisted):
         def tried(text, code, tool='add_lines', **given):
             def work():
                 got = self.call(tool, **given)
-                got = self.call(tool, **given) if got.get('code') == 'read_first' else got  # it brings what it takes
+                for _ in range(2):  # it brings what it takes, and a chapter that is far too short goes back twice
+                    got = self.call(tool, **given) if got.get('code') == 'read_first' else got
                 self.assertEqual(got.get('code') or 'written', code, text)
             self.answer(work, text)
         tried('放学后的结尾加两句，薛诗蕾说风大，树叶在响', 'written', event=EVENT, lines=self.LINES)
@@ -207,7 +471,7 @@ class Inside(base.Assisted):
         def work():
             made = self.propose(kind='大纲', title='雨天', events=CHAPTERS)
             self.assertIn('"outline": 1', made['next'])
-            self.assertIn('先把改动写进大纲', self.write_chapters('after')['error'])
+            self.assertIn('大纲还是草稿', self.write_chapters('after')['error'], 'a chapter is not written past its outline')
             self.assertIn('逐章编写', self.propose(kind='大纲', outline=1, events=[{'key': 'after', 'title': '多了一针'}])['answer'])
         self.answer(work, '出一份大纲')
         self.assertEqual(([e['title'] for e in self.outline()['events']], self.outline()['state'], len(self.questions), len(self.ordered)), (['一起躲雨', '多了一针'], '已确认', 1, 1))
@@ -221,12 +485,15 @@ class Inside(base.Assisted):
         self.answer(work, '出一份大纲')
         self.assertEqual((len(self.questions), self.ordered), (2, []))
 
-    def test_a_wish_that_was_not_put_in_is_remembered_with_the_next_message(self):
+    def test_an_outline_with_a_wish_in_it_is_shown_once_more(self):
+        """“可以，第二章标题改成《多了一针》” is no order to write, and nobody has seen the outline with the wish in it. The wish is not lost when the answer ends before that."""
         self.reply = '可以，第二章标题改成《多了一针》'
-        self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '出一份大纲')
+        self.answer(lambda: self.assertIn('再给作者看一次', self.propose(kind='大纲', title='雨天', events=CHAPTERS)['next']), '出一份大纲')
+        self.assertEqual((self.outline()['state'], self.ordered), ('草稿', []))
+        self.reply = 'write'
         self.answer(lambda: self.propose(kind='大纲', outline=1, events=[{'key': 'after', 'title': '多了一针'}]), '继续')
         self.assertIn('第二章标题改成《多了一针》', self.told[-1])
-        self.assertEqual((self.outline()['state'], len(self.questions)), ('已确认', 1))
+        self.assertEqual((self.outline()['state'], len(self.questions), len(self.ordered)), ('已确认', 2, 1))
 
     # ── the three answers ──
     def test_the_three_answers_on_the_card_of_an_outline(self):
@@ -263,10 +530,172 @@ class Inside(base.Assisted):
         self.assertIsNone(story.at_hand(self.helper, self.session, '接着写', {'items': [{'table': 'EvtCfg', 'id': EVENT}]})[1], 'the event that is open is meant')
         self.reply = 'no'
         self.answer(lambda: self.propose(kind='大纲', title='还没定', events=[{**CHAPTERS[1], 'key': 'x', 'title': '另一章', 'after_option': None}]), '再出一份大纲')
-        story.at_hand(self.helper, self.session, '《还没定》的大纲，第一章写得怎么样？')
-        self.assertEqual(self.outline('2')['state'], '草稿', 'a question agrees to nothing')
-        self.assertIsNotNone(story.at_hand(self.helper, self.session, '就按《还没定》写第一章')[1])
-        self.assertEqual(self.outline('2')['state'], '已确认', 'whoever wants it written has agreed to it')
+        def write():
+            self.said = self.call('write_chapters', outline=2)
+        self.answer(write, '《还没定》的大纲，第一章写得怎么样？')
+        self.assertEqual((self.said['code'], self.outline('2')['state']), ('not_agreed', '草稿'), 'a question agrees to nothing')
+        self.answer(write, '就按《还没定》写第一章')
+        self.assertEqual((self.said.get('accepted'), self.outline('2')['state'], self.ordered[-1]['keys']), (True, '已确认', ['x']), 'whoever wants it written has agreed to it')
+
+    def lay(self, state='草稿', title='雨天', key='1', **more):
+        """An outline that is in the mod already."""
+        path = self.project.path / 'StudentAgeStudio/outlines.json'
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({key: studio_outline.clean({'title': title, 'state': state, 'events': CHAPTERS, 'helped': True, **more}, 1)}, ensure_ascii=False), encoding='utf-8')
+        return path
+
+    def hears(self, text, work='story', page=None):
+        """What the editor makes of a message in a new conversation: (what the model is told, the topics that come along)."""
+        self.begin(guides=True)
+        self.session.data['work'] = work
+        item = {'k': 'user', 'text': text, 'files': [], 'context': page or {}}
+        self.session.data['items'].append(item)
+        return rules.context(self.helper, self.session, item), item.get('topics') or []
+
+    def test_nothing_begins_because_a_word_was_in_a_message(self):
+        for text, draft, agreed, *more in rows(MESSAGES):
+            topics, title, work = [*more, '', '', ''][:3]
+            for state, wanted in (('草稿', draft), ('已确认', agreed)):
+                path = self.lay(state, title or '雨天')
+                before = path.read_bytes()
+                told, brought = self.hears(text, 'edit' if work else 'story')
+                self.assertEqual(path.read_bytes(), before, 'a message changes nothing in the mod')
+                self.assertNotIn('作者要求编写已确认', told, 'what the author wants stands in their own words')
+                ordered = 'write_chapters' in told and story.at_hand(self.helper, self.session, text)[1] == []
+                story.taken_as_agreed(self.helper, self.session, 1)  # somebody sets out to write, whatever the words were
+                self.assertEqual((ordered, self.outline()['state']), (wanted == '写', '已确认' if '写' in (wanted, '' if state == '草稿' else '写') else '草稿'), (state, text, told))
+                if topics and state == '已确认':
+                    self.assertIn(topics, brought, text)
+        self.lay('草稿')
+        for text in ('《雨天》接着写两个人去图书馆', '大纲没问题'):
+            self.assertIn('《雨天》（编号 1）是草稿，作者尚未确认', self.hears(text)[0], 'in doubt there is information')
+
+    def test_what_is_typed_on_the_outline_card_starts_no_more_than_it_says(self):
+        for n, (self.reply, orders, state, said) in enumerate((('可以，先写第一章看看', ['rain'], '已确认', '逐章编写'), ('可以加一章结局', None, '草稿', '作者的意见'), ('可以，等我看完再说', None, '草稿', '暂未决定'), ('大纲先这样，正文我自己写', None, '已确认', '暂不编写'), ('按大纲写', ['rain', 'after'], '已确认', '逐章编写'))):
+            self.begin()
+            self.ordered.clear()
+            (self.project.path / 'StudentAgeStudio/outlines.json').unlink(missing_ok=True)
+            self.answer(lambda: self.assertIn(said, self.propose(kind='大纲', title='雨天', events=CHAPTERS)['answer']), '出一份大纲')
+            self.assertEqual(([o['keys'] for o in self.ordered], self.outline()['state']), ([orders] if orders else [], state), self.reply)
+        self.reply = '可以，等我看完再说'
+        self.begin()
+        (self.project.path / 'StudentAgeStudio/outlines.json').unlink()
+        self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '出一份大纲')
+        self.ordered.clear()
+        self.answer(lambda: self.assertTrue(self.call('write_chapters', outline=1)['accepted']), '看完了，写吧')
+        self.assertEqual((self.outline()['state'], len(self.ordered)), ('已确认', 1), 'they can mean nothing but the outline that was just shown')
+
+    def test_a_request_for_an_outline_shows_it_and_orders_no_chapter(self):
+        self.reply = None
+        for text in ('直接写一份大纲给我看', '写一条薛诗蕾的支线，她没和家里商量，直接改志愿去了外地'):
+            (self.project.path / 'StudentAgeStudio/outlines.json').unlink(missing_ok=True)
+            self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), text)
+            self.assertEqual((len(self.questions), self.outline()['state'], self.ordered), (1, '草稿', []), text)
+            self.questions.clear()
+        self.answer(lambda: self.assertIn('不需要再确认', self.propose(kind='大纲', title='晴天', events=[{**CHAPTERS[1], 'key': 'x', 'title': '另一章', 'after_option': None}])['answer']), '出一份大纲，不用等我确认')
+        self.assertEqual((self.questions, self.outline('2')['state'], self.ordered), ([], '已确认', []), 'who asks for an outline has not asked for its chapters')
+
+    def test_a_rule_counts_for_what_it_says_and_only_while_the_memory_is_on(self):
+        def rule(text):
+            for r in self.helper.memory.state()['rows']:
+                self.helper.memory.change({'action': 'delete', 'id': r['id'], 'only': True})
+            self.answer(lambda: self.call('remember', kind='rule', scope='all', text=text, said=text), text)
+            self.begin()
+        lines = {'lines': self.LINES}
+        free = lambda tool, given: self.answer(lambda: self.gates.append(story.gate(studio_mcp.LiveHandler(self.helper, self.session), tool, given) == ''), '写一段')
+        for text, whole, few in (('以后写剧情不用出大纲，直接写', True, True), ('以后错别字直接改', False, False), ('以后改台词不用给我看方案', False, True)):
+            rule(text)
+            self.gates = []
+            free('add_lines', {'event': EVENT, **lines})
+            self.begin()
+            free('create_events', {'events': [{'title': '借伞', **lines}]})
+            self.assertEqual(self.gates, [few, whole], text)
+        rule('以后写剧情不用出大纲，直接写')
+        self.helper.memory.change({'action': 'switch', 'on': False})
+        self.gates = []
+        free('create_events', {'events': [{'title': '借伞', **lines}]})
+        self.assertEqual(self.gates, [False], 'switched off, it is no rule')
+
+    def test_a_draft_of_the_author_is_not_overwritten_by_a_proposal(self):
+        mine = [{'key': f'k{n}', 'title': f'第 {n} 天', 'when': '社交时', 'who': '薛诗蕾', 'time': {'grade': '初一'}, 'plot': f'自己写的剧情 {n}。'} for n in range(1, 5)]
+        change = lambda: self.propose(kind='大纲', outline=1, events=[{'key': 'k1', 'plot': '助手写的剧情。'}], remove=['k3', 'k4'])
+        there = lambda: ([e['plot'] for e in self.outline()['events']], 'next' in self.outline(), self.outline()['state'])
+        for self.reply, waits in (('no', False), ('第三章不能删', True), (None, True)):
+            self.lay(events=mine)
+            self.begin()
+            self.questions.clear()
+            self.answer(change, '看看这份大纲能不能更紧凑')
+            self.assertEqual(there(), ([e['plot'] for e in mine], waits, '草稿'), self.reply)
+            self.assertEqual({c['what'] for c in self.questions[0]['was']}, {'修改', '移除'}, 'the card says what would change')
+        self.helper.answer({'id': self.session.id, 'ask': self.questions[0]['id'], 'value': 'no'})  # the same card, answered late
+        self.assertEqual(there(), ([e['plot'] for e in mine], False, '草稿'))
+        self.reply = None
+        self.begin()
+        self.answer(change, '按大纲写第一章，不用问我')
+        self.assertEqual(there(), ([e['plot'] for e in mine], True, '草稿'), 'to write without asking is not to change the outline without asking')
+        self.reply = 'only'
+        self.answer(lambda: self.propose(kind='大纲', outline=1), '还是紧凑一点吧')  # the proposal that waits, shown once more
+        self.assertEqual(there(), (['助手写的剧情。', '自己写的剧情 2。'], False, '已确认'))
+        self.questions.clear()
+        self.answer(lambda: self.propose(kind='大纲', outline=1, events=[{'key': 'k2', 'plot': '再短一点。'}]), '第二章再短一点，改好就行，不用等我确认')
+        self.assertEqual((there()[0][1], self.questions), ('再短一点。', []), 'here it is')
+
+    def test_a_draft_of_this_conversation_makes_room_for_the_next_one(self):
+        self.reply = '第二章改到书店'
+        self.answer(lambda: self.propose(kind='大纲', title='雨天', events=CHAPTERS), '出一份大纲')
+        self.answer(lambda: self.propose(kind='大纲', outline=1, events=[{'key': 'after', 'plot': '在书店还伞。'}]), '改好了吗')
+        self.assertEqual((self.outline()['events'][1]['plot'], 'next' in self.outline(), 'was' in self.questions[-1]), ('在书店还伞。', False, False))
+        self.edit_outline(lambda row: row['events'][0].update(plot='作者改过的一章。'))
+        self.reply = 'no'
+        self.answer(lambda: self.propose(kind='大纲', outline=1, events=[{'key': 'rain', 'plot': '又是助手的。'}]), '再改改')
+        self.assertEqual(self.outline()['events'][0]['plot'], '作者改过的一章。', 'from here on it holds work of the author')
+
+    def test_an_event_that_was_prepared_from_the_outline_takes_its_chapter(self):
+        """手动编写 of a later chapter makes the events before it as well, without a word in them."""
+        self.agreed()
+        blank = {**self.read('EvtCfg')[str(EVENT)], 'talkId': [], 'condition': []}
+        self.author(EvtCfg={'set': {'1168105': {**blank, 'id': 1168105, 'title': '一起躲雨'}}, 'remove': [], 'base': {}})
+        self.edit_outline(lambda row: row['events'][0].update(link=1168105))
+        self.begin()
+        def work():
+            self.assertIn('第 1 章“一起躲雨”（rain）', self.told[-1], 'it is still to be written')
+            for part in (self.LINES, [{'text': '雨越下越大。'}, {'text': '屋檐滴着水。'}]):
+                self.assertNotEqual(self.call('add_lines', event=1168105, lines=part).get('code'), 'not_agreed')
+        self.answer(work, '把《雨天》第一章的对话写出来')
+        self.assertEqual(sum(int(k) // 1000 == 1168105 for k in self.read('TalkCfg')), 4)
+        self.answer(lambda: self.assertEqual(self.call('add_lines', event=1168105, lines=[{'text': '过了很久很久。'}, {'text': '天已经黑下来了。'}])['code'], 'not_agreed'), '再补一段')
+
+    def test_a_message_brings_what_it_calls_by_its_name(self):
+        """“广播站这条线从头到尾过一遍” was taken for the event that happened to be open."""
+        self.write('EvtCfg', {1100001 + n: {'id': 1100001 + n, 'title': t, 'type': 1, 'talkId': [], 'condition': []} for n, t in enumerate(MOD['事件'])})
+        self.write('PersonCfg', {30001 + n: {'id': 30001 + n, 'name': t, 'nicknames': ['小满'] if t == '江小满' else ['', '']} for n, t in enumerate(MOD['人物'])})
+        self.write('ItemCfg', {5001 + n: {'id': 5001 + n, 'name': t} for n, t in enumerate(MOD['物品'])})
+        side = self.project.path / 'StudentAgeStudio'
+        side.mkdir(exist_ok=True)
+        (side / 'event-folders.json').write_text(json.dumps({str(n): {'name': t, 'events': [1100000 + n, 1100001 + n]} for n, t in enumerate(MOD['剧情线'], 1)}, ensure_ascii=False), encoding='utf-8')
+        (side / 'outlines.json').write_text(json.dumps({str(n): studio_outline.clean({'title': t}, n) for n, t in enumerate(MOD['大纲'], 1)}, ensure_ascii=False), encoding='utf-8')
+        for text, wanted in rows(NAMES):
+            told = ''.join(story.mentioned(self.helper, self.session, text))
+            self.assertEqual(sorted(set(re.findall('“([^”]*)”（', told))), sorted(wanted.split('，') if wanted != '-' else []), text)
+        told, topics = self.hears('广播站这条线从头到尾过一遍', page={'page': '剧本', 'items': [{'table': 'EvtCfg', 'id': '1100003', 'label': '事件', 'name': '停刊'}]})
+        self.assertTrue('剧情线“广播站”（2 个事件，整条核对用 review_event {"storyline": "广播站"}）' in told and topics == ['检查与修复'], (told[:900], topics))
+        self.assertRegex(rules.topic('检查与修复')['text'], r'(?s)^# 检查与修复\n\n## 一条剧情线[^\n]*\n\n1\. `review_event`.*?\n2\. `check_mod`.*?\n3\. 逐个事件')
+        self.assertIn('事件“停刊”（编号 1100003）。作者说的是其中的剧情时以它为准', self.hears('停刊的结尾太急了')[0])
+        self.assertNotIn('以它为准', self.hears('江小满这一句太平淡')[0], 'who names a person may speak of the event that is open')
+
+    def test_an_outline_that_goes_back_is_held_against_the_wishes_of_the_author(self):
+        broken = [{**CHAPTERS[0], 'who': '没有这个人'}, CHAPTERS[1]]
+        def work():
+            first, again = (self.propose(kind='大纲', title='雨天', events=broken) for _ in range(2))
+            self.assertEqual(first['wishes'][1:], ['1. 写一条雨天的线', '2. 两章', '3. 从初一开始', '4. 每章都要有选项', '5. 薛诗蕾说“你先走吧，别等我”', '6. 最后不要表白'])
+            self.assertNotIn('wishes', again, 'once')
+        self.answer(work, '写一条雨天的线，两章，从初一开始，每章都要有选项，薛诗蕾说“你先走吧，别等我”，最后不要表白')
+        self.begin()
+        self.answer(lambda: self.assertNotIn('wishes', self.propose(kind='大纲', title='雨天', events=broken)), '写一条雨天的线，两章')
+
+    def test_words_that_are_gone_over_and_lines_that_are_added(self):
+        told = self.hears('润色一下，结尾补上她道歉')[0]
+        self.assertTrue('有一项是润色' in told and '不受此限' in told and '句子不增加' not in told, told[:600])
 
     def test_a_card_that_is_answered_late_counts(self):
         self.reply = None

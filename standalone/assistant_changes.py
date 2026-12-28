@@ -7,9 +7,10 @@ allowed. What does get written goes into the Ledger of the answer, row by row, s
 between never count as the assistant's.
 """
 import json
+import re
 import threading
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 
 SIDE = 'StudentAgeStudio/'
 PLANS = SIDE + 'outlines.json'
@@ -176,7 +177,7 @@ def shifted(changed):
 
 class Step:
     """One tool call. `allowed` holds the losses the author has agreed to; with `confirm` any write at all is asked about. `own`: what this very
-    record has brought into the mod is still being made and may change without a question."""
+    record has brought into the mod is still being made and may change without a question, and so may the events it writes `anew`."""
 
     def __init__(self, store, root, ledger, api, allowed=(), confirm=False, own=False):
         self.store, self.root, self.ledger, self.api, self.allowed, self.confirm, self.own = store, str(root), ledger, api, set(allowed), confirm, own
@@ -200,14 +201,21 @@ class Step:
                 raise Closed
             found = {name: compare(name, old, new, self.api) for name, (old, new) in files.items()}
             found = {name: changed for name, changed in found.items() if changed}
-            made = lambda one: self.own and (self.ledger.files.get(one['file'], {}).get(one['key']) or [0])[0] is None
+            made = lambda one: self.own and ((self.ledger.files.get(one['file'], {}).get(one['key']) or [0])[0] is None or owner(one['file'], one['key']) in self.ledger.anew)
             lost = [] if self.freely else [one for one in self.losses(found) if one['mark'] not in self.allowed and not made(one)]
             if lost or self.confirm and not self.freely:
                 raise Loss(lost, found)
-            yield
+            before = {name: dict(mine) for name, mine in self.ledger.files.items()}
+            try:
+                self.ledger.add(found)  # first the way back, then the change: whatever ends the program in between, nothing is in the mod that cannot be taken back
+                yield
+            except BaseException:
+                self.ledger.files = before
+                with suppress(OSError):
+                    self.ledger.keep(before)
+                raise
             self.gone |= {(name, key) for name, changed in found.items() for key, change in changed.items() if change[1] is None}
             merge(self.files, found)
-            self.ledger.add(found)
 
     def losses(self, found):
         from studio_records import FOLLOWING
@@ -311,16 +319,30 @@ def merge(files, found):
 
 class Ledger:
     def __init__(self, closed=False):
-        self.files, self.keep, self.lock, self.closed = {}, lambda files: None, threading.RLock(), closed
+        self.files, self.keep, self.lock, self.closed, self.anew = {}, lambda files, step=None: None, threading.RLock(), closed, set()
 
     def add(self, found):
         merge(self.files, found)
-        self.keep(self.files)  # at once: a crash must not take the way back with it
+        self.keep(self.files, found)  # at once: a crash must not take the way back with it
 
     def close(self):
         with self.lock:
             self.closed = True
         return self.files
+
+
+def known(project, saved, api):
+    """The files of a record as it is on disk. It is written before the change it speaks of, so the last one (`step`) may never have come to pass."""
+    files = saved['files']
+    for name, changed in (saved.get('step') or {}).items():
+        path = api.safe_path(project.path, name)
+        there, mine = rows(name, path.read_bytes() if path.is_file() else None, api), files.setdefault(name, {})
+        for key, change in changed.items() if there is not None and all(there.get(k) == c[0] for k, c in changed.items()) else ():
+            have = mine.get(key) or [change[1], None, *change[2:]]
+            mine[key] = [have[0], change[0], *have[2:]]
+            if have[0] == change[0]:
+                mine.pop(key)
+    return {name: mine for name, mine in files.items() if mine}
 
 
 # ── putting back ──
@@ -426,3 +448,129 @@ def put(store, project, files, api, back=False, force=False):
     if changes:
         store.commit(project, changes, store.revision(project), raw=True)
     return list(changes), kept
+
+
+# ── one chapter, as a whole ──
+STORY = {'EvtCfg': 1, 'TalkCfg': 1000, 'OptionCfg': 100}
+LINES, FOLDERS = 'Cfgs/zh-cn/TalkCfg.json', SIDE + 'event-folders.json'
+HOME = (*(f'Cfgs/zh-cn/{table}.json' for table in STORY), *(f'{SIDE}{name}.json' for name in ('event-notes', 'audio-cues', 'editor-state', 'deleted-talks')))  # where an event has rows of its own
+ORDER = 'order'  # one list in editor-state.json with the lines of all events
+
+
+def owner(name, key, row=None):
+    """The event a row belongs to: itself, its lines and choices, and what the editor keeps of it in its own files. 0 for everything else."""
+    stem, (part, _, rest) = name.rsplit('/', 1)[-1][:-5], key.partition(DEEP)
+    if stem in STORY:
+        return int(key) // STORY[stem] if key.isdigit() else 0
+    if stem == 'event-notes' or part == 'eventGrades':
+        event = part if stem == 'event-notes' else rest
+        return int(event) if event.isdigit() else 0
+    lines = (row or {}).get('talkIds') or [] if part == 'bgm' and isinstance(row, dict) else re.findall(r'^\d+', rest or key) if name in HOME else ()
+    return int(lines[0]) // 1000 if lines else 0
+
+
+def block(project, event, api):
+    """{file: {key: row}} of everything that belongs to an event at this moment, with the order of the lines."""
+    out = {}
+    for name in HOME:
+        path = api.safe_path(project.path, name)
+        found = rows(name, path.read_bytes(), api) if path.is_file() else {}
+        out[name] = {k: row for k, row in (found or {}).items() if k == ORDER or owner(name, k, row) == event}
+    return out
+
+
+def turned(there, have, want):
+    """A row of somebody else on which a chapter has hung something, a condition or what follows after it: only that goes, or comes back, whatever else the row
+    says by now."""
+    if there == have or there == want:
+        return want
+    if isinstance(there, list) and all(v is None or isinstance(v, list) for v in (have, want)):
+        have, want = have or [], want or []
+        return _line_up(there, have, want) if _plain(there, have, want) else [v for v in there if v not in have or v in want] + [v for v in want if v not in have and v not in there]
+    if isinstance(there, dict) and all(v is None or isinstance(v, dict) for v in (have, want)):
+        there, both = dict(there), have is not None and want is not None
+        for field in {**(have or {}), **(want or {})}:
+            now, was, will = there.get(field), (have or {}).get(field), (want or {}).get(field)
+            if was != will and (both or isinstance(now, list)):
+                there[field] = turned(now, was, will)
+        return {k: v for k, v in there.items() if v is not None or k in (want or {})}
+    return there
+
+
+def _shelved(there, mine, event, back):
+    """What happens to the storylines: ({key: [without the chapter, with it]}, the same for its record). One keeps its name, colour, order and note as long as a chapter
+    stands in it, and what the author has made of them is no change of the chapter. They come back with the chapter when the storyline has gone with it."""
+    stem, names = lambda key: key.partition(DEEP)[0], lambda k: there.get(k + DEEP + 'name')
+    lists = {stem(k): v for k, v in there.items() if k.endswith(DEEP + 'events') and isinstance(v, list)}
+    if not back:
+        pairs, kept = {}, {}
+        for k in [k for k, v in lists.items() if event in v]:
+            rest, own = [v for v in lists[k] if v != event], {f: v for f, v in there.items() if stem(f) == k and f != k + DEEP + 'events'}
+            made = (mine.get(k + DEEP + 'name') or [0])[0] is None
+            whole = not rest and made and all(mine.get(f, (0, 0))[1] == v for f, v in own.items())  # nobody else has anything to do with it
+            pairs[k + DEEP + 'events'] = [None if whole else rest, lists[k]]
+            pairs.update({f: [None, v] for f, v in own.items()} if whole else {})
+            kept.update({**{f: [None if made else v, v] for f, v in own.items()}, k + DEEP + 'events': [rest, lists[k]]})
+        return pairs, kept or mine
+    k = next((stem(f) for f in mine if f.endswith(DEEP + 'events')), None)
+    if k is None or any(event in v for v in lists.values()):
+        return {}, mine
+    (rest, full), name = (v or [] for v in mine[k + DEEP + 'events'][:2]), (mine.get(k + DEEP + 'name') or (0, None))[1]
+    to = k if k in lists and (name in (None, names(k)) or set(rest) & set(lists[k])) else next((j for j in lists if name and names(j) == name), None)
+    if to:
+        return {to + DEEP + 'events': [lists[to], _line_up(lists[to], [v for v in full if v != event], full)]}, mine
+    if not name:
+        return {}, mine
+    to = k if k not in map(stem, there) else str(max(int(j) for j in map(stem, there) if j.isdigit()) + 1)
+    return {**{to + f[len(k):]: [None, c[1]] for f, c in mine.items() if stem(f) == k and not f.endswith(DEEP + 'events')}, to + DEEP + 'events': [None, [event]]}, {to + f[len(k):] if stem(f) == k else f: c for f, c in mine.items()}
+
+
+def whole(project, files, event, api, back=False):
+    """One chapter taken back, or put in again with `back`: ({file: its new content}, the record as it has to be from now on), and nothing is written. The event goes with
+    all its lines, choices and sounds as they are at this moment, whatever the author or a later chapter have made of them since, and exactly so it comes back. A record of
+    a version that took the place of another one knows every row of that one (`block`). Raises ValueError when another text stands there than the one this record is about:
+    that one is the author's."""
+    stands, goes, data, now = int(not back), int(back), {}, {}
+    for name in dict.fromkeys([*files, *HOME, FOLDERS]):
+        path = api.safe_path(project.path, name)
+        data[name] = path.read_bytes() if path.is_file() else None
+        now[name] = rows(name, data[name], api)
+        if now[name] is None or TEXT in files.get(name, ()):
+            raise api.ApiError(f'文件“{name}”无法读取，本章保持原样。')
+    said = lambda found: {str(r['content']).strip() for k, r in found if owner(LINES, k) == event and isinstance(r, dict) and str(r.get('content') or '').strip()}
+    here, goes_on = said(now[LINES].items()), (files.get(HOME[0], {}).get(str(event)) or [None, None])[goes] is not None  # a version before this one, or after it
+    words = lambda some: {x for x in some if len(x) > 5} or some  # “……” says nothing, and neither does the number of a line: one put in at the top moves all the others
+    known_as = lambda side: words(here) & words(said((k, change[side]) for k, change in files.get(LINES, {}).items()))
+    if here and not known_as(stands):
+        if known_as(goes):  # that is how it stands already
+            return {}, files
+        raise ValueError(event)
+    new, record = {}, {}
+    for name, there in now.items():
+        mine, pairs, kept, before = files.get(name, {}), {}, {}, dict(zip(there, [None, *there]))
+        if name == FOLDERS:
+            pairs, kept = _shelved(there, mine, event, back) if back or not goes_on else ({}, mine)
+        elif name == PLANS:  # a chapter keeps the number of its event: one that is gone counts as not written, and gets this number again
+            kept = mine
+        else:
+            for key in dict.fromkeys([*there, *mine]):
+                old = mine.get(key)
+                if owner(name, key, there.get(key) or old and (old[0] or old[1])) == event:
+                    pair = [*(old or (None, None))[:2], before.get(key, old[2] if old and len(old) > 2 else None)]
+                    pair[stands] = there.get(key)
+                    kept[key] = pair if back or here else old  # when the author has deleted all of it, the record still has it
+                elif old:
+                    kept[key], pair, have = old, [*old], there.get(key)
+                    pair[stands], pair[goes] = have, turned(have, old[stands], old[goes])
+                    if key == ORDER and isinstance(have, list):  # those of the event as they stood in that version, wherever the others stand by now
+                        rest = [v for v in have if v // 1000 != event]
+                        others = {*rest}
+                        pair[goes] = _line_up(rest, (), [v for v in old[goes] or () if v // 1000 == event or v in others])
+                        kept[key] = [*old[:stands], have, *old[stands + 1:]] if back or here else old
+                else:
+                    continue
+                pairs[key] = pair
+        content = restored(name, data[name], {k: pair for k, pair in pairs.items() if pair[0] != pair[1]}, api, back)[0]
+        new.update({name: content} if content is not None else {})
+        record.update({name: {k: pair for k, pair in kept.items() if pair}} if any(kept.values()) else {})
+    return new, record

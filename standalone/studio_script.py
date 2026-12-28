@@ -13,7 +13,9 @@
 Only the form is read here, into the same lines the tools take as objects. Who and what the names mean, and whether a command is
 right, is found out where those are read. What somebody wrote is never dropped in silence: a word nobody knows stays in the text or is
 refused with the way to write it. `told` goes the other way: an event of a mod or of the original in the same form, for whoever has to read it."""
+import json
 import re
+import zlib
 from collections import Counter
 
 import craft
@@ -33,8 +35,9 @@ MARKS = {'背景': 'background', '场景': 'background', '音乐': 'music', '配
          '显示名': 'displayName', '限时': 'time_limit', '点亮': 'highlights', '气氛': 'mood'}
 SEXES = {'男', '女', '男主角', '女主角'}  # signs without words: only this protagonist gets the line
 KNOWN = {*MARKS, *SEXES, '结束'}  # what may stand on a row of its own
+FEW = 4  # lines a passage under a condition has when nobody has set them in
 OF_CHOICE = {'效果': 'effect', '条件': 'condition', '判定': 'check', '小游戏': 'minigame', '后续': 'next_event', '后续事件': 'next_event', '接到': 'goto', '回到': 'goto', '代号': 'key', '失败效果': 'fail_effect'}
-FORM = ('剧本写法：每行一句，“人物（表情）：台词”，旁白直接写；括号内可加站位（左、中、右）与动作（跳跃、摇晃、转身），用逗号隔开。'
+FORM = ('剧本写法：每行一句，“人物（表情）：台词”，数人同说写“甲、乙：”，旁白直接写；括号内可加站位（左、中、右）与动作（跳跃、摇晃、转身），用逗号隔开。'
         '名字后的括号只改变画面，玩家读得到的神态写在冒号后，如“梁超杰（惊讶）：（压低声音）你也来了？”。'
         '选项以“- ”开头，写在引出它的一句下面，选后的对话缩进两格；各支结束后回到不缩进的下一句，单独结束的选项末尾写【结束】。'
         '每场开头写【背景：…】【气氛：情绪／场面】，如【气氛：低落难过／独处心事】，音乐按气氛选配。'
@@ -68,13 +71,23 @@ def pairs(text, sign):
     return out
 
 
-def meant(line, near):
-    """“好感 +5” without a name is about whoever spoke last."""
-    say = lambda v: re.sub(r'^好感度?(?=\s*[+＋\-−－])', f'「{near[-1]}」好感', v) if isinstance(v, str) else v
-    for field in ('effect', 'fail_effect') if near else ():
-        if line.get(field):
-            line[field] = [say(v) for v in line[field]] if isinstance(line[field], list) else say(line[field])
-    return line
+NAMELESS = re.compile(r'【(?:失败)?效果\s*[：:](?:[^】]*[；;，,、])?\s*好感度?\s*[+＋\-−－]')
+
+
+def meant(lines, who='', last='', here=''):
+    """“好感 +5” without a name is for the person the event is about (`who`) as long as they are in this scene, else for whoever spoke last."""
+    for line in lines:
+        by = line.get('speaker')
+        here = ('' if line.get('background') else here) + '、'.join(['', *(by if isinstance(by, list) else [by or line['text']]), *line.get('cast', ())])
+        last = by if isinstance(by, str) and by != '主角' else last
+        whom = who if who and (not last or who in here or len(who) > 2 and who[1:] in here) else last
+        say = lambda v, whom=whom: re.sub(r'^好感度?(?=\s*[+＋\-−－])', f'「{whom}」好感', v) if whom and isinstance(v, str) else v
+        for one in (line, *line.get('options', ())):
+            one.update({k: [say(v) for v in one[k]] if isinstance(one[k], list) else say(one[k]) for k in ('effect', 'fail_effect') if one.get(k)})
+        for option in line.get('options', ()):
+            for part in ('lines', 'fail_lines'):
+                meant(option.get(part) or (), who, last, here)
+    return lines
 
 
 def moving(text, line):
@@ -159,6 +172,18 @@ def manner(name, given, line):
     return f'（{"，".join(said)}）' if said else ''
 
 
+def speakers(name):
+    """Whoever “甲、乙和我” names."""
+    me = '|'.join(ME)
+    return ['主角' if n in ME else n for n in re.sub(f'^({me})[和与](?=.)|(?<=.)[和与](?=(?:{me})$)', lambda m: (m[1] or '') + '、', name).split('、')]
+
+
+def listed(name):
+    """Whether what stands before a colon is a clause of the narrator: “桌上摆着书、本子和铅笔盒：”. Of several names each is judged by itself."""
+    each = [n for part in name.split('、') for n in (re.split('[和与]', part) if '、' in name else [part])]
+    return any(len(n) > 8 for n in each) or len(name) > 8 and any(len(n) > 4 and re.search('[着了是有在]', n) for n in each)
+
+
 def spoken(text, line):
     """One line: who says it and how, or the narrator."""
     text = re.sub(r'^([^：:（(【“"，。]{1,24}[（(][^：:（()）]*)[）)]\s*[（(](?=[^：:（()）]*[）)]\s*[：:])', r'\1，', text)  # “梁超杰（惊讶）（小声）：”
@@ -172,11 +197,11 @@ def spoken(text, line):
     name = found[1] if found else ''
     if found and name in NOBODY:
         return {**line, 'text': found[3].strip()}
-    if not found or not found[2] and (len(name) > 8 or name[-1] in SAYS and name not in ME and len(name) > 1 or name[0] in '他她它这那' and len(name) < 4):
+    if not found or not found[2] and (listed(name) or name[-1] in SAYS and name not in ME and len(name) > 1 or name[0] in '他她它这那' and len(name) < 4):
         return {**line, 'text': text}
-    who = '主角' if name in ME else name
-    said = manner(who, found[2], line) if found[2] else ''
-    return {'speaker': who.split('、') if '、' in who else who, **line, 'text': ('' if found[3].strip().startswith(said) else said) + found[3].strip()}
+    who = speakers(name)
+    said = manner(who[0] if len(who) == 1 else name, found[2], line) if found[2] else ''
+    return {'speaker': who if len(who) > 1 else who[0], **line, 'text': ('' if found[3].strip().startswith(said) else said) + found[3].strip()}
 
 
 def together(first, then):
@@ -221,7 +246,7 @@ def block(rows, option=None, near=()):
                 behind += 1
             one = {}
             one['text'] = signs(chosen[1], one, True)
-            out[-1].setdefault('options', []).append(branch(rows[n:behind], meant(one, near), near))
+            out[-1].setdefault('options', []).append(branch(rows[n:behind], one, near))
             n = behind
             continue
         if out and len(out[-1].get('options') or []) == 1 and not {'lines', 'goto', 'next_event', 'rejoin'} & set(out[-1]['options'][0]):
@@ -236,7 +261,7 @@ def block(rows, option=None, near=()):
         if silent and not silent[3].strip() and (silent[2] or silent[1] in near or silent[1] in ME - {'你'} | {'主角'}):
             raise AgentError(f'“{rest[:30]}”后面没有台词。人物与台词写在同一行：“{silent[1]}：……”。')
         near += [w for w in [line.get('speaker')] if isinstance(w, str) and w != '主角']
-        out.append(meant(line, near))
+        out.append(line)
     if wait.pop('rejoin', None) is False and option is not None:
         option['rejoin'] = False
     for field, sign in (('background', '背景：'), ('mood', '气氛：'), ('condition', '条件：'), ('gender', '')):
@@ -259,17 +284,18 @@ def alone(text):
 
 def placed(rows):
     """Every sign in its place. Further out than the lines of its branch it would end the branch and cut the choice in two without a word. Where a branch is
-    over it says how that one ends (somebody leaves) or how the next lines begin (a place, a mood); on an option it says how its branch begins, in front of
+    over it says how that one ends (somebody leaves, something is given) or how the next lines begin (a place, a mood); on an option it says how its branch begins, in front of
     the first option it is about the line that asks. A condition above lines that are set in further holds for all of them."""
     rows, out = [*rows], []  # from the last row to the first: a sign before a sign finds that one in its place
 
-    def left(n, width):
-        """How far the option is set in whose branch goes on above row n, although a sign stands no further in than the option itself."""
+    def left(n, width, deep):
+        """How far the option is set in whose branch goes on above row n, although a sign stands no further in than the option itself. `deep`: how far the next
+        line is set in, 0 for an option: when that is further than the sign, the branch goes on in it, and choices that stand as deep as that line are over."""
         low = None
         for w, text in reversed(rows[:n]):
-            if low is None and alone(text):
+            if alone(text):
                 continue
-            if CHOICE.fullmatch(text) and w >= width and (low is None or w < low):
+            if CHOICE.fullmatch(text) and w >= width and (low is None or w < low) and not width < deep <= w:
                 return w
             low = w if low is None else min(low, w)
             if w <= width:
@@ -293,23 +319,26 @@ def placed(rows):
             continue
         only, lost = alone(text), FAILED.fullmatch(text)
         if only or lost and not lost[1]:
-            option, gates, asked = left(n, width), [m[0] for m in SIGN.finditer(text) if m[1] in {'条件', *SEXES}], bool(CHOICE.fullmatch(after))
-            ends, leaves = option is not None or after and deep < width, not re.sub('【(?:退场|离场|结束)[^】]*】', '', text).strip()
+            gates, asked, above = [m[0] for m in SIGN.finditer(text) if m[1] in {'条件', *SEXES}], bool(CHOICE.fullmatch(after)), next((k for k in reversed(range(n)) if not alone(rows[k][1])), None)
+            if only and not gates and above is not None and CHOICE.fullmatch(rows[above][1]) and deep <= rows[above][0] and (asked or width > rows[above][0]):  # nobody says anything behind this option: it is the option itself that gives something or ends the story
+                rows[above] = (rows[above][0], rows[above][1] + text)
+                continue
+            option = left(n, width, 0 if asked else deep)
+            ends, scene = option is not None or after and deep < width, [m[0] for m in SIGN.finditer(text) if m[1] in ('背景', '场景', '气氛')]
             if option is not None and deep > option:
                 width = deep
             elif only and asked and gates:
                 raise AgentError(f'“{gates[0][1:-1]}”后面是选项。选项的出现条件写在选项末尾，如“- 翻墙 【条件：体魄达到 50】”。')
-            elif only and asked and ends and not leaves:
-                begin(text)
-                continue
+            elif only and asked and ends and scene:  # a place or a mood is how the next branch begins; whatever is given, heard or done belongs to the line before it
+                begin(''.join(scene))
+                text, width = ''.join(m[0] for m in SIGN.finditer(text) if m[0] not in scene), width if option is None else option + 1
             elif only and asked and not ends:
-                ask = next((k for k in reversed(range(n)) if not alone(rows[k][1])), None)
-                if ask is not None:
-                    rows[ask:n + 1] = [(rows[ask][0], ''.join(x for _, x in rows[ask:n + 1])), *[(0, '')] * (n - ask)]
+                if above is not None:
+                    rows[above:n + 1] = [(rows[above][0], ''.join(x for _, x in rows[above:n + 1])), *[(0, '')] * (n - above)]
                     continue
             elif only and after and option is not None and (asked or '【结束】' in text):
                 width = option + 1
-            elif only and after and deep < width and re.search('【(?:背景|场景|气氛)', text):
+            elif only and after and deep < width and scene:
                 width = deep
             elif gates and deep > width:
                 k, held = len(out), False
@@ -324,16 +353,57 @@ def placed(rows):
     return out[::-1]
 
 
-def read(text):
-    """The lines of a script."""
+def rows_of(text):
     rows = []
     for raw in str(text).replace('\r', '').split('\n'):
         raw = raw.expandtabs(4).replace('\u3000', '  ')
         if raw.strip() and not re.fullmatch(r'\s*(?:```.*|[-—=*#]{3,})\s*', raw):
             rows.append((len(raw) - len(raw.lstrip()), raw.strip()))
+    return rows
+
+
+def sides(a, b):
+    """Whether two conditions look like two sides of one question: 选过「甲」 and 没选过「甲」, 选过「借伞.借」 and 选过「借伞.不借」, 体魄达到 50 and 体魄低于 50."""
+    bare = lambda x: re.sub(r'没有?|未|不|达到|低于|高于|大于|小于|至少|超过|以上|以下|[-−<>=≥≤\s]', '', x)
+    of = lambda x: re.match(r'(.*?[「“《][^.．」”》]+)[.．]', bare(x))
+    return bare(a) == bare(b) or a in SEXES and b in SEXES or bool(of(a) and of(b) and of(a)[1] == of(b)[1])
+
+
+def loose(text):
+    """[(sign, the lines below it)] where a condition on a row of its own stands above several lines that are not set in. It holds for the first of them alone,
+    and whoever wrote two such passages, one for each side of a question, meant all of them. A condition above every single line is no such case, and neither
+    is one with the rest of a chapter behind it."""
+    rows, out, one_by_one, other = rows_of(text), [], set(), set()  # conditions right behind one that had a single line; the other side of one with several
+    gate = lambda row: next((m[0][1:-1] for m in SIGN.finditer(row) if m[1] in {'条件', *SEXES}), '')
+    for n, (width, row) in enumerate(rows):
+        below, after, k = [], '', 0
+        for k, (deep, x) in enumerate(rows[n + 1:] if gate(row) and alone(row) else (), n + 1):
+            if deep > width and not below or deep < width or FAILED.fullmatch(x):  # they are set in, or the branch is over
+                break
+            if deep > width or CHOICE.fullmatch(x):
+                continue
+            after = gate(x)
+            if after or alone(x) and re.search('【(?:背景|场景|气氛)', x):
+                one_by_one |= {k} if len(below) == 1 else set()
+                break
+            below += [] if alone(x) else [x]
+        pair = after and sides(gate(row), after)
+        if len(below) > 1 and (pair or n in other or n not in one_by_one and (len(below) <= FEW or not n)):
+            out.append((gate(row), below))
+            other |= {k} if pair else set()
+    return out
+
+
+def read(text, who='', fresh=None):
+    """The lines of a script. `who`: the person the event is about. `fresh`(marks) gives those that have not been asked about yet; without it nobody is asked."""
+    rows = rows_of(text)
     if not rows:
         raise AgentError('剧本为空。' + FORM)
-    return block(placed(rows))
+    asks = [(sign, below) for sign, below in loose(text) if fresh([f'条件 {sign}：{below[0]}{below[1]}'])] if fresh else []
+    if asks:
+        raise AgentError('尚未写入。条件写在单独一行时，只对紧跟着的一句有效；对几句都有效时，这几句每句前空两格。以下几处各有几句没有缩进，从第二句起所有玩家都会看到：\n' +
+                         '\n'.join(f'【{sign}】之后的 {len(below)} 句：“{below[0][:16]}”“{below[1][:16]}”' + '……' * (len(below) > 2) for sign, below in asks[:6]) + '\n属于条件的各句加上两格缩进后再次提交；确实只有第一句属于条件时，原样再次提交。', code='read_first')
+    return meant(block(placed(rows)), who)
 
 
 def longest(lines):
@@ -342,13 +412,31 @@ def longest(lines):
     return sum(1 + ways(one) for one in lines or [] if isinstance(one, dict)) if isinstance(lines, list) else 0
 
 
-def taken(value):
-    """The arguments of a call with every script in them turned into lines: under `script`, or where `lines` holds text."""
+def filled(call, fresh):
+    """Turns back a call that comes as it was handed out, with “……” where the new words belong. Once: a line may well consist of nothing else."""
+    dots = re.compile(r'\s*(?:…+|\.{3,})\s*').fullmatch
+
+    def blank(value, key=''):
+        if isinstance(value, dict):
+            return [x for k, v in value.items() for x in blank(v, key if key == 'replace' else k)]
+        if isinstance(value, list) and not all(isinstance(v, str) for v in value):
+            return [x for v in value for x in blank(v)]
+        words = value if isinstance(value, str) else ''.join(value) if isinstance(value, list) else ''
+        return [key] if key in ('script', 'lines', 'fail_lines', 'replace') and dots(words) else []
+    places = dict.fromkeys([*blank(call), *(['text'] if 'talk_id' in call and dots(str(call.get('text') or '')) else [])])
+    if places and fresh([f'……{zlib.crc32(json.dumps(call, sort_keys=True).encode())}']):  # this very call
+        raise AgentError(f'尚未写入。{"、".join(places)} 中的“……”是待填写的位置，写成完整的文字后再次提交；确实只要“……”时，原样再次提交。', code='read_first')
+
+
+def taken(value, whose=None, fresh=None, about=None):
+    """The arguments of a call with every script in them turned into lines: under `script`, or where `lines` holds text. `whose`(the arguments, or the event of
+    several, a script belongs to) names the person it is about, `fresh` see `read`."""
     if isinstance(value, list):
-        return [taken(v) for v in value]
+        return [taken(v, whose, fresh, about) for v in value]
     if not isinstance(value, dict):
         return value
-    out = {k: taken(v) for k, v in value.items()}
+    about = value if {'who', 'key', 'event', 'talk_id'} & value.keys() and 'text' not in value else about
+    out = {k: taken(v, whose, fresh, about) for k, v in value.items()}
     if isinstance(out.get('script'), (str, list)):
         if out.get('lines'):
             raise AgentError('lines 与 script 只写一种。')
@@ -358,7 +446,7 @@ def taken(value):
         if isinstance(given, list) and given and all(isinstance(v, str) for v in given):
             given = '\n'.join(given)
         if isinstance(given, str) and given.strip()[:1] not in ('', '[', '{'):
-            out[key] = read(given)
+            out[key] = read(given, whose(about) if whose and about and NAMELESS.search(given) else '', fresh)
     return out
 
 

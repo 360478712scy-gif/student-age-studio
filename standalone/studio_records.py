@@ -14,7 +14,7 @@ import server
 from plain import clone, same
 from record_ids import CHILDREN, LINKED
 from studio_agent import AgentError, SEVERAL, is_number, near, number, shortened
-from studio_logic import ALWAYS, FIRST_MONTH, GRADES, logic, round_text, rounds_of, season_of, when
+from studio_logic import ALWAYS, FIRST_MONTH, GRADES, agreed, logic, round_text, rounds_of, season_of, when
 
 SIDE_FIELDS = {'SwitchNoteCfg': ('name', 'note'), 'EventFolderCfg': ('name', 'note', 'color', 'order', 'events'), 'EventNoteCfg': ('state', 'note'), 'PersonOutfitCfg': ('slots',)}
 ELSEWHERE = {  # new rows of these depend on what they hang on, which another tool knows
@@ -63,6 +63,7 @@ def round_of(value, label='回合'):
     """33, “2008年9月”, “2008年秋”, “初二秋” or [2008, 9]: the round of the game."""
     if is_number(value):
         return number(value, label, 1, 61)
+    agreed(value)
     text, found = str(value), None
     if isinstance(value, list) and len(value) == 2 and all(is_number(v) for v in value):
         text = f'{value[0]}年{value[1]}月'
@@ -840,6 +841,10 @@ def save(author, mod, records):
             if old:  # what the window saves in the meantime is joined with this, not overwritten
                 base[str(ident)] = clone(old)
         tables[table] = {'set': out, 'remove': [], 'base': base}
+        for ident, old in base.items():  # a number that was made up, or the name of something else: only the name by itself is changed on purpose
+            was, now = ((sheet.called(table, int(ident), r) if table == 'InteractCfg' else sheet.label(table, r)) for r in (old, out[ident]))
+            if was and len(fields[table, int(ident)]) > 3 and now != was and not {was[n:n + 2] for n in range(max(1, len(was) - 1))} & {now[n:n + 2] for n in range(max(1, len(now) - 1))}:
+                raise AgentError(f'{sheet.titled(table)} {ident} 是{"" if sheet.own(table, ident) else "原版的"}“{was}”，这次提交的是另一项“{now}”的整套内容，没有保存，原来的内容不变。新建时键写 new:代号；确实要把“{was}”改成“{now}”时，先只改名称，再改其余字段。', code='exists')
     notes = sheet.notes
     for ident, job in tables.get('JobCfg', {}).get('set', {}).items():  # the stories of a job belong to it: the page of the editor sees to it as well
         for part in {int(r[1]) for r in job.get('result') or [] if isinstance(r, list) and len(r) > 1 and num(r[1])}:

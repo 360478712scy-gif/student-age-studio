@@ -1068,6 +1068,17 @@ def live(project, name, rows, api):
     return {**{k: v for k, v in rows.items() if k not in gone}, **patch.get('set', {})}
 
 
+def laid(project, name, rows, api):
+    """The same for a table that something else writes into at this very moment: of each row only what the window has changed in it. `live` has the whole row as
+    the window read it last, and that may have been before."""
+    for value in sorted(filter(None, (_read_draft(p) for _, p in _draft_files(project))), key=lambda v: v.get('time') or 0):
+        change = (value['data'].get('tables') or {}).get(name)
+        if isinstance(change, dict) and isinstance(rows, dict):
+            mine, gone = _patch(change, api)
+            rows = mine.over({k: v for k, v in rows.items() if k not in gone})
+    return rows
+
+
 def live_stamp(project):
     out = []
     for _, path in _draft_files(project):

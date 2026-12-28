@@ -243,7 +243,7 @@ class Handler:
         s = self.get_studio()
         project, doc = s._load(mod)
         for key, row in studio_outline.rows(s, project['id']).items():
-            left = sum(not studio_outline.written(doc, e) and not e.get('original') for e in row['events'])
+            left = sum(not studio_outline.voiced(doc, e) and not e.get('original') for e in row['events'])
             if row['state'] == studio_outline.AGREED and left and any(studio_outline.written(doc, e) in events for e in row['events']):
                 return f'大纲《{row["title"]}》还有 {left} 章没写，之后用 get_outline {json.dumps({"mod": project.get("name") or mod, "outline": int(key)}, ensure_ascii=False)} 取下一章的资料，接着写。只要求写到这里时不必继续。'
         return ''
@@ -263,7 +263,7 @@ class Handler:
         call = {'mod': project.get('name') or a['mod'], 'events': [event], 'replace': {'原句': '……'}, 'apply': True}
         return {'script': '\n'.join(f'{n} {row}' if n else row for n, row in zip(numbers, text.split('\n'))), 'readThrough': READ + f'batch_edit {json.dumps(call, ensure_ascii=False)}'}
 
-    def finished(self, name, a, step=lambda run: run(), look=nullcontext):
+    def finished(self, name, a, step=None, look=nullcontext):
         """create_events and add_lines with everything that needs no writer. The answer says in one sentence what was laid on, and otherwise only what is
         still wanted. `step` carries out one part that writes, `look`() is held while the mod is read once more."""
         import studio_craft
@@ -284,6 +284,26 @@ class Handler:
         """These parts of the handbook have been given with an answer and need not come again."""
         if self.told is not None:
             self.told.update(names)
+
+    def fresh(self, marks):
+        """Those of these questions that have not been asked in this conversation; from now on they have. Without a conversation there is nobody to ask."""
+        return [m for m in marks if m not in self.told and not self.told.add(m)] if self.told is not None else []
+
+    def whose(self, a, given):
+        """The person an event is about, by name: whom a gain is for that names nobody. `given`: the event, or the arguments with its number or a line of it."""
+        import studio_agent
+        import studio_outline
+        s, who = self.get_studio(), given.get('who')
+        try:
+            project, doc = s._load(a.get('mod') or self.session.data['project'])
+            if not who and given.get('key'):
+                who = (studio_outline.meant(studio_outline.rows(s, project['id']), given, a.get('storyline')) or (0, {}))[1].get('who')
+            if not who and (given.get('event') or given.get('talk_id')):
+                who = doc['events'][str(s._event_id(doc, given['event']) if given.get('event') else int(given['talk_id']) // 1000)].get('npc')
+            who = s._speaker(doc, who) if who else 0
+            return s._person_name(doc, who) if who > 0 else ''
+        except (studio_agent.AgentError, AttributeError, KeyError, TypeError, ValueError):  # whatever is wrong with the call is said where it is carried out
+            return ''
 
     def card(self, found, query):
         """Somebody who was looked up comes with the card the handbook has of them: how they talk, what they call others, what they never do."""
@@ -312,14 +332,23 @@ class Handler:
             'describe_table': lambda: s.describe_table(mod, **rest), 'read_table': lambda: s.table(mod, rest['name'], rest.get('ids'), rest.get('query'), not rest.get('include_original'), rest.get('limit', 50)),
             'usages': lambda: s.usages(mod, rest['table'], rest['id']), 'list_switches': lambda: s.switches(mod, **rest), 'list_external_dialogues': lambda: s.external_dialogues(mod),
             'get_outline': lambda: studio_outline.get(s, mod, **rest, ahead=self.told is not None), 'save_outline': lambda: studio_outline.save(s, mod, {k: v for k, v in rest.items() if k not in ('outline', 'confirmed')}, rest.get('outline'), rest.get('confirmed') is True, self.told),
-            'suggest_staging': lambda: studio_craft.suggest(s, mod, **rest), 'review_event': lambda: studio_craft.review(s, mod, **rest),
+            'suggest_staging': lambda: studio_craft.suggest(s, mod, **rest, keep=self.taken_off()), 'review_event': lambda: studio_craft.review(s, mod, **rest),
             'play_event': lambda: s.play(mod, rest['event'], rest.get('choices'), rest.get('gender')), 'check_mod': lambda: s.check(mod, **rest),
-            'create_events': lambda: self.finished(name, a), 'add_lines': lambda: self.finished(name, a), 'edit_line': lambda: s.edit_line(mod, **rest), 'set_options': lambda: s.set_options(mod, **rest),
+            'create_events': lambda: self.finished(name, a), 'add_lines': lambda: self.finished(name, a), 'edit_line': lambda: self.taken_off(rest, s.edit_line(mod, **rest)), 'set_options': lambda: s.set_options(mod, **rest),
             'score_event': lambda: s.score_event(mod, rest.pop('event'), rest.pop('beats'), **rest), 'set_music': lambda: s.set_music(mod, **rest), 'order_events': lambda: s.order_events(mod, **rest), 'update_event': lambda: s.update_event(mod, rest.pop('event'), **rest), 'adopt_original': lambda: s.adopt(mod, **rest), 'organize_events': lambda: s.organize(mod, **rest), 'batch_edit': lambda: s.batch_edit(mod, **rest),
             'save_records': lambda: s.save_records(mod, rest['set']), 'delete_records': lambda: s.delete_records(mod, **rest), 'save_person': lambda: s.save_person(mod, **rest), 'save_messages': lambda: s.save_messages(mod, **rest),
             'save_post': lambda: s.save_post(mod, **rest), 'create_external_dialogue': lambda: s.create_external_dialogue(mod, **rest), 'create_switch': lambda: s.new_switch(mod, **rest), 'import_assets': lambda: s.import_assets(mod, **rest),
             'create_mod': lambda: s.create_mod(**rest), 'backup_mod': lambda: s.backup(mod), 'delete_lines': lambda: s.delete_lines(mod, **rest), 'delete_event': lambda: s.delete_event(mod, **rest), 'json_file': lambda: s.json_file(mod, **rest),
         }[name]()
+
+    def taken_off(self, given=None, done=None):
+        """{line: what this conversation has taken off it with edit_line}, so that the next suggest_staging does not put it back."""
+        lines, nothing = self.held.setdefault('taken off', {}), (None, '', 0, False, '无', 'none', [], {})
+        for field, kind in (('enter', 'enter'), ('cast', 'enter'), ('exit', 'leave'), ('expression', 'face'), ('expressions', 'face'), ('actions', 'move')) if given and str(given.get('talk_id')).isdigit() else ():
+            if field in given:
+                value, mine = given[field], lines.setdefault(int(given['talk_id']), set())
+                (mine.add if value in nothing or isinstance(value, dict) and any(v in nothing for v in value.values()) else mine.discard)(kind)
+        return lines if given is None else done
 
     @staticmethod
     def explain(error):
@@ -374,8 +403,12 @@ class Handler:
                 return {'content': [{'type': 'text', 'text': text}], 'isError': True}
             sent = arguments
             try:
+                studio_script.filled(arguments, self.fresh)
                 if name in studio_script.TAKES:
-                    arguments = studio_script.taken(arguments)
+                    arguments = studio_script.taken(arguments, lambda given, a=arguments: self.whose(a, given), self.fresh)
+                elif name in ('save_outline', 'propose'):  # a list that came as one text, an option as a sentence
+                    import studio_outline
+                    arguments = studio_outline.worded(arguments)
                 result = self.call(name, {k: arrange(v if schema['properties'][k] else loose(v), schema['properties'][k], k, name in ('save_records', 'save_outline', 'propose', 'json_file')) for k, v in arguments.items()})
                 self.held.pop(name, None)
                 if isinstance(result, dict) and '_content' in result:  # pictures travel as pictures
@@ -455,8 +488,11 @@ class LiveHandler(Handler):
         self.assistant, self.session, self.options, self.held, self.length = assistant, session, None, session.held, ('', False)
 
     def handed(self, names):
+        self.fresh(names)
+
+    def fresh(self, marks):
         import assistant_rules
-        assistant_rules._fresh(self.session, names)
+        return assistant_rules._fresh(self.session, marks)
 
     def get_studio(self):
         import studio_author
@@ -552,7 +588,7 @@ class LiveHandler(Handler):
                                                                                  'input': {'event': getattr(run, 'event', None), 'apply': True}})
             tell('run')
             try:
-                done = self.assistant.carry_out(self.session, staging, persistent(run), False)
+                done = self.assistant.carry_out(self.session, staging, persistent(run), False, own=True)  # what this very answer has written may be moved without asking
             except BaseException as error:
                 tell('bad', str(getattr(error, 'message', '')))
                 raise

@@ -101,17 +101,43 @@ def _grade(value):
     return int(value)
 
 
+NAMED = '|'.join(GRADES)
+
+
+def agreed(text):
+    """A year and a grade in one breath have to go together: whoever writes “2012年春（高三）” is a year out with one of the two, and only they know with which."""
+    text = str(text).strip()
+    years, grades = set(re.findall(r'(20\d\d) ?年', text)), [g for g in GRADES if g in text]
+    if len(years) != 1 or len(grades) != 1 or re.search(f'升[上入]?{grades[0]}|{grades[0]}(?:毕业|开学)?[之以]?[前后]', text):
+        return
+    year, grade, season, month = years.pop(), grades[0], re.search('寒假|暑假|[春夏秋冬]', text), re.search(r'(?<!\d)(1[0-2]|[1-9]) ?月', text)
+    if month and int(month[1]) < 3 and int(year) < 2008:  # 小学 has these months in the winter of the year before
+        return
+    said = f'{int(month[1])}月' if month else season[0] if season else ''
+    dated, taught = rounds_of(f'{year}年{said}'), rounds_of(grade + said)
+    if dated and not any(GRADES[grade_of(r)] == grade for r in dated):
+        name = lambda r: '{}年{}'.format(*season_of(r))
+        raise AgentError(f'时间“{text}”前后不符：{year}年{said}是{"、".join(dict.fromkeys(GRADES[grade_of(r)] for r in dated))}' + (f'，{grade}{f"的{said}{"天" * (len(said) == 1)}" if said else ""}是{name(taught[0])}{f"至{name(taught[-1])}" if len(taught) > 1 else ""}' if taught else '') + f'。只写其中一种：“{year}年{said}”或“{grade}{said}”。')
+
+
 def rounds_of(value):
     """The rounds somebody means by “高一”, “2010年秋”, “高一春”, “2010年12月”, {"year": 2010, "season": "冬"} or a number."""
     if isinstance(value, dict):
         return when(time_rows(value))[0]
-    text = re.sub(r'[\s（(].*$', '', str(value).strip())  # “2010年秋（高一）” is how the tools write it themselves
-    found = re.fullmatch(r'(?:(\d{4})年?(?:度|级)?|(' + '|'.join(GRADES) + r'))的?(?:(\d{1,2})月|(春|夏|秋|冬|寒假|暑假)(?:天|季|季学期)?|(上|下)(?:学期|半学期))?', text)
+    agreed(value)
+    text = re.sub(rf'({NAMED})(?=20\d\d)', r'\1 ', re.sub(rf'(?<=[年季天春夏秋冬假月])(?={NAMED})', ' ', str(value).strip()))
+    text, more = re.match(r'([^\s（(]*)[\s（(]*([^）)，,、；;]*)', text).groups()  # “2010年秋（高一）” is how the tools write it themselves
+    said = re.compile(rf'(?:(\d{{4}})年?(?:度|级)?|({NAMED}))的?(?:(\d{{1,2}})月|(春|夏|秋|冬|寒假|暑假)(?:天|季|季学期)?|(上|下)(?:学期|半学期))?')
+    beside = said.fullmatch(more)
+    found = said.fullmatch(text) or not text.isdigit() and beside  # “开学那天（2008年秋）”
     if not found or isinstance(value, bool):
         return [r for r in [int(text)] if 1 <= r <= 61] if text.isdigit() else []
-    year, grade, month, season, half = found.groups()
-    fits = lambda r: (season_of(r)[0] == int(year) if year else GRADES[grade_of(r)] == grade) and (not month or int(month) in _months(r)) and (not season or season_of(r)[1] == season or r < 27 and {'寒假': '冬', '暑假': '夏'}.get(season) == season_of(r)[1]) and (not half or season_of(r)[1] in (('秋', '冬', '寒假') if half == '上' else ('春', '夏', '暑假')))
-    return [r for r in range(1, 62) if fits(r)]
+
+    def fits(r, m):
+        year, grade, month, season, half = m.groups()
+        return (season_of(r)[0] == int(year) if year else GRADES[grade_of(r)] == grade) and (not month or int(month) in _months(r)) and (not season or season_of(r)[1] == season or r < 27 and {'寒假': '冬', '暑假': '夏'}.get(season) == season_of(r)[1]) and (not half or season_of(r)[1] in (('秋', '冬', '寒假') if half == '上' else ('春', '夏', '暑假')))
+    closer = beside and (found[1] and not any(found.groups()[2:]) or any(beside.groups()[2:]))  # “2012年（高三）” and “高三（2012年秋）” mean less than their first word, “初二（2008年）” the whole grade
+    return [r for r in range(1, 62) if fits(r, found) and (not closer or fits(r, beside))]
 
 
 def _round(value, label, last=False):
@@ -125,7 +151,9 @@ ANYTIME = ('不限', '无', 'none', '任意', '任何时间', '随时')  # no co
 
 
 def time_spec(text):
-    """“初一至初三”, “2010年秋 至 高二春”, “2008年秋” as the object they stand for; anything else as it came."""
+    """“初一至初三”, ["初一", "初三"], “2010年秋 至 高二春”, “2008年秋” as the object they stand for; anything else as it came."""
+    if isinstance(text, list) and 0 < len(text) < 3 and all(isinstance(v, str) for v in text):
+        text = '至'.join(text)
     if not isinstance(text, str):
         return text
     tail = re.fullmatch(r'(.+?)[，,、；;\s（(]*(?:(?:寒暑假|假期)(?:除外|不算)|(?:不含|不包括|排除|除去|除了|除)(?:寒暑假|假期)|仅((?:春|夏|秋|冬|寒假|暑假)(?:[天季]?(?:、|和|与)?(?:春|夏|秋|冬|寒假|暑假))*)[天季]?)[）)]?', text.strip())
@@ -182,6 +210,10 @@ def time_rows(spec):
         rows += [[2, -4, codes[s]] for s in codes if s not in seasons]
     if spec.get('holiday') in (False, True, 'false', 'true', '否', '是'):
         rows.append([2, 8, 1 if spec['holiday'] in (True, 'true', '是') else -1])
+    if len(rows) > 1 and not when(rows)[0]:
+        if given('grade') and low == high and given('year') and one:
+            agreed(f'{GRADES[low]}（{years[0]}年{seasons[0] if len(seasons) == 1 else f"{spec["month"]}月" if given("month") else ""}）')
+        raise AgentError(f'时间条件互相矛盾，没有一个回合同时满足：{"；".join(span_text([r]) for r in rows)}。', code='invalid')
     return rows
 
 

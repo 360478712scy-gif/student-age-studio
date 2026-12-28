@@ -20,26 +20,71 @@ THREE = [{'id': 'write', 'label': '确认并编写'}, {'id': 'only', 'label': '�
 
 
 # ── the author's words ──
-FREELY = re.compile(r'直接(?:写|改|加|补|动手|动笔|编写|开写|生成)(?![在给上下到进满信过错了着])|(?:不用|不必|不需要|无需|无须|用不着|别|不要)(?:再|来|先|特意)?(?:等|问|找|经过?|给|跟|和)?我?(?:的|看|一下)?(?:确认|同意|点头|批准|过目|审核?|商量|请示)|(?:不用|不必|无需|别|不要)(?:再|老|总|来|先|都)?(?:问我|找我|给我看)'
-                    r'|(?:不用|不必|不需要|无需|无须|别|不要|跳过|省[掉了]?)(?:再|先|出|写|列|给|做|交|提交|搞|弄)*(?:什么)?(?:大纲|思路|方案)')
-AGREES = re.compile(r'^\W*(?:(?:嗯+|哦|噢|那|就)[，,、 ]*)*(?:大纲|思路|方案|整体|总体)?(?:好(?=$|[的吧呀啊嘞哒啦，。,.!！~、 ])|行(?=$|[吧的啊呀，。,.!！~ ])|可以(?!换|不|再|说|想|考虑|先|是)|要(?=$|[的，。,.!！ ])|OK|没问题|没意见|同意|确认(?!一下)|通过|采用|就这样|就这么|不错|挺好|很好|写吧|开始(?=$|[写编吧，。])|直接写|对[，。,!！ ]|是的|赞)'
-                    r'|(?:其余|其他|其它|别的|剩下)[^，。]{0,8}(?:可以|不变|没问题|就这样|不动|同意|照旧|不用改|都行|都好)|(?:就|照|按)(?:这|那|此|上面)[^，。]{0,6}(?:写|来|办|做|定)|直接写|写吧', re.I)
-DISAGREES = re.compile(r'(?:重新|重)(?:写|来|想|出|设计|构思)|换(?:掉|(?:一?个|成?别的)(?=$|[，。,.!！吧]|思路|想法|故事|方向|题材|大纲|方案))|再想想|别写|先别|先不|不行|不对|不好|不喜欢|不要这|不合适|推翻|算了|不采用|等等|等一下|放一放|先(?:让我|给我)?看|给我看|[？?]\s*$|吗[？?。]?\s*$')
-LATER = re.compile(r'(?:先|暂时|暂)(?:别|不要?|不用)(?:急着)?(?:动|写|编)[^，。；！？]*|(?:只|仅|先)(?:确认|定)[^，。]{0,4}大纲|大纲先(?:这样|定)')  # the outline is fine, the chapters can wait
-ORDER = re.compile(r'直接|不用(再)?(问|确认|给|出)|别(再)?问|无需|开始|写吧|可以|确认|继续|接着|同意|没问题|就这样|就这么|按(这|此|上面|我|大纲|你|方案|思路)|照(这|此|着)|^(好|行|嗯|对|是|要|ok)', re.I)
-GO_ON = re.compile(r'\W*(?:(?:好的?|嗯|行|可以|请|那)\W*)?(?:继续|接着|往下|再试|重试|再来一?次)[^，。]{0,6}\W*')
+# Nothing is shown first when the author has said so, in a clause that is about just that: “好感加多少不用问我” and “旁白直接写动作” say nothing of an outline.
+NEED = '(?<!先)(?:不用|不必|不需要|无需|用不着|别|不要)(?:再|老|总|都|每次)*'
+AHEAD = '以后|每次|写|新|剧情|故事|支线|[之以]?前|的|都|就|也|请|帮我|给我|你|我|可以|那|然后|全程'
+LINES = '改|加|补|台词|对话|对白|旁白|句子?|几句|一?段|结尾|开头|这|里'  # a few lines instead of a story
+
+
+def _free(whole):
+    """(what turns down the outline or the confirmation in so many words, a bare “write it”, the same with what is to be written)"""
+    ahead, shown = f"(?:{AHEAD if whole else AHEAD + '|' + LINES})*", '大纲' if whole else '大纲|思路|方案'
+    show = '(?:给我|给|看|出|写|列|做|提交|交)*'
+    return [re.compile(f'{ahead}(?:{x})') for x in (
+        f'(?:{NEED}{show}(?:{shown})|(?:跳过|省[掉去略]?)(?:{shown})|(?:{shown})[就可以都]*(?:{NEED}{show}|跳过|省[掉去略]?|免)|{NEED}(?:等|经过?|让)?我?的?(?:确认|同意|过目|批准|审核?))[了吧]*',
+        f'(?:(?:{NEED}(?:问|找|给)我看?|直接(?:帮我|给我)?' + ('(?:编?写|开写|动笔)(?:正文|剧情|出来|完|就|行|好|可以)*' if whole else '(?:写|改|加|补|动手)(?:上|进去|出来|就|行|好|可以)*') + ')[了吧]*)+',
+        '直接(?:帮我|给我)?' + ('写(?:一[条段个篇]|[两三四五]章).*(?:线|剧情|故事|事件|戏)' if whole else '(?:写|改|加|补)上?[一两二三几四五].*'))]
+
+
+FREE = {whole: _free(whole) for whole in (True, False)}
+OUTLINE = re.compile(r'(?:写|编|出|列|拟|做|给|看|改|调|补|加|删|换|重|新|另)[^，。；,;]{0,10}大纲|大纲(?![^，。；,;]{0,4}不)[^，。；,;]{0,12}(?:改|调|补|加|删|换|重|写|给)')  # it is the outline that is asked for
 SHORT = re.compile(r'短[一点些]|简短|精简|精炼|短篇|短小|(?:别|不要|不用|不必)(?:写)?(?:得|的)?(?:太|那么|这么)?(?:长|多)|(?:几|两三|三五|三四|四五)句(?:话)?(?:就|即可|带过|左右)|点到为止|一笔带过')
-LENGTH = re.compile(rf'[^，。；！？\n]*(?:{assistant_rules.COUNT}|多少)(?:至|到|来|多|-|~|～)?{assistant_rules.COUNT}? ?(?:句|行|字)[^，。；！？\n]*|[^，。；！？\n]*(?:短[一点些]|长[一点些]|短篇|简短|精简|篇幅)[^，。；！？\n]*')
+SIZE = re.compile('每|章|篇|全文|正文|剧情|整条|全线|左右|上下|以[内上下]|之内|约|大概|最多|最少|至少|不超过|不到|控制|总共|一共|加起来|合计')  # “八百字左右”, not “八百字检讨”
 
 
-def agrees(words):
-    """Whether what somebody typed on a card is a yes, with or without a wish behind it."""
-    return bool(AGREES.search(words.strip())) and not DISAGREES.search(words)
+def spared(text, whole=True):
+    """Whether the outline or the confirmation is turned down in so many words: “不用给我看大纲”, “不用等我确认”."""
+    return any(FREE[whole][0].fullmatch(c) for c in assistant_rules.clauses(text))
 
 
-def wish(words):
-    """What is to be different, once the yes itself is left out."""
-    return any(len(re.sub(r'\W', '', FREELY.sub('', AGREES.sub('', LATER.sub('', c.strip()))))) > 2 for c in re.split(r'[，。；！？,;!?\n]+', words))
+def waived(text, whole=True, rule=False):
+    """Whether the author has said that nobody has to show them anything first. `whole`: before a story of its own, else before a few lines. `rule`: it comes from
+    the memory and has to name what it is about."""
+    said, (_, straight, told) = assistant_rules.clauses(text), FREE[whole]
+    return spared(text, whole) or any(straight.fullmatch(c) or not rule and told.fullmatch(c) for c in said) and not (rule and whole and not re.search('剧情|故事|支线', text)) and not assistant_rules.wants(OUTLINE, assistant_rules.bare(text), assistant_rules.OVER)
+
+
+def _names(row):
+    """An outline and its chapters as a message may call them."""
+    return [(row['title'], '本线'), *((e['title'], f'第{n}章') for n, e in enumerate(row['events'], 1) if e.get('title'))]
+
+
+def asks(text, row, shown=False):
+    """(whether chapters of this outline are to be written now, whether it is told that it is this outline). One “先别写” outweighs everything else. `shown`: its card is
+    what the author has just looked at, so “可以了，写吧” can mean nothing else."""
+    said = [(c, assistant_rules.heard(c)) for c in assistant_rules.clauses(text, _names(row))]
+    if any(kind == 'later' or kind == 'held' and not assistant_rules.CHAPTER.search(c) for c, kind in said):
+        return False, False
+    orders = [c for c, kind in said if kind in ('go', 'some')]
+    return bool(orders), bool(orders) and (shown or any(re.search('大纲|本线', c) for c in [*orders, *(c for c, kind in said if kind in ('yes', 'only'))]))
+
+
+def answered(words, row=None, left=()):
+    """What somebody has typed on a card instead of pressing a button: `write` (a yes), `then` (a yes with a wish), `only` (a yes, but nothing is to be written yet), `wait` (they
+    have not decided) or `says` (an opinion, and no yes in it). With it the numbers of the chapters they want, None for all. `left`: those that are not written."""
+    said = [(c, assistant_rules.heard(c)) for c in assistant_rules.clauses(words, _names(row) if row else ())]
+    kinds = {kind for _, kind in said}
+    if 'later' in kinds or kinds == {'held'}:
+        return 'wait', None
+    if not kinds & {'yes', 'only', 'go', 'on', 'some'}:
+        return 'says', None
+    if '' in kinds:
+        return 'then', None
+    if any(kind == 'held' and not assistant_rules.CHAPTER.search(c) for c, kind in said) or 'only' in kinds and not kinds & {'go', 'on', 'some'}:
+        return 'only', None
+    some, off = ({n for c, kind in said if kind == which for n in assistant_rules.chapters(c, left)} for which in ('some', 'held'))
+    keys = (some if 'some' in kinds else {*left}) - off
+    return ('write', None if keys == {*left} else sorted(keys)) if keys or not left else ('only', None)
 
 
 def _spoken(session):
@@ -49,22 +94,30 @@ def _spoken(session):
     return [str(i.get('text' if i['k'] == 'user' else 'answer') or '') for i in items[since:] if i['k'] == 'user' or i['k'] == 'ask' and i.get('free')]
 
 
-def freely(assistant, session):
-    """Whether the author has said that nobody has to ask them: now, or as a rule that holds for good."""
-    if any(assistant_rules.wants(FREELY, assistant_rules.bare(t), assistant_rules.OVER) for t in _spoken(session)):
+def freely(assistant, session, whole=True):
+    """Whether nothing has to be shown first: the author says so now, or it is a rule that holds for good."""
+    if any(waived(t, whole) for t in _spoken(session)):
         return True
     try:
-        rules = assistant.memory.state(session.data['project'])['rows'] if getattr(assistant, 'memory', None) else ()
+        memory = assistant.memory.state(session.data['project']) if getattr(assistant, 'memory', None) else {'on': False}
     except OSError:
         return False
-    return any(r['kind'] == 'rule' and r['on'] and r['scope'] in ('all', session.data['project']) and assistant_rules.wants(FREELY, r['said'] or r['text'], assistant_rules.OVER) for r in rules)
+    return memory['on'] and any(r['kind'] == 'rule' and r['on'] and r['scope'] in ('all', session.data['project']) and waived(r['said'] or r['text'], whole, True) for r in memory['rows'])
+
+
+def _sized(clause):
+    """Whether a clause says how long it is to be, in words studio_chapter counts by."""
+    import studio_chapter
+    if studio_chapter.OTHER.search(clause) or re.search('开头|结尾', clause):
+        return False
+    return bool(studio_chapter.SHORT.search(clause) or re.search('长[一点些]|[写加更]长|篇幅', clause) or studio_chapter._wished(clause, True) and (SIZE.search(clause) or len(re.sub(rf'\W|写|{studio_chapter.NUMERAL}|[句行字]', '', clause)) < 3))
 
 
 def length(session, tool='', given=None):
     """(what the author has said about how long it is to be, whether nobody may be asked for more lines): not when it shall be short, not of the author's own
     words, and in edit mode not of an event that was there before."""
     texts = [assistant_rules.bare(t) for t in _spoken(session)]
-    said = '；'.join(m[0].strip() for t in texts for m in LENGTH.finditer(t))[:200]
+    said = '；'.join(c.strip() for t in texts for c in re.split('[，。；！？\n]', t) if _sized(c))[:200]
     enough = any(assistant_rules.wants(SHORT, t, assistant_rules.OVER) for t in texts) or theirs(session)
     if way(session) == 'edit' and tool != 'create_events' and not enough:
         about, rows = (given or {}).get('event'), next((r for f, r in (getattr(session.ledger, 'files', None) or {}).items() if f.endswith('/EvtCfg.json')), {}) if getattr(session, 'ledger', None) else {}
@@ -104,10 +157,10 @@ def _rows(assistant, session):
 
 
 def _light(assistant, session):
-    """Just the events of the mod, to tell which chapters are written."""
+    """Just the events and lines of the mod, to tell which chapters are written."""
     store = assistant.server.store
-    events = store.editing_rows(store.project(session.data['project']), 'EvtCfg')
-    return {'events': events, '_own': {'events': set(events)}}
+    events, talks = (store.editing_rows(store.project(session.data['project']), table) for table in ('EvtCfg', 'TalkCfg'))
+    return {'events': events, 'talks': talks, '_own': {'events': set(events)}}
 
 
 def _version(told):
@@ -133,7 +186,7 @@ def notes(assistant, session):
     except Exception as error:  # a damaged file must not keep a message from being sent
         assistant.server.error_logs.write(error, operation='AI 助手：读取大纲')
         return []
-    out, names = [], [outlines.brief(k, r, doc) for k, r in found.items()]
+    out, names = [], [{**outlines.brief(k, r, doc), 'written': sum(1 for e in r['events'] if outlines.voiced(doc, e))} for k, r in found.items()]
     said = '、'.join(f"《{b['title']}》（编号 {b['id']}，{b['state']}，共 {b['chapters']} 章，已写 {b['written']} 章）" for b in names)
     if said and said != session.data.get('outlined'):
         out.append(f'本模组的剧情大纲：{said}。写其中的章节前用 get_outline 读取，按已确认的内容写。')
@@ -159,6 +212,47 @@ def named(assistant, session):
     return [str(v).strip() for table in ('EvtCfg', 'PersonCfg') for r in rows(table) if isinstance(r, dict) for v in (r.get('title'), r.get('name'), *(r.get('nicknames') or [])) if v]
 
 
+KIND = '(?:[这那]?一?[条个段章件本]的?)?(?:[支主]线|(?:剧情|故事)?线|剧情|事件|故事|大纲|章|物品|道具|书|人物|角色)'
+WORKED_ON = re.compile(rf'{KIND}|的?(?:第|最后|结[尾局]|开头|触发|条件|选项|好感|音乐|背景|对话|台词|标题|图标)|(?:[后前]面)?再?[补加改删]|没?写完|从头|卖|价')  # behind a name: it is spoken of as something in the mod
+WORK_ON = re.compile(r'(?:线|事件|剧情|大纲|物品|道具|书籍|人物|角色|[给把将改删查修]|续写|接着写|打开|看看|润色|检查)(?:一下|了)?$')  # the same in front of it
+
+
+def mentioned(assistant, session, text, told=''):
+    """For the message: what it calls by its name, with kind and number. The author may have another page open than what they speak of. A short name that is an everyday word
+    as well counts only where it stands as a name. `told`: what the message says already, no outline is named twice."""
+    import studio_author
+    from studio_agent import ids
+    store = assistant.server.store
+    author, project = studio_author.Author.around(store), store.project(session.data['project'])
+    rows, everyday, found = lambda table: [(k, r) for k, r in store.editing_rows(project, table).items() if isinstance(r, dict)], assistant_rules.words(), {}
+
+    def add(kind, name, number, *also):
+        for n in (name, *also):
+            n = str(n or '').strip()
+            if n and n in text:
+                found.setdefault(n, {}).setdefault((kind, str(name).strip()), []).append(number)
+    for k, f in author._side(project.id, 'EventFolderCfg').items():
+        add('剧情线', f.get('name'), len(ids(f.get('events'))))
+    for k, r in _rows(assistant, session).items():
+        if f"《{r['title']}》（编号 {k}" not in told:
+            add('大纲', r['title'], k)
+    for table, kind, field in (('EvtCfg', '事件', 'title'), ('PersonCfg', '人物', 'name'), ('ItemCfg', '物品', 'name'), ('BookCfg', '书籍', 'name')):
+        for k, r in rows(table):
+            add(kind, r.get(field), k, *(r.get('nicknames') or [] if table == 'PersonCfg' else []))
+    out, rest = [], text
+    for name in sorted(found, key=len, reverse=True):
+        spots = [m.span() for m in re.finditer(re.escape(name), rest)]
+        quoted = any(rest[max(0, a - 1):a] in tuple('《“「"') and rest[b:b + 1] in tuple('》”」"') for a, b in spots)
+        spoken = quoted or len(name) > 1 and any(WORKED_ON.match(rest, b) or WORK_ON.search(rest[:a]) for a, b in spots)
+        for (kind, whole), numbers in found[name].items():
+            if spots and (spoken or len(name) > (2 if kind in ('剧情线', '大纲') else 3) or len(name) > 1 and name not in everyday and any(rest[max(0, a - 1):a] not in tuple('在去到从') for a, _ in spots)):
+                call = json.dumps({'storyline': whole}, ensure_ascii=False)
+                out.append(f'{kind}“{whole}”（' + (f'{numbers[0]} 个事件，整条核对用 review_event {call}' if kind == '剧情线' else '编号 ' + '、'.join(numbers[:4]) + (f' 等 {len(numbers)} 个' if len(numbers) > 4 else '')) + '）')
+        rest = rest.replace(name, '　' * len(name))
+    where = any(x.startswith(('剧情线', '大纲', '事件')) for x in out[:8])  # who names a person may well speak of the event that is open
+    return ['消息中提到本模组的内容：' + '、'.join(out[:8]) + '。' + '作者说的是其中的剧情时以它为准，不以当前打开的为准。' * where] if out else []
+
+
 def cast(assistant, session, text, context):
     """Whom the handbook has a card of among those who speak in the event that is open or named in the message."""
     import studio_author
@@ -170,6 +264,20 @@ def cast(assistant, session, text, context):
     return list(dict.fromkeys(filter(None, (assistant_rules.person(author._person_name(doc, p)) for p in dict.fromkeys(who) if isinstance(p, int) and p > 0))))[:3]
 
 
+def _confirm(assistant, session, key, row):
+    """The author has agreed to this outline, with the changes that wait beside it: it is what the chapters are written from."""
+    import studio_author
+    final = {**{k: v for k, v in (outlines.patched(row, {**row['next'], 'whole': True}) if row.get('next') else row).items() if k != 'next'}, 'state': outlines.AGREED}
+    with assistant.server.location_lock:
+        outlines.put(studio_author.Author.around(assistant.server.store), session.data['project'], key, row, final)
+    _told(assistant, session)
+    return final
+
+
+def _told(assistant, session):
+    assistant.publish({'t': 'data', 's': session.id, 'project': session.data['project'], 'tables': [], 'files': [outlines.FILE]})
+
+
 def late(assistant, session, ident, value):
     """The card of a plan, an idea or an outline that is answered when nobody waits for it any more. The answer is kept, and what it agrees to holds for the
     message that comes next."""
@@ -177,20 +285,37 @@ def late(assistant, session, ident, value):
     if index is None or not value:
         return
     item = session.data['items'][index]
-    item['answer'] = value
-    if item['form'] == 'plan' and item['kind'] == '方案' and (value == 'yes' or value != 'no' and agrees(value)):
+    item['answer'], how = value, value if value in ('yes', 'write', 'only', 'no') else answered(value)[0]
+    if item['form'] == 'plan' and item['kind'] == '方案' and how in ('yes', 'write', 'then'):
         session.data['agreed'] = {'at': turn(session) + 1, 'new': True}
-    if item['form'] == 'outline' and value != 'no':
-        row = _rows(assistant, session).get(str(item['outline']))
-        if row and row['state'] == outlines.AGREED:
-            seen(session, item['outline'], row)
-        elif row and value not in ('yes', 'write', 'only') and agrees(value):
-            session.data['settled'] = {'outline': item['outline'], 'words': value, 'at': turn(session) + 1}
+    if item['form'] == 'outline':
+        key, row = str(item['outline']), _rows(assistant, session).get(str(item['outline']))
+        if row and value != how and how in ('write', 'only'):  # typed, and nothing but a yes; after a click the window has saved it
+            row = _confirm(assistant, session, key, row)
+        if row and value == 'no' and row.get('next'):
+            _drop(assistant, session, key, row)
+        elif row and row['state'] == outlines.AGREED:
+            seen(session, key, row)
     assistant.publish({'s': session.id, 'i': index, 'item': item})
     session.save()
 
 
-CONFIRMED = re.compile(r'\s*确认(方案|思路|大纲)(?:《(.+?)》)?，')
+def _drop(assistant, session, key, row):
+    """A proposal the author does not take goes, the outline stays as it was."""
+    import studio_author
+    with assistant.server.location_lock:
+        outlines.put(studio_author.Author.around(assistant.server.store), session.data['project'], key, row, {k: v for k, v in row.items() if k != 'next'})
+    _told(assistant, session)
+
+
+CONFIRMED = re.compile(r'\s*确认(方案|思路|大纲)(?:《(.+?)》)?，开始(?:编写|拟定大纲)')
+AGAIN = re.compile(r'\W*(?:再试|重试|再来)(?:一?次|一下|吧)*\W*')
+
+
+def _goes_on(text):
+    """“继续”, “好，接着写吧”, “再试一次”: words that only say to go on."""
+    kinds = [assistant_rules.heard(c) for c in assistant_rules.clauses(text)]
+    return bool(AGAIN.fullmatch(text)) or bool({'on', 'go'} & {*kinds}) and {*kinds} <= {'on', 'go', 'yes'}
 
 
 def confirmed(assistant, session, text):
@@ -205,17 +330,10 @@ def confirmed(assistant, session, text):
             _agree(session, True)
             return [f"作者已确认方案《{card['title']}》，按它写入，不必再提交。"], _plan(card['text'])
         return (['作者已确认思路。按思路写大纲，用 propose（kind“大纲”）提交。'], ['大纲写法']) if card and said[1] == '思路' else ([], None)
-    half = session.data.get('settled')
-    row = _rows(assistant, session).get(str(half['outline'])) if half else None
-    if half and (row is None or row['state'] == outlines.AGREED and not row.get('next')):  # done on the outline page
-        session.data.pop('settled')
-    elif half and (half['at'] == now or row['title'] in text or GO_ON.fullmatch(text) or NEXT.search(assistant_rules.bare(text))):
-        half['at'] = now
-        return [f"作者同意了大纲《{row['title']}》（编号 {half['outline']}），并提出意见：{half['words']}\n先用 propose 把意见写进大纲，只写要改的章；提交后随即生效，不再请作者确认。"], ['大纲写法']
     agreed, items = session.data.get('agreed') or {}, session.data['items']
     asked = [n for n, i in enumerate(items) if i['k'] == 'user']
     since = {i['k'] for i in items[asked[-2]:]} if len(asked) > 1 else set()
-    if agreed.get('at') == now - 1 and agreed['new'] and (GO_ON.fullmatch(text) or text == items[asked[-2]].get('text')) and ('changes' not in since or since & {'error', 'note'}):  # nothing had come of it, or not all
+    if agreed.get('at') == now - 1 and agreed['new'] and (_goes_on(text) or text == items[asked[-2]].get('text')) and ('changes' not in since or since & {'error', 'note'}):  # nothing had come of it, or not all
         _agree(session, True, agreed.get('outline'))
         return ['作者之前同意的内容仍然有效，接着写入。'], []
     return [], None
@@ -223,55 +341,82 @@ def confirmed(assistant, session, text):
 
 NEXT = re.compile(r'大纲|[下后前]一?章|第.{1,3}章|这.{0,2}章|剩[下余]|其余|余下|接着|继续|往下|开始|写完|全部写')
 WRITES = re.compile(r'写(?![得的了过错])|编(?!辑|号|码)|续|接着|继续|往下|开始')
-ASKS = re.compile('怎么样|好不好|如何|什么|几章|多少|[有够].{0,4}[吗么？?]$')  # about a story, not for it
-OUTLINE_ITSELF = re.compile(r'(改|调|补|加|删|换|重|新|另|出|列|拟|做)[^，。；,;]{0,10}大纲|大纲[^，。；,;]{0,12}(改|调|补|加|删|换|重)|(新|另)[^，。；,;]{0,6}(剧情线|故事|支线)')
-HERE = re.compile('[这那]一?[段句幕场个]|当前|选中')
+ASKS = re.compile('怎么样|好不好|如何|什么|几章|多少|[有够].{0,4}[吗么？?]$|[新另][^，。；,;]{0,6}(?:剧情线|故事|支线)')  # about a story, not for it, or for another one
+HERE = re.compile('[这那]一?(?:[段句幕场]|个(?!大纲))|当前|选中')
+ELSE = {*assistant_rules.ABOUT, 'polish', 'sync'} - {'lines', 'choice', 'trigger', 'amount', 'staging'}  # what no chapter is about
+
+
+def _shown(session):
+    """(the outline whose card stands in the answer before the message, what the author has typed on it), unless it was turned down: they have just looked at it."""
+    items = session.data['items']
+    asked = [n for n, i in enumerate(items) if i['k'] == 'user']
+    card = next((i for i in reversed(items[asked[-2]:]) if i['k'] == 'ask' and i.get('form')), {}) if len(asked) > 1 else {}
+    return (str(card['outline']), '' if card.get('answer') in ('', 'yes', 'write', 'only') else str(card.get('answer') or '')) if card.get('form') == 'outline' and card.get('answer') != 'no' else (None, '')
+
+
+def _meant(found, doc, text, said, context, shown):
+    """The outline a message is about: the one it names, the one that was just shown, else the only one the author has agreed to with chapters left to write, else the
+    only draft where an outline is spoken of. None when something else is meant, or it cannot be told."""
+    quoted, titles = set(re.findall('《([^》]*)》', text)), lambda r: {r['title'], *(e.get('title') for e in r['events'])}
+    named = lambda r: f"《{r['title']}》" in text or len(r['title']) > 1 and r['title'] in text
+    hits = [k for k, r in found.items() if named(r)] or [k for k, r in found.items() if quoted & titles(r)]
+    if not hits:
+        if quoted or HERE.search(said) or any(i.get('table') == 'EvtCfg' for i in (context or {}).get('items') or []) and not re.search('大纲|章', said):  # some other event is meant
+            return None
+        left = {yes: [k for k, r in found.items() if (r['state'] == outlines.AGREED) == yes and any(_open(r, doc))] for yes in (True, False)}
+        hits = [k for k in (*left[True], *left[False]) if k == shown] or left[True] or (left[False] if '大纲' in said else [])
+    hits = [k for k in hits if found[k]['state'] == outlines.AGREED] or hits
+    return hits[0] if len(hits) == 1 else None
 
 
 def at_hand(assistant, session, text, context=None):
-    """Chapters of an agreed outline are asked for: which there are, and who writes them, comes with the message. Returns (lines, topics of the handbook
-    or None when it is about something else)."""
-    said = assistant_rules.bare(text)
-    if not (NEXT.search(said) and WRITES.search(said)) or ASKS.search(said) or OUTLINE_ITSELF.search(said) or 'sync' in assistant_rules.about(text) or not (re.search(r'大纲|章|写|剧情', said) or session.data.get('outlines') or any(i['k'] == 'write' for i in session.data['items'])):  # a bare “go on” may be about anything
+    """What a message about chapters that are not written yet has to know: which there are, whether the author has agreed to them, and who writes them. It gives no
+    order: what is wanted stands in the message itself. Returns (lines, topics of the handbook: those for the chapters when they are what is asked for, None
+    when the message may be about something else)."""
+    said, (shown, words) = assistant_rules.bare(text), _shown(session)
+    if not shown and not re.search('大纲|章|[写编续]|动笔|接着|继续|往下|开始|剩[下余]|其余|余下', said):
         return [], None
     try:
         found, doc = _rows(assistant, session), _light(assistant, session)
     except Exception as error:  # a damaged file must not keep a message from being sent
         assistant.server.error_logs.write(error, operation='AI 助手：读取大纲')
         return [], None
-    agreed, drafts = ({k: r for k, r in found.items() if (r['state'] == outlines.AGREED) == yes} for yes in (True, False))
-    mine = [k for k, r in drafts.items() if r['events'] and not r.get('next') and (r['title'] in text or not agreed and len(drafts) == 1 and '大纲' in said)] if re.search('大纲|章', said) and not any(r['title'] in text for r in agreed.values()) else []
-    if len(mine) == 1:  # whoever wants it written has agreed to it
-        agreed = {mine[0]: _by_words(assistant, session, mine[0], drafts[mine[0]])}
-    quoted, titles = set(re.findall('《([^》]*)》', text)), lambda r: {r['title'], *(e.get('title') for e in r['events'])}
-    hits = [k for k, r in agreed.items() if r['title'] in text] or [k for k, r in agreed.items() if quoted & titles(r)]
-    if not hits:
-        if quoted or HERE.search(said) or any(i.get('table') == 'EvtCfg' for i in (context or {}).get('items') or []) and not re.search('大纲|章', said):  # some other event is meant
-            return [], None
-        hits = [k for k, r in agreed.items() if not all(outlines.written(doc, e) for e in r['events'])]
-    if len(hits) != 1:
+    key = _meant(found, doc, text, said, context, shown)
+    if key is None:
         return [], None
-    row = agreed[hits[0]]
-    ours, theirs = _open(row, doc)
+    row, talk = found[key], [i['k'] for i in session.data['items'] if i['k'] in ('user', 'text', 'ask', 'write')]
+    ran = (talk[:-1] if talk[-1:] == ['user'] else talk)[-1:] == ['write']  # the last thing that happened: “继续” means the next chapter
+    agreed, (ordered, named) = row['state'] == outlines.AGREED, asks(text, row, shown == key)
+    ordered = ordered and (agreed or named) and not row.get('next') or agreed and ran and _goes_on(text)
+    kinds = {assistant_rules.heard(c) for c in assistant_rules.clauses(text, _names(row))}
+    maybe = NEXT.search(said) and WRITES.search(said) and (session.data.get('outlines') or re.search('大纲|章|写|剧情', said)) or not agreed and kinds & {'yes', 'only'}  # a bare “go on” may be about anything
+    if not ordered and (not maybe or kinds & {'held', 'later'} or ASKS.search(said) or assistant_rules.wants(OUTLINE, said) or assistant_rules.about(text) & ELSE):
+        return [], None
+    (ours, theirs), listed = _open(row, doc), lambda some: '、'.join(f"第 {n} 章“{e.get('title') or e['key']}”（{e['key']}）" for n, e in enumerate(row['events'], 1) if e in some)
+    if not agreed and not ordered:
+        return [f"大纲《{row['title']}》（编号 {key}）是草稿，作者尚未确认，其中的章还不能编写。" + (f'作者在大纲卡片上的意见：{words}\n先把意见写进大纲。' if words and key == shown else '') + f"作者同意或要求编写时，先用 {_call(outline=int(key))} 请作者确认。"], None
     if not ours and not theirs:
         return [f"大纲《{row['title']}》各章都已写成。要增加章节时，先用 propose 改大纲。"], None
-    lines, listed = [], lambda some: '、'.join(f"第 {n} 章“{e.get('title') or e['key']}”（{e['key']}）" for n, e in enumerate(row['events'], 1) if e in some)
-    if ours:
-        lines.append(f"作者要求编写已确认的大纲《{row['title']}》（编号 {hits[0]}），尚未写成：{listed(ours)}。整章用 write_chapters 交给编辑器编写：outline={hits[0]}，chapters 写要写的章的 key，作者的补充要求写进 wish；随后用一句话结束回复，不要自己写这些章。")
+    lines = [f"大纲《{row['title']}》（编号 {key}）{'已确认' if agreed else '是草稿，作者在本条消息中要求按它编写，即为确认'}，尚未写成：{listed(ours)}。整章用 write_chapters 交给编辑器编写：outline={key}，chapters 写作者要的章的 key，补充要求写进 wish；"
+             f"随后用一句话结束回复，不要自己写这些章。作者说的是别的事、或暂不编写时，不开始编写。" + ('另有一版修改等待作者确认，采用或不采用之后才能编写。' if row.get('next') else '')] if ours else []
     if theirs:
-        lines.append(f"改动原版剧情的章由你按大纲修改：{listed(theirs)}。" + json.dumps(outlines.told(row, {e['key'] for e in theirs}, doc), ensure_ascii=False))
-        seen(session, hits[0], row)
-    return lines, [*CHANGING, *['人物 ' + n for n in _cast(row)][:4]] if theirs and not ours else []
+        lines.append(f"大纲《{row['title']}》中改动原版剧情的章由你按大纲修改：{listed(theirs)}。" + (json.dumps(outlines.told(row, {e['key'] for e in theirs}, doc), ensure_ascii=False) if ordered else ''))
+        if ordered:
+            seen(session, key, row)
+    return lines, None if not ordered else [*CHANGING, *['人物 ' + n for n in _cast(row)][:4]] if theirs and not ours else []
 
 
-def _by_words(assistant, session, key, row):
-    """An outline that was still a draft is agreed to: its chapters are asked for."""
-    import studio_author
-    author, final = studio_author.Author.around(assistant.server.store), {**row, 'state': outlines.AGREED}
-    with assistant.server.location_lock:
-        outlines.put(author, session.data['project'], key, row, final)
-    assistant.publish({'t': 'data', 's': session.id, 'project': session.data['project'], 'tables': [], 'files': [outlines.FILE]})
-    return final
+def taken_as_agreed(assistant, session, outline):
+    """Whoever has asked for the chapters of a draft in so many words has agreed to it. That counts as soon as somebody sets out to write them: the words alone change
+    nothing in the mod."""
+    from studio_agent import AgentError
+    try:
+        found = _rows(assistant, session)
+        key = outlines.pick(found, outline)
+    except AgentError:  # said by whoever wants to write
+        return
+    if key and found[key]['state'] != outlines.AGREED and not found[key].get('next') and all(asks(_spoken(session)[0], found[key], _shown(session)[0] == key)):
+        _confirm(assistant, session, key, found[key])
 
 
 CHANGING = ('原版剧情', '改动对话', *assistant_rules.SMALL)  # what a change to the original's own dialogue takes
@@ -279,7 +424,7 @@ CHANGING = ('原版剧情', '改动对话', *assistant_rules.SMALL)  # what a ch
 
 def _open(row, doc):
     """(chapters the editor can write, chapters that change an original event and stay with the conversation), as far as they are not written yet"""
-    rest = [e for e in row['events'] if not outlines.written(doc, e)]
+    rest = [e for e in row['events'] if not outlines.voiced(doc, e)]
     return [e for e in rest if e.get('original') in outlines.EMPTY], [e for e in rest if e.get('original') not in outlines.EMPTY]
 
 
@@ -314,9 +459,12 @@ def gate(h, tool, given):
     if whole:
         found = _rows(h.assistant, s)
         events = [e for e in given.get('events') or [] if isinstance(e, dict)]
-        half = _half(s)
-        if half and str(half['outline']) in found and _chapters({str(half['outline']): found[str(half['outline'])]}, events, given.get('storyline')):
-            return f"尚未写入。作者同意了大纲《{found[str(half['outline'])]['title']}》并要求改动：{half['words']}\n先把改动写进大纲：{_call(outline=half['outline'], events=[{'key': '……'}])}，提交后随即生效。"
+        for k in {hit[0] for hit in (outlines.meant(found, e, given.get('storyline')) for e in events) if hit and found[hit[0]]['state'] != outlines.AGREED}:
+            taken_as_agreed(h.assistant, s, k)
+            found = _rows(h.assistant, s)
+            if found[k]['state'] == outlines.AGREED or way(s) != 'story':
+                continue
+            return f"尚未写入。这一章属于大纲《{found[k]['title']}》，大纲还是草稿。先用 {_call(outline=int(k), events=[{'key': '……'}])} 把作者要求的改动写进大纲，没有改动时不写 events；作者同意后再编写。"
         known = {k: r for k, r in found.items() if r['state'] == outlines.AGREED}
         mine = _chapters(known, events, given.get('storyline')) if known else None
         if mine and agreed.get('at') == turn(s) and agreed.get('only') in mine:
@@ -332,7 +480,10 @@ def gate(h, tool, given):
             return ''
     elif str(given.get('event') or '').isdigit():
         found = _rows(h.assistant, s) if agreed.get('at') != turn(s) and way(s) == 'story' else {}
-        if any(str(e.get('original') or '') == str(given['event']) for r in found.values() if r['state'] == outlines.AGREED for e in r['events']):
+        mine = [e for r in found.values() if r['state'] == outlines.AGREED for e in r['events'] if str(given['event']) in (str(e.get('original') or ''), str(e.get('link') or ''))]
+        doc = mine and _light(h.assistant, s)
+        if any(e.get('original') not in outlines.EMPTY or not outlines.voiced(doc, e) for e in mine):  # a change of the original's, or an event that has only been prepared: both have been agreed on with the outline
+            _agree(s, False)
             return ''
     if way(s) != 'story' or agreed.get('at') == turn(s) and (agreed['new'] or not whole):
         return ''
@@ -340,8 +491,8 @@ def gate(h, tool, given):
     if len(words) > 40 and sum(_plain(x) in words for x in texts) > .6 * len(texts):  # copied from what the author has given
         _agree(s, True, basis='给了成文')
         return ''
-    if freely(h.assistant, s):
-        _agree(s, True)
+    if freely(h.assistant, s, whole):
+        _agree(s, whole)
         return ''
     if not whole and len(texts) <= 2 * described(h.assistant, s):  # as much as they have described themselves
         return ''
@@ -380,10 +531,8 @@ def _not_yet(answer, more=None):
     return _reply({'answer': '作者的意见：' + answer, **(more or {}), 'next': '按意见修改后再次提交' + (f"，只写要改的章：{_call(outline=more['outline'], events=[{'key': '……'}])}。" if more else '。')})
 
 
-def _half(session):
-    """The outline the author has agreed to in this answer as soon as their wish is in it: {outline, words}, or nothing."""
-    half = session.data.get('settled') or {}
-    return half if half.get('at') == turn(session) else None
+def _undecided(words, more=None):
+    return _reply({'answer': '作者暂未决定：' + words, **(more or {}), 'next': '不要写入，也不要再次提交。用一句话说明内容已留存，等作者答复。'})
 
 
 def _plan(text):
@@ -411,14 +560,13 @@ def _said(h, a):
         raise _error('请在 basis 中写明依据：' + '、'.join(BASIS) + '。')
     if len(said) < {'给了大纲': 60, '给了成文': 20}.get(basis, 0) and not last.get('files'):
         raise _error('摘录的内容不足以构成大纲或成文。请摘录完整的大纲或正文；作者只给了想法时，先提交思路或大纲。')
-    if basis == '要求直接写' and not ORDER.search(str(a.get('said')).strip()):
+    quote = str(a.get('said') or '')
+    whole = basis == '给了成文' or waived(quote) or any(how == 'write' or how == 'then' and 'new' not in assistant_rules.about(t) for t in _spoken(s) if said in _plain(t) for how in answered(t)[:1])  # “继续” holds for the message it stands in, “不用大纲” for longer
+    if basis == '要求直接写' and not whole and not waived(quote, False):
         raise _error('摘录中没有要求直接写的话。请先提交思路或大纲，由作者确认。')
-    half = _half(s)
-    if half:  # their yes to an outline with a wish behind it: first it goes into the outline
-        return _reply({'answer': '作者已同意大纲。', 'outline': half['outline'], 'next': f"先把作者要求的改动写进大纲：{_call(outline=half['outline'], events=[{'key': '……'}])}，提交后随即生效。"})
     if basis == '给了大纲':
         return _reply({'answer': '请把作者的大纲存进模组。', 'next': '把原文整理成大纲，文字照抄，补齐触发字段，用 propose 提交，kind 写“大纲”。作者确认后由编辑器逐章编写。'}, _guides(s, ['大纲写法']))
-    _agree(s, basis != '只改说清楚的地方', basis=basis)
+    _agree(s, whole and basis != '只改说清楚的地方', basis=basis)
     people = assistant_rules.people_in(str(last.get('text') or '') + str(a.get('said')))
     guides = {'给了成文': lambda: _guides(s, assistant_rules.WRITING[1:]), '要求直接写': lambda: _writing(s, people)}.get(basis, lambda: _guides(s, [*assistant_rules.SMALL, *['人物 ' + n for n in people][:4]]))
     return _reply({'answer': '可以开始写。', 'next': ('照抄作者的文字，不改字、不增删；' if basis == '给了成文' else '以作者的原话为准，') + '没有提到的触发条件、演出与效果由你补全，交付时说明补了什么。'}, guides())
@@ -471,37 +619,39 @@ def _outline(h, a):
                 if isinstance(e.get('time'), dict):
                     e['time'] = {k: v for k, v in e['time'].items() if k not in ('from', 'to') or str(v).isdigit()}
             problems = [p for p in outlines.check(author, pid, row) if _gist(p) not in was]
-        kept, waits = outlines.settled(before, row)
+        drafted = s.data.setdefault('drafted', {})
+        if before and before['state'] != outlines.AGREED and drafted.get(key) != _version(outlines.told(before)):  # there is more in this draft than the conversation has put into it: it stays until the author takes the proposal
+            kept, waits = outlines.settled({**before, 'state': outlines.AGREED}, row)
+            kept['state'] = before['state']
+        else:
+            kept, waits = outlines.settled(before, row)
+            drafted[key] = _version(outlines.told(kept))
         outlines.put(author, pid, key, before, kept)
         ours, theirs = _open(row, doc)
     _show(h)
     ties |= {**({'problems': problems} if problems else {}), **({'notes': loose + [f"“{p['event']}”原来就有的问题，不是这次修改带来的，告诉作者即可：{p['problem']}" for p in earlier[:4]]} if earlier else {})}
     if kept['state'] == outlines.AGREED and not waits and kept['events'] != before['events']:  # only events were tied to their chapters: nothing to agree to
         return {'answer': '大纲内容没有改变，已确认的版本仍然有效。', 'outline': int(key), **ties}
-    half, (message, *cards), words = s.data.get('settled') or {}, _spoken(s), ' '.join(_spoken(s))
-    if str(half.get('outline')) == key and _small(shown or row, row):  # they have agreed in words, and what they wanted to be different is in it now
-        answer, words = 'write', half['words']
-    elif freely(helper, s):
-        only = 'sync' in assistant_rules.about(message) or before and OUTLINE_ITSELF.search(assistant_rules.bare(message))  # it was about the outline, not about its chapters
-        answer = 'only' if only and not any(map(agrees, cards)) else 'write'
-    else:
-        answer, words = helper.ask(s, {'form': 'outline', 'kind': '大纲', 'title': row['title'], 'outline': int(key), 'row': row, **({'was': outlines.changes(before, row)} if waits else {}), **({'problems': problems} if problems else {}), 'options': THREE if ours else YES, 'free': True}), ''
-    if str(half.get('outline')) == key:
-        s.data.pop('settled')
-    answer = _clicked(THREE if ours else YES, answer)
-    typed = answer if answer not in ('', 'yes', 'write', 'only', 'no') else ''
-    if typed and agrees(LATER.sub('', typed)):
-        words, answer = typed, 'then' if wish(typed) else 'write'
-    if LATER.search(words) and answer == 'write':
-        answer = 'only'
+    # What stands there already is only changed unseen when just that was allowed: “不用等我确认”, or a yes to this very card that says 直接写.
+    free = lambda: freely(helper, s) if not waits else any(map(spared, _spoken(s))) or any(waived(t) and answered(t)[0] == 'then' for t in _spoken(s)[1:])
+    options, asked = THREE if ours else YES, not free()
+    if asked:
+        answer = _clicked(options, helper.ask(s, {'form': 'outline', 'kind': '大纲', 'title': row['title'], 'outline': int(key), 'row': row, **({'was': outlines.changes(before, row)} if waits else {}), **({'problems': problems} if problems else {}), 'options': options, 'free': True}))
+    else:  # whoever has only spoken of the outline has not asked for its chapters
+        said = _spoken(s)
+        answer = 'only' if ('sync' in assistant_rules.about(said[0]) or assistant_rules.wants(OUTLINE, assistant_rules.bare(said[0]))) and not any(asks(t, row)[0] for t in said) else 'write'
+    typed, some = '' if answer in ('', 'yes', 'write', 'only', 'no') else answer, None
     with helper.server.location_lock:  # as it is now: the author may have edited every chapter meanwhile
         now = outlines.rows(author, pid).get(key)
         if now is None:
             return _not_yet('no')
         if not answer and now['state'] == outlines.AGREED and 'next' not in now:  # agreed to on the outline page
             answer = 'only'
-        agreed, shown = answer in ('yes', 'write', 'only'), outlines.patched(now, {**now['next'], 'whole': True}) if now.get('next') else now
-        changed = outlines.changes(row, shown)
+        shown = outlines.patched(now, {**now['next'], 'whole': True}) if now.get('next') else now
+        if typed:
+            (ours, theirs), numbers = _open(shown, doc), {e['key']: n for n, e in enumerate(shown['events'], 1)}
+            answer, some = answered(typed, shown, [numbers[e['key']] for e in ours])
+        agreed, changed = answer in ('yes', 'write', 'only'), outlines.changes(row, shown)
         if agreed:
             final = {**{k: v for k, v in shown.items() if k != 'next'}, 'state': outlines.AGREED}
             if final != now:
@@ -512,12 +662,13 @@ def _outline(h, a):
     _show(h)
     if answer != 'no':
         seen(s, key, final if agreed else shown)
-    if answer == 'then':  # a yes with a wish: the outline is theirs as soon as the wish is in it
-        s.data['settled'] = {'outline': int(key), 'words': typed, 'at': turn(s)}
-        return _reply({'answer': '作者同意大纲，并要求改动：' + typed, **more, 'next': f"把改动写进大纲再提交一次，只写要改的章：{_call(outline=int(key), events=[{'key': '……'}])}。提交后随即生效，不再请作者确认。"})
+    if answer == 'then':
+        return _reply({'answer': '作者同意大纲，并要求改动：' + typed, **more, 'next': f"把改动写进大纲再提交一次，只写要改的章：{_call(outline=int(key), events=[{'key': '……'}])}。" + ('提交后随即生效，不再请作者确认。' if free() else '改好的大纲再给作者看一次，作者确认后生效。')})
+    if answer == 'wait':
+        return _undecided(typed, more)
     if not agreed:
-        return _not_yet(answer, more)
-    return _settled(h, key, final, 'only' if answer == 'only' else 'write' if ours else 'yes', more, theirs, asked=not words or bool(typed))
+        return _not_yet(typed or answer, more)
+    return _settled(h, key, final, 'only' if answer == 'only' else 'write' if ours else 'yes', more, theirs, asked, some and [k for k, n in numbers.items() if n in some])
 
 
 def _clicked(options, answer):
@@ -525,10 +676,24 @@ def _clicked(options, answer):
     return next((o['id'] for o in options if re.sub(r'\W', '', answer) == o['label']), answer)
 
 
-def _small(before, row):
-    """Whether two versions are the same story with something put right: a new one is shown again, whatever was agreed to."""
-    touched = {c['key'] for c in outlines.changes(before, row) if c.get('key')}
-    return len(touched) <= max(2, len(row['events']) // 2)
+LISTED = re.compile(r'(?:^|(?<=[\n。；;：:，,]))\s*(?:[-*•·]\s|\d{1,2}[、.．)）](?!\d)|[（(]\d{1,2}[)）]|[①-⑳]|[一二三四五六七八九十]{1,2}[、.．])\s*', re.M)
+
+
+def _wishes(session):
+    """What the author has asked for in the last messages, one by one in their own words, when they have made a list of it or want more than four things."""
+    texts, out, listed = [str(i.get('text') or '') for i in session.data['items'] if i['k'] == 'user'][-3:] + _spoken(session)[1:], [], False
+    split = lambda text, signs: re.findall(f'(?:“[^”]*”|《[^》]*》|[^{signs}])+', text)
+    for signs in ('，。；！？,;!?\n', '。；！？;!?\n'):  # a long text goes by its sentences
+        out = []
+        for text in texts:
+            marks = [*LISTED.finditer(text)]
+            many = len(marks) > 1
+            listed |= many
+            out += split(text[:marks[0].start()] if many else text, signs) + ([text[a.end():b.start() if b else None] for a, b in zip(marks, [*marks[1:], None])] if many else [])
+        out = [w for w in dict.fromkeys(re.sub(r'\s+', ' ', w).strip(' ，。；;：:') for w in out) if len(w) > 1 and assistant_rules.heard(re.sub(r'\s+', '', w)) in ('', 'some') and not re.fullmatch('(?:你好|谢谢|辛苦|麻烦|注意|要求).{0,3}', w)]
+        if len(out) < 21:
+            break
+    return [w if len(w) <= 40 else w[:39] + '…' for w in out[:20]] if listed or len(out) > 4 else []
 
 
 def _back(s, author, pid, key, before, row, problems, doc, a):
@@ -549,26 +714,31 @@ def _back(s, author, pid, key, before, row, problems, doc, a):
     if not out:
         s.tries, s.kept = 0, None
         return None
+    wishes = _wishes(s) if not follows and ('wishes', key) not in s.advised else ()
+    if wishes:
+        s.advised.add(('wishes', key))
+        out['wishes'] = ['作者的要求，逐条核对已写进哪一章或 rules：', *(f'{n}. {w}' for n, w in enumerate(wishes, 1))]
     s.kept = {'key': key, 'old': before, 'row': row, 'sent': a}
     guide = '' if follows else _guides(s, ['大纲写法'])
     out['next'] = '大纲还没有交给作者。' + ('照 fix 提交，其余几处一并写进去，' if 'fix' in out else f"把以上几处改好后再次提交，只写要改的章：{_call(events=[{'key': '……'}])}，") + '没有提到的沿用这次的内容。' + ('' if 'problems' in out else '都相符时不写 events 再提交一次即可。' if follows else '作者原话要求如此的，不写 events 再提交一次即可。')
     return _reply(out, guide) if guide else out
 
 
-def _settled(h, key, final, answer, more, theirs, asked):
-    """The author has agreed. The editor writes the chapters as soon as this answer is over; what changes the original's own dialogue stays with the assistant."""
+def _settled(h, key, final, answer, more, theirs, asked, keys=None):
+    """The author has agreed. The editor writes the chapters (`keys`: only these) as soon as this answer is over; what changes the original's own dialogue stays
+    with the assistant."""
     s, who = h.session, '作者已确认大纲' if asked else '大纲已生效，不需要再确认'
     left = '、'.join(f"“{e.get('title') or e['key']}”" for e in theirs)
     if answer == 'write':
         import assistant_writer
         from studio_agent import AgentError
         try:
-            assistant_writer.begin(h.assistant, s, key, wish=length(s)[0])
+            assistant_writer.begin(h.assistant, s, key, keys, wish=length(s)[0])
         except AgentError as error:  # said in the words the author would read
             _agree(s, False, key, only=key)
             return _reply({'answer': who + '。', **more, 'notStarted': error.message, 'next': '编写没有开始，原因见 notStarted。能由你改好的，用 propose 改好大纲后以 write_chapters 开始；否则用一句话告诉作者。'})
         _agree(s, False, key)
-        rest = f'{left}改动原版剧情，等各章写好后由你按大纲修改。' if left else '作者还要求的短信、动态等，说明在各章写好后继续。' if assistant_rules.about(_spoken(s)[0]) & {'phone', 'things'} else ''
+        rest = '其余各章由作者决定何时编写。' if keys else f'{left}改动原版剧情，等各章写好后由你按大纲修改。' if left else '作者还要求的短信、动态等，说明在各章写好后继续。' if assistant_rules.about(_spoken(s)[0]) & {'phone', 'things'} else ''
         return _reply({'answer': who + '，由编辑器逐章编写。', **more, 'next': '用一句话说明大纲已确认、编写即将开始，然后结束本次回复。不要自己写这些章。' + rest})
     if answer == 'only':
         _agree(s, False, key, only=key)
@@ -580,7 +750,7 @@ def _settled(h, key, final, answer, more, theirs, asked):
 
 
 def _show(h):
-    h.assistant.publish({'t': 'data', 's': h.session.id, 'project': h.session.data['project'], 'tables': [], 'files': [outlines.FILE]})
+    _told(h.assistant, h.session)
 
 
 def propose(h, a):
@@ -592,17 +762,18 @@ def propose(h, a):
     s, text = h.session, str(a.get('text') or '').strip()
     if not text:
         raise _error(f'请在 text 中写明{kind}。')
-    answer = h.assistant.ask(s, {'form': 'plan', 'kind': kind, 'title': str(a.get('title') or kind)[:60], 'text': text[:6000], 'options': YES, 'free': True})
-    answer = _clicked(YES, answer)
-    words = '' if answer == 'yes' else answer
-    if words in ('', 'no') and answer != 'yes' or words and not agrees(words):
+    answer = _clicked(YES, h.assistant.ask(s, {'form': 'plan', 'kind': kind, 'title': str(a.get('title') or kind)[:60], 'text': text[:6000], 'options': YES, 'free': True}))
+    how = {'yes': 'write', 'no': 'no', '': 'no'}.get(answer) or answered(answer)[0]
+    if how in ('only', 'wait'):
+        return _undecided(answer)
+    if how not in ('write', 'then'):
         return _not_yet(answer)
-    straight = bool(words) and assistant_rules.wants(FREELY, assistant_rules.bare(words), assistant_rules.OVER)  # “可以，直接写吧，不用大纲”
+    words, straight = answer if how == 'then' else '', waived(answer)  # “可以，直接写吧，不用大纲”
     if kind == '思路' and not straight:
         return _reply({'answer': f'作者同意思路，并提出意见：{words}' if words else '作者已确认思路。', 'next': f'按思路{"与意见" if words else ""}写成大纲，用 propose（kind“大纲”）提交。'}, _guides(s, ['大纲写法']))
     _agree(s, True)
     if kind == '思路':
-        return _reply({'answer': '作者同意思路，要求直接编写：' + words, 'next': '不必提交大纲。按思路与意见用 create_events 写足全文，同一条线写相同的 storyline。'}, _writing(s, assistant_rules.people_in(text)))
+        return _reply({'answer': '作者同意思路，要求直接编写：' + answer, 'next': '不必提交大纲。按思路与意见用 create_events 写足全文，同一条线写相同的 storyline。'}, _writing(s, assistant_rules.people_in(text)))
     return _reply({'answer': f'作者同意方案，并提出意见：{words}' if words else '作者已确认方案。', 'next': ('照意见调整后直接写入，不必再次提交，' if words else '按方案写入，') + '不增加方案以外的内容。'},
                   _guides(s, _plan(text)))
 

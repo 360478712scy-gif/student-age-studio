@@ -8,6 +8,7 @@ import json
 import re
 import uuid
 
+import craft
 import server
 from plain import clone
 from studio_agent import CHOICE_LIMITS, ENTRY, EXIT, NOTHING, OPTION_KEYS, PROTAGONIST, SEVERAL, SHOW, AgentError, acts, choices, ids, is_number, number, shortened
@@ -651,6 +652,7 @@ def add(author, mod, event=None, lines=None, after=None, before=None, move=None)
         row, chain, outside = author._event_row(doc, owner), author._chain(doc, owner), None
         if not author._own(doc, 'events', owner):
             raise AgentError(f'事件 {owner} 是原版事件。请先用 adopt_original 放进模组。')
+        doc['_term'] = _age(doc, owner)
     else:
         chain, outside = author._read_in_order(doc, beginnings(author, doc, None, author._line(doc, known))), _outside(author, draft, author._line(doc, known))
     names, was = author.names(draft.id, doc), follow(author, doc, beginnings(author, doc, owner, known))
@@ -796,6 +798,15 @@ def _one_sided(author, draft, owner, order, specs):
     behind = author._walk(doc, [order[0]])
     meet = next((t for t in behind if t in other), None)
     return [fault(f'新的位置只有{"男" if order[0] in his else "女"}主角会走到，{"女" if order[0] in his else "男"}主角看不到。' + (f'两种主角都要看到时，改用 before={meet}（两支汇合的一句）。' if meet else ''))]
+
+
+def _age(doc, owner):
+    """The school stage at which an event is told, when its conditions say so: people pull other faces as children."""
+    try:
+        some = craft.stages(doc['events'].get(str(owner)) or {})
+    except (IndexError, KeyError):
+        return ''
+    return '' if not some or '小学' in some and len(some) > 1 else some[0]
 
 
 def _outside(author, draft, line):
@@ -1580,6 +1591,9 @@ def _staging(author, draft, tid, given, base, was, replaced, notes):
         lost = [a for a in roles if a not in kept and a not in new]
         if lost:
             replaced.append(f'原有动作“{SEVERAL(movement(author, doc, pid, a) for a in lost)}”已去掉。')
+        elif not new and kept and not {'enter', 'cast', 'expression', 'expressions', 'exit', 'outfit', 'paper'} & set(given):  # somebody wants to be rid of what has a word of its own
+            word = lambda a: 'exit="无"' if a[1] in EXIT else 'paper="无"' if a[1] == 5001 else next((f'{alone}="无"' if a[0] == who and alone else f'{others}={{"{name(a[0])}": "无"}}' for code, alone, others in ((3000, 'expression', 'expressions'), (3006, '', 'outfit'), (0, 'enter', 'cast')) if a[1] == code or not code and a[1] in ENTRY), '')
+            notes.append('actions 只包括跳跃、摇晃、移动、转身与气泡，这句没有这些动作，没有改动。这句的' + '；'.join(f'“{movement(author, doc, pid, a)}”用 {word(a)} 去掉' for a in kept if word(a)) + '。')
         entering = {a[0] for a in kept if a[1] in ENTRY}
         roles = [*[a for a in kept if a[1] in (*ENTRY, 3007) or a[0] in entering and a[1] in BRINGS], *[a for a in new if a[1] in ENTRY], *[a for a in kept if not (a[1] in (*ENTRY, 3007) or a[0] in entering and a[1] in BRINGS)], *[a for a in new if a[1] not in ENTRY]]
     people = lambda key, like, own: [*[(author._speaker(doc, p), v) for p, v in (author._by_name(given[key], key, like) if given.get(key) not in (*NOTHING, {}) else ())], *([(who, given[own])] if own in given and who >= 0 else [])]
@@ -2031,6 +2045,7 @@ def options(author, mod, talk_id, given, rejoin_to=None):
     draft, given = author._draft(mod), clone(listed(given))
     doc, tid = draft.doc, author._line(draft.doc, talk_id)
     owner, notes, also = owner_of(doc, tid), [], []
+    doc['_term'] = _age(doc, owner)
     row, names, had = draft.row('talks', tid), author.names(draft.id, doc), choices(doc['talks'][str(tid)])
     was, words = follow(author, doc, beginnings(author, doc, owner, tid)), lambda o: str((doc['options'].get(str(o)) or {}).get('content') or '').strip()
     if not given:

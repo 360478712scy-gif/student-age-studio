@@ -81,6 +81,7 @@ function script(text) {
   return out.map(x => x.name ? `<h5>${esc(x.name)}<small>${[x['背景'], x['气氛']].filter(Boolean).map(esc).join('　')}</small></h5>` : x).join('');
 }
 /* ── 按大纲编写 ── 一次编写是一张卡片，从头跟到尾：每章一行，写到哪一步、写成以后的打开、撤回与重写都在这一行。途中的操作、修改记录与答复过的确认都收在卡片里，不另外列出。
+   一章可以有几版：turn 是模组中的一版，below 是它替换掉的，ahead 是撤回的。重写时原有的一版留在模组里，写成后才替换；没有写成的记在 again，继续编写时接着写。
    每一步的说法，以及章号底色铺到的位置 */
 const REST = new Set(['wait', 'done', 'gone']), STEPS = {
   wait: r => r.text ? ['已有正文，待写入', .55] : ['待编写', 0], write: r => r.at ? [`正在补写第 ${r.at} 场，共 ${r.of} 场`, .3 + .25 * r.at / r.of] : ['正在编写', .16], try: () => ['正在核对', .6], read: () => ['正在通读', .7], mend: r => [r.count ? `正在修改 ${r.count} 处` : '正在修改', .8],
@@ -92,20 +93,20 @@ const writes = () => S.running && S.items.findLast(x => x.k === 'write' && x.sta
 const inTurn = i => i.rows.every((r, n) => r.n === n + 1);
 function far(i, live) { const all = i.rows.length, done = i.rows.filter(r => r.state === 'done'), r = live && inTurn(i) && current(i); return r ? `第 ${r.n} 章，共 ${all} 章` : done.length === all ? `共 ${all} 章，${done.reduce((n, r) => n + (r.lines || 0), 0)} 句` : all > 1 ? `已完成 ${done.length} 章，共 ${all} 章` : ''; }
 function writing(i, k) {
-  const live = i === writes(), full = i.rows.every(r => r.state === 'done'), wait = i.rows.filter(r => r.state !== 'done' && r.state !== 'gone').length, since = S.items.slice(k + 1), off = S.running ? 'disabled' : '';
+  const live = i === writes(), redo = !live && i.again && i.rows.find(r => r.key === i.again.key), full = !redo && i.rows.every(r => r.state === 'done'), wait = i.rows.filter(r => r.state !== 'done' && r.state !== 'gone').length, since = S.items.slice(k + 1), off = S.running ? 'disabled' : '';
   const row = r => {
     const state = REST.has(r.state) || live ? r.state : 'wait', on = !REST.has(state), key = i.id + '.' + r.key, open = !!r.text && S.grown.has(key), [say, part] = (STEPS[state] || STEPS.write)(r), title = esc(r.title || '未命名');
     const keys = (r.text && (open || !r.held) ? `<button type="button" class="quiet" data-a="grow" data-k="${esc(key)}" aria-expanded="${open}">${open ? '收起正文' : '查看正文'}</button>` : '')
       + (state === 'done' && r.event ? `<button type="button" class="icon-button bare" data-a="go" data-table="EvtCfg" data-id="${esc(r.event)}" aria-label="打开剧本" data-tip="打开剧本">${ico('jump')}</button>` : '')
-      + (r.turn && (state === 'done' || state === 'gone') ? `<button type="button" class="icon-button bare" data-a="chapter" data-k="${k}" data-v="${esc(r.key)}" aria-label="更多操作" aria-haspopup="menu" data-tip="${live ? '停止编写后可撤回或重写' : '更多操作'}" ${S.running ? 'aria-disabled="true"' : ''}>${ico('more')}</button>` : '');
-    return `<li class="${on ? 'on' : state}${open ? ' open' : ''}${r.fresh ? ' fresh' : ''}" data-key="${esc(r.key)}"><div class="ai-r"><b class="num" style="--p:${part}"><span>${r.n}</span></b><div><strong${title.length > 14 ? ` data-tip="${title}"` : ''}>${title}</strong><small>${on ? `<i class="${state === 'ask' ? 'dot' : 'spinner'}"></i>` : ''}${esc(r.note || say)}${state === 'done' && r.left?.length ? `，待处理 ${r.left.length} 项` : ''}</small></div>${keys}</div>${open ? `<div class="ai-tx" data-key="text">${script(r.text)}</div>` : ''}</li>`;
+      + ((r.turn || r.ahead?.length) && (state === 'done' || state === 'gone') ? `<button type="button" class="icon-button bare" data-a="chapter" data-k="${k}" data-v="${esc(r.key)}" aria-label="更多操作" aria-haspopup="menu" data-tip="${live ? '停止编写后可撤回或重写' : '更多操作'}" ${S.running ? 'aria-disabled="true"' : ''}>${ico('more')}</button>` : '');
+    return `<li class="${on ? 'on' : state}${open ? ' open' : ''}${r.fresh ? ' fresh' : ''}" data-key="${esc(r.key)}"><div class="ai-r"><b class="num" style="--p:${part}"><span>${r.n}</span></b><div><strong${title.length > 14 ? ` data-tip="${title}"` : ''}>${title}</strong><small>${on ? `<i class="${state === 'ask' ? 'dot' : 'spinner'}"></i>` : ''}${esc(r.note || say)}${r === redo ? '，重写未完成' : state === 'done' && r.left?.length ? `，待处理 ${r.left.length} 项` : ''}</small></div>${keys}</div>${open ? `<div class="ai-tx" data-key="text">${script(r.text)}</div>` : ''}</li>`;
   };
   /* 待处理的内容前面标出是哪一章，说的是同一件事时只列一次；撤回的章不再列出。较长的先显示三行 */
   const about = (name, t) => { const m = /^(?:[\u3400-\u9fff]{2}：)?“([^”]+)”(?:(?:的触发设置)?：|(?![、“]))([^]+)$/.exec(t); return m && (name ? m[1] === name : i.rows.some(r => r.title === m[1])) ? about(m[1], m[2]) : [name, t]; };
   const told = live ? [] : [...i.rows.flatMap(r => (r.left || []).map(t => about(r.title, t))), ...(i.left || []).map(t => about('', t))].filter(([n]) => !i.rows.some(r => r.title === n && r.state !== 'done')), left = [...new Map(told.map(x => [x.join('\n'), x])).values()], all = S.grown.has('w' + k);
   const rest = left.length ? `<div class="ai-wl${all ? ' all' : ''}" data-key="left"><header><h4>待处理 ${left.length} 项</h4>${since.some(x => x.k === 'user' && x.text === leftover(i)) ? '<small>已交给助手处理</small>' : `<button type="button" class="quiet" data-a="leftover" data-k="${k}" ${off}>${ico('spark')}交给助手处理</button>`}</header><ul>${left.slice(0, all ? undefined : 3).map(([n, t]) => `<li>${n ? `<b>${esc(n)}</b>` : ''}${esc(t)}</li>`).join('')}</ul>${!all && (left.length > 3 || left.some(([, t]) => t.length > 70)) ? `<button type="button" class="quiet more" data-a="grow" data-k="w${k}">展开全部 ${left.length} 项</button>` : ''}</div>` : '';
   const foot = live ? `<button type="button" data-a="stop" ${S.ending ? 'disabled' : ''}>${S.ending ? '正在停止' : '停止编写'}</button><small>已写成的章与正在编写的正文均保留</small>`
-    : wait && !since.some(x => x.k === 'write' && x.outline === i.outline) ? `<button type="button" class="primary" data-a="onward" data-k="${k}" ${off}>继续编写</button><small>${esc(i.why || `尚有 ${wait} 章`)}</small>` : `<small>${esc(i.why || (i.rows.some(r => r.turn) ? '每章可单独撤回或重写' : '没有写入内容'))}</small>`;
+    : (wait || redo) && !since.some(x => x.k === 'write' && x.outline === i.outline) ? `<button type="button" class="primary" data-a="onward" data-k="${k}" ${off}>继续编写</button><small>${esc(i.why || (redo ? `“${redo.title || '未命名'}”${redo.state === 'done' ? '的原有内容不变' : '尚未重写'}` : `尚有 ${wait} 章`))}</small>` : `<small>${esc(i.why || (i.rows.some(r => r.turn || r.ahead?.length) ? '每章可单独撤回或重写' : '没有写入内容'))}</small>`;
   return `<article class="ai-wr${live ? ' live' : full ? ' full' : ''}"><header>${ico(full ? 'check' : 'steps')}<strong>按大纲编写《${esc(i.title)}》</strong><small class="num">${far(i, live)}</small></header><ol data-key="rows">${i.rows.map(row).join('')}</ol>${rest}<footer>${foot}</footer></article>`;
 }
 function one(i, k) {
@@ -126,7 +127,7 @@ function one(i, k) {
   if (i.k === 'changes') return changes(i, k); if (i.k === 'error') return `<div class="ai-err">${ico('warn')}<p>${esc(window.STUDIO_WORDS(i.text, '工具返回错误，未能完成回复。'))}</p>${/登录/.test(i.text) ? `<button type="button" data-a="login">登录</button>` : ''}${retry(k)}</div>`; return `<p class="ai-note">${esc(i.text ? window.STUDIO_WORDS(i.text, '部分操作未能完成。') : '')}</p>`;
 }
 /* 编写途中断开的，重试就是接着写；已经接着写过的不再显示 */
-const retry = k => { const at = S.items.findLastIndex((x, n) => n < k && !inside(x)), i = S.items[at]; return i?.k !== 'write' ? '<button type="button" data-a="retry">重试</button>' : i.state === 'stop' && i.rows.some(r => r.state === 'wait') ? `<button type="button" data-a="onward" data-k="${at}">重试</button>` : ''; };
+const retry = k => { const at = S.items.findLastIndex((x, n) => n < k && !inside(x)), i = S.items[at]; return i?.k !== 'write' ? '<button type="button" data-a="retry">重试</button>' : i.state === 'stop' && (i.again || i.rows.some(r => r.state === 'wait')) ? `<button type="button" data-a="onward" data-k="${at}">重试</button>` : ''; };
 /* 这些外部工具完成后只回一句英文说明，不是内容，不显示 */
 const REMARK = /^(?:files|TodoWrite|Task(?:Create|Update|Stop)|KillShell|Skill|ToolSearch|(?:Enter|Exit)PlanMode)$/;
 /* 展开一项操作：没做成的写原因，改过内容的逐条列出，其余只是查看 */
@@ -358,12 +359,15 @@ const TALK = 'studio-ai-talk', talks = () => { try { return JSON.parse(sessionSt
 function take(v) { Object.assign(S, { links: v.links, sessions: v.sessions, settings: v.settings, keys: v.keys, ready: true }); if (!S.seq) S.seq = v.seq; draw(); }
 async function look(refresh = false) { if (refresh) { S.ready = false; draw(); } take(await api('?' + new URLSearchParams({ project: pid() || '', ...(refresh ? { refresh: 1 } : {}) }))); choose(); draw(); foot(); }
 const undo = async (turn, said = '已完成。') => { const r = await api('/undo', { id: S.sid, turn }); toast(r.kept ? `已处理，其中 ${r.kept} 条内容在此之后又被修改过，已保留现状。` : said); };
-/* 写成的一章：撤回、恢复与重写 */
+/* 写成的一章：撤回、恢复与重写。一章总是整章撤回、整章恢复，写入后的修改也在其中 */
 async function chapter(b, i, key) {
-  const row = () => i.rows.find(r => r.key === key), r = row(), gone = r.state === 'gone', name = `“${r.title}”`;
-  const it = await menu(b, [gone ? { label: '恢复本章', icon: 'redo', note: '恢复撤回前的内容', v: 'undo' } : { label: '撤回本章', icon: 'undo', note: '模组恢复到写入本章之前', v: 'undo' }, { label: '重写本章', icon: 'refresh', note: gone ? '按大纲重新编写' : '先撤回，再按大纲重新编写', v: 'again' }]); if (!it) return;
-  if (it.v === 'undo') { if (gone || await ask({ title: '撤回本章', text: '模组恢复到写入本章之前。以本章为前置的章在重写之前不会触发。', yes: '撤回', danger: true })) await undo(row().turn, `${gone ? '已恢复' : '已撤回'}${name}。`); return; }
-  const wish = await ask({ title: '重写本章', text: `${name}将${gone ? '按大纲' : '撤回后'}重新编写，其他章保留。`, input: { placeholder: '编写要求，可留空', max: 500 }, yes: '重写' }); if (wish !== false) await begin({ action: 'write-again', run: i.id, key, wish: wish.trim() });
+  const row = () => (S.items.find(x => x.id === i.id) || i).rows.find(r => r.key === key), r = row(), done = r.state === 'done', older = r.below?.length, away = r.ahead?.length, name = `“${r.title || '未命名'}”`;
+  const it = await menu(b, [...(r.turn ? [{ label: '撤回本章', icon: 'undo', note: older ? '恢复重写前的内容' : '模组恢复到写入本章之前', v: 'back' }] : []), ...(away ? [{ label: '恢复本章', icon: 'redo', note: '恢复撤回前的内容', v: 'forth' }] : []), { label: '重写本章', icon: 'refresh', note: done ? '写成后替换现有内容' : '按大纲重新编写', v: 'again' }]); if (!it) return;
+  if (it.v !== 'again') {
+    const back = it.v === 'back'; if (back && !await ask({ title: '撤回本章', text: older ? '本章恢复到重写之前。现有内容连同写入后的修改可随时恢复。' : '本章连同写入后的修改从模组中移除，可随时恢复。以本章为前置的章在恢复或重写之前不会触发。', yes: '撤回', danger: true })) return;
+    if (D.save.dirty()) await D.save.run({ quiet: true }); const now = row(); return undo(back ? now.turn : now.ahead.at(-1), back && older ? `已恢复重写前的${name}。` : `${back ? '已撤回' : '已恢复'}${name}。`);
+  }
+  const wish = await ask({ title: '重写本章', text: `${name}按大纲重新编写，其他章保留。${done ? '写成后替换现有内容，写入后的修改一并替换，撤回本章即可恢复。' : away ? '撤回前的内容不再保留。' : ''}`, input: { placeholder: '编写要求，可留空', max: 500 }, yes: '重写' }); if (wish !== false) await begin({ action: 'write-again', run: i.id, key, wish: wish.trim() });
 }
 async function click(e) {
   const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const { a, k } = { a: b.dataset.a, k: b.dataset.k };
@@ -395,11 +399,12 @@ function onEvent(e) {
   if (e.t === 'quota') { if (e.link) { tank[e.link] = { rows: e.rows, at: Date.now() }; if (shape === 'page') side(); foot(true); } return; } if (e.t === 'work') { if (e.project === pid()) setTimeout(() => glow(e.rows), 420); return; }
   if (e.t === 'open') { if (e.project === pid() && S.settings.follow !== false && !document.querySelector('dialog[open]')) setTimeout(() => window.DeskShell.openRecord(e.table, e.id, ''), 500); return; }
   if (e.item?.k === 'ask' && !('answer' in e.item) && (!S.open || e.s !== S.sid) && !(S.running && !S.sid)) toast(`${S.sessions.find(x => x.id === e.s)?.title ? `对话“${S.sessions.find(x => x.id === e.s).title}”` : 'AI 助手'}正在等待确认。`, 'note');
+  if (e.item?.k === 'write') { const s = S.sessions.find(x => x.id === e.s), on = e.item.state === 'run'; if (s && !!s.writes !== on) { s.writes = on; if (on && home(s) === pid()) D.save.nudge(); } }   // 编写期间作者的修改随手保存，写下一章时以此为准
   if (S.wait && e.s === S.wait.id && e.s) S.wait.list.push(e); if (e.t === 'state') { const s = S.sessions.find(x => x.id === e.s); if (s) { s.running = e.running; s.title = e.title || s.title; } else if (!S.running) look().catch(() => {}); if (!S.sid && S.running) S.held.push(e); if (e.s === S.sid) { S.running = e.running; S.ending = false; draw(); foot(); if (!e.running && S.next) { S.next = false; if (S.text.trim() || S.files.length) send(); } } if (!e.running) setTimeout(() => fuel(pick.link, true), 1500); mark(); return; } if (e.t === 'usage') { if (e.s === S.sid) { S.usage = e; foot(true); } return; }
   if (e.s !== S.sid) { if (S.running && !S.sid) S.held.push(e); return; } if ('add' in e) { const x = S.items[e.i], have = x?.text?.length ?? -1; if (e.at > have) return S.wait?.id === S.sid ? undefined : void load(S.sid).catch(() => {}); if (e.at + e.add.length > have) x.text = x.text.slice(0, e.at) + e.add; } else if (e.item) S.items[e.i] = hold(S.items[e.i], e.item); draw();
 }
-/* 作者正展开看的正文，写入模组以后仍留在原处，收起后不再显示。刚写成的一章有一道光掠过，只此一次 */
-const hold = (old, item) => { if (item.k === 'write' && old?.k === 'write') for (const r of item.rows) { const was = old.rows.find(x => x.key === r.key); if (r.state === 'done' && was && (was.fresh || was.state !== 'done')) r.fresh = true; if (was?.text && !r.text && S.grown.has(item.id + '.' + r.key)) Object.assign(r, { text: was.text, held: true }); } return item; };
+/* 作者正展开看的正文，写入模组以后仍留在原处，收起后不再显示。刚写成的一章有一道光掠过，只此一次；重写没有写成时，原有的一版不算 */
+const hold = (old, item) => { if (item.k === 'write' && old?.k === 'write') for (const r of item.rows) { const was = old.rows.find(x => x.key === r.key); if (r.state === 'done' && was && (was.fresh || r.turn && r.turn !== was.turn)) r.fresh = true; if (was?.text && !r.text && S.grown.has(item.id + '.' + r.key)) Object.assign(r, { text: was.text, held: true }); } return item; };
 /* 作者正看着的页面上，刚被改过的字段、台词和条目亮一下 */
 function glow(rows) { if (shape === 'page') return; const hit = new Set(); for (const r of rows) { for (const f of r.fields || []) for (const n of document.querySelectorAll(`[data-hot="${CSS.escape(`${r.table}|${r.id}|${f}`)}"],[data-hot^="${CSS.escape(`${r.table}|${r.id}|${f}.`)}"]`)) hit.add(n); if (r.table === 'TalkCfg') document.querySelectorAll(`#talk-list .talk-card[data-id="${CSS.escape(String(r.id))}"]`).forEach(n => hit.add(n)); document.querySelectorAll(`.li[data-row="${CSS.escape(String(r.id))}"]`).forEach(n => { if (window.DeskHost?.page?.table === r.table) hit.add(n); }); } let i = 0; for (const n of hit) { n.style.setProperty('--lit', Math.min(12, i++) * 60 + 'ms'); if (n.classList.contains('ai-lit')) continue; n.classList.add('ai-lit'); setTimeout(() => n.classList.remove('ai-lit'), 2600); } }
 /* 一条长连接收全部消息。断开后自动接上，从上次的位置继续；正在回复而十秒没有接上时说明一次 */
@@ -421,6 +426,6 @@ const key = () => !S.open || root.contains(document.activeElement) ? show() : sh
 let was = null; const moved = () => { const now = here() + '|' + (stage() ? window.STUDIO_DOC.S.event + ',' + window.STUDIO_DOC.S.selected : window.DeskHost?.page?.id) + '|' + (window.DeskHost?.page?.ui?.pick?.length || 0); if (now !== was) { was = now; if (S.open) { foot(); if (!S.items.length) draw(); } } };
 setInterval(() => { if (S.open && !document.hidden) { moved(); mark(); } }, 500); addEventListener('resize', () => { if (S.open) seat(); }); addEventListener('desk-page', () => { if (S.open && shape === 'page' && !moving) turn('float'); });
 addEventListener('studio-project-ready', () => { if (S.project !== pid()) { S.project = pid(); if (S.ready) { const id = talks()[pid()]; Object.assign(S, { sid: null, items: [], usage: null, running: false, next: false, wait: null, grown: new Set() }); draw(); foot(); look().then(() => id && load(id)).catch(() => {}); } } });
-S.project = pid(); window.DeskAI = { show, key, turn, agreed(id, v = 'only') { const i = S.items.findLast(x => x.k === 'ask' && x.form === 'outline' && !('answer' in x) && x.outline === Number(id)); return i && reply(i.id, v === 'only' && !whole(i) ? 'yes' : v); }, ask: text => show(true, text), send: async text => { await show(true); if (!S.running) return send(text); }, refresh: () => look(true), link: () => pick.link || S.settings.last?.link || null, model: () => pick.model || modelOf(linkOf(pick.link), null)?.id || null, heard, halt, get state() { return S; } };
+S.project = pid(); window.DeskAI = { show, key, turn, agreed(id, v = 'only') { const i = S.items.findLast(x => x.k === 'ask' && x.form === 'outline' && !('answer' in x) && x.outline === Number(id)); return i && reply(i.id, v === 'only' && !whole(i) ? 'yes' : v); }, ask: text => show(true, text), send: async text => { await show(true); if (!S.running) return send(text); }, refresh: () => look(true), get writing() { return S.sessions.some(s => s.running && s.writes && home(s) === pid()); }, link: () => pick.link || S.settings.last?.link || null, model: () => pick.model || modelOf(linkOf(pick.link), null)?.id || null, heard, halt, get state() { return S; } };
 if (D.state.get('ai-open', false) && pid()) show(true).then(() => document.activeElement?.blur?.()).catch(() => {});
 })();

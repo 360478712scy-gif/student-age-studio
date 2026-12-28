@@ -66,7 +66,7 @@ def launch_commands(web_root):
     def shell(parts):
         return ' '.join(f'"{p}"' if (' ' in p or not p) else p for p in parts)
     env_flags = ''.join(f' -e {k}={v}' for k, v in env.items())
-    codex = '[mcp_servers.student-age-studio]\ncommand = ' + json.dumps(mcp[0]) + '\nargs = ' + json.dumps(mcp[1:], ensure_ascii=False)
+    codex = '[mcp_servers.student-age-studio]\ncommand = ' + json.dumps(mcp[0]) + '\nargs = ' + json.dumps(mcp[1:], ensure_ascii=False) + '\ntool_timeout_sec = 600'  # by itself it gives up after a minute, while several chapters in a large mod are still being written and staged
     if env:
         codex += '\nenv = { ' + ', '.join(f'{k} = {json.dumps(v)}' for k, v in env.items()) + ' }'
     server = {'command': mcp[0], 'args': mcp[1:], **({'env': env} if env else {})}

@@ -5,9 +5,9 @@ import re
 import threading
 import unittest
 import uuid
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from test_assistant import Assisted, api, says
+from test_assistant import Assisted, api, assistant, changes, save_all, says
 import test_studio_tools as game
 import assistant_links as links
 import assistant_writer as writer
@@ -96,6 +96,43 @@ class Texts(unittest.TestCase):
         self.assertEqual(given('走：无；留：无', lavish)[0], {6: '获得「旧伞」 ×1'})
         self.assertEqual(given('', lavish)[0], {3: '「梁超」的好感 +5', 6: '「梁超」的好感 +5；获得「旧伞」 ×1', 8: '「心情」 +2'}, 'an outline that says nothing forbids nothing')
 
+    def test_only_words_of_agreement_are_a_yes(self):
+        for said in ('可以', '好的，写吧', '嗯嗯', '没问题！', '写入', '可以，写入吧', 'OK', '就这样吧。'):
+            self.assertTrue(writer.GO_ON.fullmatch(said), said)
+        for said in ('？', '……', '。', '吧', '了', '👀', '可以？', '写入？', '不写入', '先别写入', '可以，结尾轻松一些', '不行'):
+            self.assertFalse(writer.GO_ON.fullmatch(said), said)
+
+    M = {'n': 1, 'chapter': {'plot': '罗晓的磁带绞住了。陈阿姨喊了一声“冰棍儿凉心”。两人约好放学去修。', 'note': '开头要有“吱——”的一声。'}, 'last': False, 'rules': ['每章都出现一次“鼓不停，人不散”。', '第一章里有人喊“毕业”。', '不写老师。', '第二章才说出“借据”。', '最后一章再听一次“旧磁带”。', '全篇不出现“加油”两个字。'], 'cast': ['陈阿姨', '罗晓'], 'titles': ['绞带', '去修'], 'options': []}
+
+    def test_the_writer_hears_what_the_outline_has_and_the_text_has_not(self):
+        lost = writer.absent('罗晓：带子绞住了。\n你听见吱的一声。', self.M)
+        self.assertEqual([re.findall('“[^”]*”|陈阿姨(?=，)', x.split('：')[0]) for x in lost], [['“冰棍儿凉心”', '陈阿姨'], ['“毕业”'], ['“鼓不停，人不散”']], 'the sound is there, however it is written; what belongs to another chapter is not given away')
+        self.assertEqual([[writer.concerns(rule, {'n': n, 'last': n == 5}) for n in (1, 2, 3, 5)] for rule in ('第二章才说', '从第二章起每章', '第三章之前都不提', '第一章到第三章', '最后一章', '一路')],
+                         [[False, True, False, False], [False, True, True, True], [True, True, True, False], [True, True, True, False], [False, False, False, True], [True] * 4])
+        self.assertEqual(writer.absent('陈阿姨喊了一声冰棍儿凉心，吱——。罗晓：鼓不停、人不散！毕业。', self.M), [])
+        self.assertEqual(writer.absent('阿姨喊：“冰棍儿凉心。”吱。鼓不停人不散。毕业', {**self.M, 'cast': []}), [])
+        for plot, wanted in (('不要让她说出“再见”。', False), ('旁白里别用“再见”。', False), ('没有人说“再见”。', False), ('她不小心说出“再见”。', True), ('他忍不住喊了一声“再见”。', True), ('别人都说“再见”。', True)):
+            self.assertEqual(bool(writer.absent('早。', {**self.M, 'chapter': {'plot': plot}, 'rules': [], 'cast': []})), wanted, plot)
+        said = writer.ask_mend('你走进教室。', [{'line': 1, 'what': f'错处{n}'} for n in range(9)], lost, [{'row': 1, 'sort': '重复', 'what': '甲', 'better': ''}] * 6, [{'say': '乙', 'lines': [1], 'how': '丙'}], self.M['chapter']['plot'])
+        self.assertEqual([int(n) for n in re.findall(r'(?m)^(\d+)\. ', said)], [*range(1, 13)], 'a dozen points at the most')
+        self.assertTrue(said.index('错处0') < said.index('冰棍儿') < said.index('逐句核对') < said.index('（3）两人约好放学去修') < said.index('现在的正文'), 'what cannot be written first, the plot sentence by sentence last')
+
+    def test_too_much_narration_and_no_feeling_name_their_lines(self):
+        told = [(n, '', '你说你不会修。' if n % 4 == 0 else '窗外下着雨。') for n in range(1, 17)]
+        self.assertIsNone(writer.narrated([*told[:8], *((n, '罗晓', '好。') for n in range(9, 17))]))
+        found = writer.narrated([*told, *((n, '罗晓', '好。') for n in range(17, 21))])
+        self.assertEqual((len(found['lines']), {4, 8, 12} <= {*found['lines']}, 1 in found['lines'], 16 in found['lines']), (6, True, False, True), 'down to the half, what is only reported first, and neither the first line nor the last')
+        text = '\n'.join(['罗晓：好。'] * 9 + ['罗晓：你说什么！', '主角：……'] + ['罗晓：好。'] * 9)
+        self.assertEqual([10 in writer.faceless(text, {'罗晓'})['lines'], writer.faceless(text, set()), writer.faceless(text.replace('罗晓：好', '罗晓（高兴）：好'), {'罗晓'})], [True, None, None], 'nobody is asked for a picture there is none of')
+
+    def test_the_plan_says_who_is_there_and_a_condition_holds_what_stands_below_it(self):
+        self.assertEqual(writer.planned('【分场】\n1｜教室｜主角、罗晓（坐着）、关伯、旁白｜……\n| 2 | 操场 | 无 | 走 |\n3｜走廊｜我和罗晓｜等\n【第 1 场】\n4｜甲｜乙｜丙'), {'1': ['主角', '罗晓', '关伯'], '3': ['主角', '罗晓']})
+        text = '【第 1 场】\n【条件：选过「绞带.去修」】\n罗晓：修好了。\n罗晓：你听。\n你回到家。'
+        (at, below, say), = writer.unheld(text)
+        self.assertEqual((at, below, '3 行没有缩进' in say), (2, [3, 4, 5], True))
+        self.assertEqual(writer.mended(text, '[3]  罗晓：修好了。\n[4]  罗晓：你听。', inside=below), text.replace('罗晓：', '  罗晓：'))
+        self.assertEqual(writer.unheld(text.replace('\n罗晓：', '\n  罗晓：')), [])
+
     def test_the_author_reads_no_word_of_a_tool(self):
         for said, shown in (('“绞带”没有背景音乐，台词定稿后用 score_event 按气氛分段。', '“绞带”没有背景音乐。'), (writer.in_words('“好。”的 effect：没有名为“信任度”的属性。请写编号，可用 find 查找。'), '“好。”的效果：没有名为“信任度”的属性。'), ('全段没有动作。 修复：suggest_staging {"event": 5}', '全段没有动作。')):
             self.assertEqual(writer.plain(said), shown)
@@ -127,14 +164,14 @@ class Writes(Assisted):
         cache.mkdir(parents=True, exist_ok=True)
         (cache / 'game-catalog.json').write_text(game.CATALOG, encoding='utf-8')
         original_dialogue.write(self.root / 'Game', game.TALKS, game.OPTIONS)
-        for change in (patch.dict(links.DRIVERS, {'acp': Pen}), patch.object(studio_finish, '_laid', self.staging)):
+        for change in (patch.dict(links.DRIVERS, {'acp': Pen}), patch.object(studio_finish, '_laid', self.staging), patch.object(writer, 'UNSAVED', 0)):  # there is no window that would save
             change.start()
             self.addCleanup(change.stop)
         self.plan(JAM, RAIN)
 
-    def staging(self, author, mod, event, beats=(), only=None):
+    def staging(self, author, mod, event, beats=(), only=None, there=None, *_):
         """The staging itself has tests of its own and takes its time: here it only leaves a trace. Two tests let it happen."""
-        self.beats = beats
+        self.beats, self.there = beats, there
         first = min(int(k) for k in self.read('TalkCfg') if int(k) // 1000 == event)
         author.edit_line(mod, first, screen='抖动')
         return [{'where': '第 1 句', 'problem': '旁白已经写到“第二天”，画面仍停在原处。', 'fix': f'edit_line {{"talk_id": {first}, "background": "……"}}'}], [], {'opened': True, 'scored': False, 'ways': 2}
@@ -154,6 +191,37 @@ class Writes(Assisted):
         row, now = self.outline(), self.outline()
         edit(now)
         self.author(StoryOutlineCfg={'set': {'1': {**now, 'id': 1}}, 'remove': [], 'base': {'1': {**row, 'id': 1}}})
+
+    def draft(self, story=None, **tables):
+        """What the author has changed in the window and not saved: it keeps it on disk."""
+        save_all.keep_draft(self.store, {'projectId': self.project.id, 'window': 'w1', 'data': {'version': 2, 'tables': tables, 'story': story, 'loose': {}} if story or tables else None}, api)
+
+    def by_hand(self, *keys):
+        """手动编写 on the outline page: what it opens in the window. {table: rows}, with the outline that says so."""
+        made, row, now = studio_outline.api(self.store, 'events', {'projectId': self.project.id, 'outline': 1, 'keys': [*keys]}, self.server.location_lock, api.ApiError), self.outline(), self.outline()
+        for e in now['events']:
+            e.update(next(({'link': x['id']} for x in made['events'] if x['key'] == e['key']), {}))
+        return {'story': {'rows': made['story']['rows']}, 'StoryOutlineCfg': {'set': {'1': {**now, 'id': 1}}, 'remove': [], 'base': {'1': {**row, 'id': 1}}}}
+
+    def saved(self, story, **tables):
+        """The window saves it."""
+        self.author(**{{'events': 'EvtCfg', 'talks': 'TalkCfg', 'options': 'OptionCfg'}[k]: {'set': v['set'], 'remove': [], 'base': {}} for k, v in story['rows'].items() if k in ('events', 'talks', 'options')}, **tables)
+
+    def story(self):
+        """All the mod says but for the outline, which keeps the number of a chapter that was taken back."""
+        return {name: rows for name, rows in self.mod().items() if name != 'outlines.json'}
+
+    def of(self, event):
+        """What there is of an event, down to what the editor keeps of its lines."""
+        found = changes.block(self.store.project(self.project.id), event, api)
+        return {(name, key) for name, rows in found.items() for key in rows if key != changes.ORDER} | {v for rows in found.values() for v in rows.get(changes.ORDER, ()) if v // 1000 == event}
+
+    def toggle(self, row, back=False):
+        """撤回本章, or 恢复本章."""
+        return self.undo({'turn': row['ahead'][-1] if back else row['turn']})
+
+    def titles(self):
+        return sorted(e['title'] for e in self.read('EvtCfg').values() if e['title'] != '放学后')
 
     def over(self):
         thread = self.session.thread
@@ -310,13 +378,9 @@ class Runs(Writes):
         run = self.order('write-again', run=run['id'], key='jam', wish='轻松一些')
         self.assertEqual((self.states(run), run['rows'][0]['event'], waits()), (('done', ['done', 'done']), first, ['去修']))
         self.assertIn('轻松一些', next(text for who, text in reversed(self.requests) if '写第 1 章' in text))
-        line = next(k for k in self.read('TalkCfg') if int(k) // 1000 == second)
-        self.author(TalkCfg={'set': {line: {**self.read('TalkCfg')[line], 'content': '作者改过的一句。'}}, 'base': {line: self.read('TalkCfg')[line]}})
-        self.assertIn('写入后又有修改', self.refused('write-again', run=run['id'], key='rain'))
-        self.assertEqual(self.read('TalkCfg')[line]['content'], '作者改过的一句。')
         self.hand().delete_event(self.project.id, second)
         run = self.order('write-again', run=run['id'], key='rain')
-        self.assertEqual((self.states(run), run['rows'][1]['event'], waits()), (('done', ['done', 'done']), second, ['去修']), 'and once the author has deleted it, it is written like any other')
+        self.assertEqual((self.states(run), run['rows'][1]['event'], waits()), (('done', ['done', 'done']), second, ['去修']), 'once the author has deleted it, it is written like any other')
 
     def test_what_the_author_does_meanwhile_counts(self):
         third, fourth = {**RAIN, 'key': 'c', 'title': '还伞', 'after_option': None, 'after': 'jam'}, {**RAIN, 'key': 'd', 'title': '晴天', 'after_option': None}
@@ -342,21 +406,33 @@ class Runs(Writes):
         run = self.order(wish=BRIEF)
         self.assertEqual((self.states(run), run['why']), (('stop', ['done', 'wait']), '大纲已改回草稿，编写已停止。'))
 
-    def test_a_crash_between_writing_and_staging_is_finished_in_the_same_record(self):
-        kept = []
+    def test_a_crash_between_writing_and_staging_costs_no_words_and_leaves_no_half_chapter(self):
         def crash(*_, **__):
             kept.append(self.session.path.read_bytes())
             raise SystemExit
-        with patch.object(studio_finish, '_laid', crash), patch('threading.excepthook'):
-            self.order(keys=['jam'])
-        self.session.path.write_bytes(kept[0])  # nothing of what comes after a crash has happened
-        self.reopen()
-        self.requests = []
+
+        def broken(key):
+            """The editor is closed while a chapter is written. Nothing of what comes after that has happened."""
+            kept.clear()
+            with patch.object(studio_finish, '_laid', crash), patch('threading.excepthook'), patch.object(writer, 'half', lambda *_: None):
+                self.order(keys=[key])
+            self.session.path.write_bytes(kept[0])
+            self.reopen()
+            self.requests = []
+        kept, there = [], lambda run: (self.states(run), self.requests, [i['turn'] for i in self.records()][-1:], len(self.of(run['rows'][0]['event'])) > 0)
+        broken('jam')
         run = self.order('write-on')
-        self.assertEqual((self.states(run), self.requests, [i['turn'] for i in self.records()]), (('done', ['done']), [], [run['rows'][0]['turn']]))
-        self.assertEqual([b['mood'] for b in self.beats], [['轻松日常']] * 2, 'the staging was made up for, with the moods of the script')
-        self.undo(self.records()[0])
-        self.assertEqual(self.read('EvtCfg').keys(), {'901001'})
+        self.assertEqual(there(run), (('done', ['done']), [], [run['rows'][0]['turn']], True))
+        self.assertEqual((self.titles(), len({k for k in self.read('TalkCfg') if int(k) // 1000 != 901001})), (['绞带'], run['rows'][0]['lines']), 'it stands there once')
+        first = run['rows'][0]['event'] * 1000 + 1
+        self.assertEqual(([b['mood'] for b in self.beats], [*self.there.values()], min(self.there) == first), ([['轻松日常']] * 2, [['主角', '罗晓']] * 2, True), 'staged with the moods of the script and who is there by the plan')
+        broken('rain')
+        line = next(k for k, e in self.read('EvtCfg').items() if e['title'] == '走廊录音') + '003'
+        self.author(TalkCfg={'set': {line: {**self.read('TalkCfg')[line], 'content': '作者已经改过的一句。'}}, 'remove': [], 'base': {line: self.read('TalkCfg')[line]}})
+        run = self.order('write-on')
+        self.assertEqual((there(run), self.read('TalkCfg')[line]['content']), ((('done', ['done']), [], [run['rows'][0]['turn']], True), '作者已经改过的一句。'), 'where the author has gone on working nothing is thrown away')
+        self.toggle(run['rows'][0])
+        self.assertEqual((self.titles(), self.of(int(line) // 1000)), (['绞带'], set()))
 
     def test_every_chapter_is_shown_first_when_the_author_wants_it(self):
         self.session.data['mode'], before = 'ask', self.mod()
@@ -385,6 +461,235 @@ class Runs(Writes):
         run = self.order(wish=BRIEF)
         one, other = (r['event'] for r in run['rows'])
         self.assertEqual([[c for c in self.read('EvtCfg')[str(e)]['condition'] if c[:2] == [3, -1]] for e in (one, other)], [[[3, -1, other]], [[3, -1, one]]], 'the first is told of the second as soon as that one is there')
+
+
+def anew(who, text):
+    """The words of a second version. The choices stand the other way round."""
+    if '只交回要改的行' not in text and (now := re.search('写第 ([12]) 章', text)):
+        return SMALL[int(now[1])].replace('你本来只想过来借块橡皮', '你抱着作业本从后门挤进来').replace('罗晓（高兴）：这是', '罗晓（惊讶）：哎，这是').replace('主角：（挠头）我、我', '主角：（愣住）啊？我').replace('罗晓（担心）：你说', '罗晓：那你说').replace(FIX + WIND, WIND + FIX)
+
+
+class Versions(Writes):
+    """A chapter can be taken back, put back and written again, as a whole, and at no moment is there less than before."""
+    def test_a_chapter_stays_until_its_new_version_is_in_the_mod(self):
+        run = self.order(wish=BRIEF)
+        old = self.story()
+
+        def lost(who, text):
+            raise links.LinkError('连接已断开：工具已退出')
+        for say in (lost, lambda who, text: '抱歉，无法完成该请求。', lambda who, text: self.helper.stop(self.session.id) and None):
+            self.say = say
+            run = self.order('write-again', run=run['id'], key='rain', wish='轻松一些')
+            self.assertEqual((self.states(run), run['again']['key'], bool(run['rows'][1]['turn']), self.story() == old), (('stop', ['done', 'done']), 'rain', True, True))
+        with patch.object(self.helper, 'quota', lambda link: {'rows': [{'name': '每周', 'left': 4}]}):
+            run = self.order('write-again', run=run['id'], key='rain')
+        self.assertEqual((run['why'], self.states(run), self.story() == old), ('剩余额度不足 5%，编写已停止。', ('stop', ['done', 'done']), True))
+        for edit, back, why in ((lambda row: row.update(state='草稿'), lambda row: row.update(state='已确认'), '大纲尚未确认。确认后再开始编写。'), (lambda row: self.held.append(row['events'].pop()), lambda row: row['events'].append(self.held.pop()), '“走廊录音”已不在大纲中，无法重写。')):
+            self.held = []
+            self.change(edit)
+            self.assertEqual((self.refused('write-again', run=run['id'], key='rain'), self.story() == old), (why, True))
+            self.change(back)
+        self.reopen()
+        self.say = anew
+        run = self.order('write-on', run=run['id'])
+        self.assertEqual((self.states(run), 'again' in run, '从后门挤进来' in self.script(run, 1)), (('done', ['done', 'done']), False, True), 'even after a restart 继续编写 goes on with it')
+        row, new = run['rows'][1], self.story()
+        for back, there, state in ((False, old, 'done'), (True, new, 'done'), (False, old, 'done'), (False, None, 'gone'), (True, old, 'done'), (True, new, 'done')):
+            self.toggle(row, back)
+            self.assertEqual((self.story() == there, row['state']), (state == 'done', state))
+        self.assertFalse(row.get('ahead'))
+
+    # Every relation the outline page knows makes a later chapter write into the rows of an earlier one.
+    def test_chapters_that_know_each_other_go_and_come_whole(self):
+        led = {'after_option': None, 'when': '由其他剧情引出', 'time': None, 'who': None}
+        self.plan({**JAM, 'choices': [{**JAM['choices'][0], 'to': 'good'}, JAM['choices'][1]]}, {**RAIN, **led, 'key': 'good', 'title': '修好了', 'not_after': 'bad', 'then': 'last'}, {**RAIN, 'key': 'bad', 'title': '走音了', 'after_option': None, 'after': 'jam', 'not_after': 'good'}, {**RAIN, **led, 'key': 'last', 'title': '还磁带'})
+        run = self.order(wish=BRIEF)
+        whole, numbers, rows = self.story(), [r['event'] for r in run['rows']], run['rows']
+        hangs = lambda: ({k: sorted(e['condition']) for k, e in self.read('EvtCfg').items()}, {o['content']: o['effect'] for o in self.read('OptionCfg').values()}, [r['effect'] for r in self.read('TalkCfg').values() if [50, 100, numbers[3]] in r['effect']])
+        before = hangs()
+        self.assertTrue([50, 100, numbers[1]] in before[1]['去修'] and before[2], 'one choice leads on, and so does a last line')
+        for n in range(4):
+            self.assertEqual((self.toggle(rows[n])['kept'], self.of(numbers[n]), rows[n]['state']), (0, set(), 'gone'))
+            self.assertTrue(all(self.of(event) for event in numbers if event != numbers[n]))
+            self.toggle(rows[n], True)
+            self.assertEqual(self.story(), whole, rows[n]['title'])
+        hand = self.hand()
+        first = numbers[1] * 1000 + 1
+        hand.update_event(self.project.id, numbers[1], title='修得很好')
+        hand.edit_line(self.project.id, first, text='作者改过的一句。')
+        hand.add_lines(self.project.id, numbers[1], [{'text': '作者加的一句。'}], after=first)
+        self.author(EventNoteCfg={'set': {str(numbers[1]): {'id': numbers[1], 'state': 'review', 'note': '结尾再改'}}, 'remove': [], 'base': {}})
+        edited = self.story()
+        self.toggle(rows[1])
+        self.assertEqual(self.of(numbers[1]), set(), 'also what the author has added')
+        self.toggle(rows[1], True)
+        self.assertEqual(self.story(), edited, 'and it comes back like that')
+        self.say = lambda who, text: SMALL[2]
+        for n in (1, 3, 2):
+            run = self.order('write-again', run=run['id'], key=rows[n]['key'])
+            self.assertEqual((self.states(run), [r['event'] for r in run['rows']], hangs()), (('done', ['done'] * 4), numbers, before), rows[n]['title'])
+        self.toggle(run['rows'][1])
+        self.assertIn('作者改过的一句。', self.script(run, 1), 'a version of the author is one like any other')
+
+    def test_the_storyline_belongs_to_all_of_its_chapters(self):
+        run = self.order(wish=BRIEF)
+        first, second = (r['event'] for r in run['rows'])
+        shelves = lambda: [(f['name'], f['color'], f['note'], f['events']) for f in self.mod().get('event-folders.json', {}).values()]
+        (k, folder), = self.mod()['event-folders.json'].items()
+        self.author(EventFolderCfg={'set': {k: {**folder, 'color': '#112233', 'note': '初二到高三'}}, 'remove': [], 'base': {k: folder}})
+        self.toggle(run['rows'][0])
+        self.assertEqual(shelves(), [('旧磁带', '#112233', '初二到高三', [second])])
+        run = self.order('write-again', run=run['id'], key='jam')
+        self.assertEqual((self.states(run), shelves()), (('done', ['done', 'done']), [('旧磁带', '#112233', '初二到高三', [first, second])]), 'in its old place')
+        for row in run['rows']:
+            self.toggle(row)
+        self.assertEqual(sum((f[3] for f in shelves()), []), [])
+        for row in run['rows'][::-1]:
+            self.toggle(row, True)
+        self.assertEqual(shelves(), [('旧磁带', '#112233', '初二到高三', [first, second])])
+
+    def test_whoever_writes_a_chapter_it_has_its_number_and_those_of_its_choices(self):
+        self.plan(JAM, RAIN, {**RAIN, 'key': 'c', 'title': '还伞', 'after_option': None, 'after': 'jam'})
+        self.say = lambda who, text: SMALL[1].replace(FIX + WIND, WIND + FIX) if '写第 1 章' in text else None  # the choices do not stand as they do in the outline
+        run = self.order(wish=BRIEF)
+        jam, rain, umbrella = (r['event'] for r in run['rows'])
+        wanted = next(o for o, r in self.read('OptionCfg').items() if r['content'] == '去修')
+        self.assertTrue([3, 2, int(wanted)] in self.read('EvtCfg')[str(rain)]['condition'] and [3, 1, jam] in self.read('EvtCfg')[str(umbrella)]['condition'])
+        self.toggle(run['rows'][0])
+        made = self.by_hand('jam')
+        self.assertEqual(([*made['story']['rows']['events']['set']], {o: r['content'] for o, r in made['story']['rows']['options']['set'].items()}[wanted]), ([str(jam)], '去修'))
+        self.saved(**made)
+        line = str(jam * 1000 + 1)
+        self.author(TalkCfg={'set': {line: {**self.read('TalkCfg')[line], 'content': '作者自己写的开头。'}}, 'remove': [], 'base': {line: self.read('TalkCfg')[line]}})
+        mine = self.story()
+        with self.assertRaises(api.ApiError) as refusal:
+            self.toggle(run['rows'][0], True)
+        self.assertEqual((refusal.exception.message, self.story() == mine), ('“绞带”已有新的内容，未恢复。先撤回或删除现有内容，再恢复本章。', True))
+        self.assertEqual((self.refused('write-again', run=run['id'], key='jam')[:14], self.story() == mine), ('“绞带”已有新的内容，未重写', True))
+
+    def test_a_line_put_in_at_the_top_moves_all_the_others(self):
+        """The script page gives the lines of an event their numbers in the order they stand."""
+        run = self.order(wish=BRIEF)
+        row = run['rows'][0]
+        up, first = (lambda t: t + 1 if t // 1000 == row['event'] else t), row['event'] * 1000 + 1
+        talks = {k: r for k, r in self.read('TalkCfg').items() if int(k) // 1000 == row['event']}
+        moved = {str(up(int(k))): {**r, 'id': up(int(k)), 'nextTalk': [*map(up, r['nextTalk'])]} for k, r in talks.items()}
+        options = {k: {**r, 'talkId': [*map(up, r['talkId'])]} for k, r in self.read('OptionCfg').items() if int(k) // 100 == row['event']}
+        self.author(TalkCfg={'set': {str(first): {**talks[str(first)], 'content': '作者在最前面加的一句。', 'nextTalk': [first + 1], 'option': []}, **moved}, 'remove': [], 'base': {}}, OptionCfg={'set': options, 'remove': [], 'base': {}})
+        there = self.story()
+        self.toggle(row)
+        self.assertEqual((self.of(row['event']), row['state']), (set(), 'gone'))
+        self.toggle(row, True)
+        self.assertEqual((self.story(), row['lines']), (there, len(talks) + 1))
+        self.hand().delete_event(self.project.id, row['event'])  # and written by somebody else as another event
+        other = self.hand().create_events(self.project.id, [{'title': '另一个事件', 'when': '社交时', 'who': '罗晓', 'lines': [{'text': '太阳出来了。'}]}])['events'][0]['id']
+        self.change(lambda now: now['events'][0].update(link=other))
+        mine = self.story()
+        with self.assertRaises(api.ApiError) as refusal:
+            self.toggle(row)
+        self.assertEqual((refusal.exception.message[:14], self.story() == mine, self.refused('write-again', run=run['id'], key='jam')[:14]), ('“绞带”现在对应另一个事件，', True, '“绞带”已有新的内容，未重写'))
+
+    def test_what_the_author_has_not_saved_is_no_part_of_a_version(self):
+        run = self.order(wish=BRIEF)
+        row, there = run['rows'][0], self.story()
+        line = str(row['event'] * 1000 + 1)
+        old = self.read('TalkCfg')[line]
+        self.draft({'rows': {'talks': {'set': {line: {**old, 'content': '正在改的一句。'}}, 'remove': [], 'base': {line: old}}}})
+        with self.assertRaises(api.ApiError) as refusal:
+            self.toggle(row)
+        self.assertEqual((refusal.exception.message, self.story() == there), ('“绞带”有未保存的修改。保存后再撤回。', True))
+        run = self.order('write-again', run=run['id'], key='jam')
+        self.assertEqual((run['why'], self.states(run), self.story() == there), ('“绞带”的事件有未保存的修改，编写已停止。保存后再继续。', ('stop', ['done', 'done']), True))
+        self.draft()
+        self.author(TalkCfg={'set': {str(int(line) + n): {**self.read('TalkCfg')[str(int(line) + n)], 'content': f'全部换掉的第 {n} 句。'} for n in range(row['lines'])}, 'remove': [], 'base': {}})
+        with self.assertRaises(api.ApiError) as refusal:
+            self.toggle(row)
+        self.assertIn('写入后已全部改写，未撤回', refusal.exception.message)
+
+    def test_a_file_that_is_held_costs_nothing(self):
+        """Another program has the outlines open while the first chapter is written, and later the conversation itself."""
+        before, write = self.story(), api.StudioStore._write_files
+
+        def held(store, project, files, expected):
+            if 'StudentAgeStudio/outlines.json' in files:
+                raise PermissionError(13, 'held')
+            return write(store, project, files, expected)
+        with patch.object(api.StudioStore, '_write_files', held):
+            run = self.order(wish=BRIEF)
+        self.assertEqual((self.states(run), self.story() == before, 'open' in run['rows'][0], self.records()), (('stop', ['wait', 'wait']), True, False, []), 'no half chapter stays')
+        self.assertRegex(run['why'], '^第 1 章“绞带”未能写入：“剧情大纲”的文件正被其他程序占用')
+        with patch.object(assistant.Session, 'save', Mock(side_effect=PermissionError(13, 'held'))), self.assertRaises(PermissionError):
+            self.order('write-on', run=run['id'])
+        self.assertNotIn('write', self.session.data, 'an order that could not begin is no order')
+        self.requests, save, times = [], assistant.Session.save, iter(range(99))
+
+        def sometimes(session):
+            if next(times) % 3 == 1:
+                raise PermissionError(13, 'held')
+            save(session)
+        with patch.object(assistant.Session, 'save', sometimes), patch.object(self.server.error_logs, 'write', lambda *_, **__: None):
+            run = self.order('write-on', run=run['id'])
+        self.assertEqual((self.states(run), self.titles(), '写第 1 章' in self.requests[0][1]), (('done', ['done', 'done']), ['绞带', '走廊录音'], False), 'the words of the first chapter were there, and the run does not end over a file')
+
+
+class Meanwhile(Writes):
+    """A chapter takes minutes, and the author goes on working in the window."""
+    def test_what_is_not_saved_counts_as_well(self):
+        self.plan(JAM, RAIN, {**RAIN, 'key': 'c', 'title': '晴天', 'after_option': None})
+        def say(who, text):
+            if '写第 1 章' in text:
+                self.made = self.by_hand('c')
+                self.made['StoryOutlineCfg']['set']['1']['events'][1]['plot'] = '改成在传达室避雨。'
+                event = next(iter(self.made['story']['rows']['events']['set']))
+                self.made['story']['rows']['talks'] = {'set': {event + '001': {'id': int(event + '001'), 'content': '太阳出来了。', 'roleIds': [-1]}}, 'remove': [], 'base': {}}
+                self.draft(**self.made)
+        self.say = say
+        run = self.order(wish=BRIEF)
+        self.assertEqual((self.states(run), run['rows'][2]['note']), (('done', ['done'] * 3), '已由作者编写'))
+        self.assertTrue('传达室' in next(text for _, text in self.requests if '写第 2 章' in text) and not any('写第 3 章' in text for _, text in self.requests))
+        self.saved(**self.made)
+        self.assertEqual((self.titles(), [e['link'] for e in self.outline()['events']]), (['晴天', '绞带', '走廊录音'], [r['event'] for r in run['rows']]), 'the window has saved, and every chapter is there once and tied to its event')
+
+    def test_a_chapter_is_looked_at_once_more_before_it_is_written(self):
+        write = lambda: self.hand().create_events(self.project.id, [{'key': 'jam', 'title': '绞带', 'lines': [{'text': '作者自己写的。'}]}], storyline='旧磁带')
+        for meanwhile, state, note, one, two in ((write, 'done', '已由作者编写', '绞带', '走廊录音'), (lambda: self.change(lambda row: row['events'].pop(0)), 'gone', '大纲中已没有这一章', '丢带', '避雨')):
+            self.plan({**JAM, 'title': one}, {**RAIN, 'title': two, 'after_option': None})
+            once = iter([1])
+            self.say = lambda who, text: next(once, None) and meanwhile() and None
+            run = self.order(wish=BRIEF)
+            self.assertEqual((self.states(run), run['rows'][0]['note'], '橡皮' in run['rows'][0]['text']), (('done', [state, 'done']), note, True), 'the words can still be read')
+        self.assertEqual(self.titles(), sorted(['绞带', '走廊录音', '避雨']))
+        self.plan({**JAM, 'title': '另一章'})
+        self.say = lambda who, text: (self.project.path / 'StudentAgeStudio/outlines.json').unlink(missing_ok=True) if '写第 1 章' in text else None
+        run = self.order(wish=BRIEF)
+        self.assertEqual((self.states(run), run['why'], len(self.titles())), (('stop', ['wait']), '大纲已删除，编写已停止。', 3))
+
+    def test_events_that_were_only_prepared_are_written_into(self):
+        made = self.by_hand('jam', 'rain')
+        events = made['story']['rows']['events']['set']
+        numbers = {e['title']: k for k, e in events.items()}
+        events[numbers['绞带']]['condition'] = [*events[numbers['绞带']]['condition'], [20, 1, 101, 7]]  # set by the author on the page of the event
+        self.saved(**made)
+        self.assertEqual({e['title']: k for k, e in self.read('EvtCfg').items() if k != '901001'}, numbers)
+        told = studio_outline.get(self.hand(), self.project.id, 1, True)
+        self.assertEqual((told['written'], '绞带' in json.dumps(told.get('nextChapter'), ensure_ascii=False)), (0, True), 'a program outside is given the first chapter as well')
+        self.assertTrue(writer.order(self.helper, self.session, '按大纲《旧磁带》编写尚未写成的章节。'))
+        self.assertEqual(self.session.data['write']['keys'], ['jam', 'rain'])
+        run = self.order(wish=BRIEF)
+        self.assertEqual((self.states(run), {r['title']: str(r['event']) for r in run['rows']}, self.titles()), (('done', ['done', 'done']), numbers, ['绞带', '走廊录音']))
+        self.assertIn([20, 1, 101, 7], self.read('EvtCfg')[numbers['绞带']]['condition'])
+        self.assertEqual(self.refused(), '所选章节均已写成事件。')
+
+    def test_two_conversations_do_not_write_one_outline(self):
+        said = []
+        def say(who, text):
+            if '写第 1 章' in text and not said:
+                with self.assertRaises(api.ApiError) as refusal:
+                    self.helper.manage({'action': 'write', 'link': 'x', 'project': self.project.id, 'outline': 1})
+                said.append(refusal.exception.message)
+        self.say, self.session.data['title'] = say, '修磁带'
+        run = self.order(wish=BRIEF)
+        self.assertEqual((said, self.states(run), self.titles()), (['这份大纲正在对话“修磁带”中编写。编写结束或停止后再开始。'], ('done', ['done', 'done']), ['绞带', '走廊录音']))
 
 
 class Orders(Writes):
@@ -438,6 +743,46 @@ class Orders(Writes):
         self.say = lambda who, text: answers.append(self.helper.call(self.session, 'write_chapters', {'outline': 1, 'chapters': ['jam'], 'wish': BRIEF})['content'][0]['text']) if '写第一章吧' in text else None
         self.helper.send({'id': self.session.id, 'text': '写第一章吧'})
         self.assertEqual((self.states(self.over()), 'accepted' in answers[1]), (('done', ['done']), True))
+
+    def test_the_orders_of_one_answer_are_joined(self):
+        third = {**RAIN, 'key': 'c', 'title': '晴天', 'after_option': None}
+        self.plan(JAM, RAIN, third)
+        studio_outline.save(self.hand(), self.project.id, {'title': '伞', 'events': [{**third, 'key': 'u', 'title': '借伞'}]}, confirmed=True)
+        def work(who, text):
+            if '都写了吧' in text:
+                for given in ({'outline': 1, 'chapters': ['jam'], 'wish': BRIEF}, {'outline': '旧磁带', 'chapters': ['c'], 'wish': BRIEF + '，轻松些'}, {'outline': '伞'}):
+                    answers.append(self.helper.call(self.session, 'write_chapters', given)['content'][0]['text'])
+        self.say, answers = work, []
+        self.helper.send({'id': self.session.id, 'text': '第一章和第三章都写了吧，第三章轻松些，再写《伞》'})
+        run = self.over()
+        self.assertEqual((self.states(run), [r['title'] for r in run['rows']]), (('done', ['done', 'done']), ['绞带', '晴天']))
+        asked = {k: next(text for _, text in self.requests if f'写第 {k} 章' in text) for k in (1, 3)}
+        self.assertEqual(['轻松些' in asked[k] for k in (1, 3)], [False, True], 'each wish stays with its chapter')
+        self.assertTrue('accepted' in answers[0] and 'accepted' in answers[1])
+        self.assertIn('《旧磁带》已排在本次回复之后编写，一次编写一份大纲。写完后再编写《伞》。', answers[2])
+
+    def test_a_stop_is_heard_wherever_it_comes(self):
+        """修改前确认: no card opens any more once the author has pressed the button, also when nobody was being asked anything at that moment."""
+        self.session.data['mode'], checked = 'ask', writer.Run.checked
+        def stop(run, *given):
+            self.helper.stop(self.session.id)
+            return checked(run, *given)
+        self.reply = lambda question: self.fail('no card')
+        with patch.object(writer.Run, 'checked', stop), patch.object(writer.assistant_reader, 'LEAST', 999):
+            run = self.order(keys=['jam'], wish=BRIEF)
+        self.assertEqual((self.states(run), self.titles(), 'text' in run['rows'][0]), (('stop', ['wait']), [], True))
+
+    def test_the_words_of_the_author_reach_the_writer(self):
+        self.session.data['items'] += [{'k': 'user', 'text': text, 'files': [], 'context': {}} for text in ('很早以前的一句', '主角的猫叫团子', '结尾要在天台', '确认思路《旧磁带》，开始拟定大纲。', '可以', '罗晓说话快')] \
+            + [{'k': 'ask', 'id': 'a' * 32, 'form': 'outline', 'kind': '大纲', 'title': '旧磁带', 'outline': 1, 'answer': 'only', 'options': []}, {'k': 'user', 'text': '另外把《开学》改一句', 'files': [], 'context': {}}]
+        self.order(keys=['jam'], wish=BRIEF)
+        own = re.search('<作者的原话>(.*?)</作者的原话>', self.requests[0][1], re.S)[1]
+        self.assertTrue(all(x in own for x in ('团子', '天台', '说话快')) and not any(x in own for x in ('很早以前', '确认思路', '可以', '开学')), own)
+
+    def test_the_outline_page_may_ask_for_a_draft(self):
+        self.change(lambda row: row.update(state='草稿'))
+        self.assertTrue(writer.order(self.helper, self.session, '按大纲《旧磁带》编写第 1 章“绞带”。'))
+        self.assertEqual((self.outline()['state'], self.session.data.pop('write')['keys']), ('已确认', ['jam']), 'whoever asks for exactly this chapter agrees to it')
 
     def test_a_stop_during_the_answer_cancels_the_order(self):
         def work(who, text):

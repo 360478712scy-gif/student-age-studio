@@ -114,6 +114,16 @@ class Prose(unittest.TestCase):
         text = read(LIVELY) + [('', '两个人同时把头低了下去。'), ('', '漫画里，两个人正在屋顶上决斗。'), ('', '你们两个人笑成一团。')]
         self.assertEqual([(f['sign'], [text[n][1] for n in f['rows']]) for f in chapter.prose(text)], [('玩家称呼', ['两个人同时把头低了下去。'])], 'who the player is, is no matter of taste')
 
+    def test_a_chapter_is_not_told_by_the_narrator_alone(self):
+        """A model that is told how good narration reads writes nothing else: 75 to 81 of 100 lines. None of 274 chapters of the original about people has more than 65."""
+        tale = [('', '你一早就到了教室，本想趁没人的时候把昨天漏掉的作业补上。')] + [('', f'罗晓说第 {n} 个本子不见了，她翻遍了整个书包也没找到，急得直跺脚。' if n % 3 else f'你正想着第 {n} 件事，没想到窗外突然下起了大雨，只好又坐了回去。') for n in range(30)] + [('罗晓', '（叹气）真的没有了！'), ('主角', '（挠头）别、别急啊！'), *read(LIVELY)[:8], ('', '你后来才想起，那个本子一直放在自己的抽屉里。')]
+        found = chapter.prose(tale); alone = next(f for f in found if f['sign'] == '旁白比例')
+        self.assertEqual({'说' in tale[n][1] for n in alone['rows'][:5]}, {True}, 'what tells of words is said first')
+        self.assertNotIn(0, alone['rows']); self.assertNotIn(len(tale) - 1, alone['rows'])
+        spoken = [(('罗晓', words) if n in alone['rows'] else (who, words)) for n, (who, words) in enumerate(tale)]
+        self.assertNotIn('旁白比例', [f['sign'] for f in chapter.prose(spoken)])
+        self.assertNotIn('旁白比例', [f['sign'] for f in chapter.prose([r for r in tale if not r[0]], fresh=True)], 'a journey only the narrator tells is a form of its own')
+
     # Models stop as soon as nobody complains any more: what is asked for has to be enough, and then there must be nothing left to say.
     def test_a_text_mended_as_told_has_nothing_left(self):
         text = read(FLAT)
@@ -141,16 +151,28 @@ class Length(unittest.TestCase):
         usual = self.size()
         for wish, wanted in (('每章约 30 句', (24, 27, 34)), ('三四十句就够', (26, 30, 40)), ('写二十到三十句', (17, 20, 30)), ('至少六十句', (60, 60, 78)), ('不超过二十句', (10, 14, 20)), ('这一章短一点', (1, 12, 25)), ('一千二百字左右', (40, 45, 57))):
             self.assertEqual(self.size(wish=wish), wanted, wish)
-        for wish in ('台词短一点', '她发来的短信改得俏皮些', '第 3 至 5 句改得狠一点', '只说两三句话就走', '多写写奶奶'):
+        for wish in ('台词短一点', '分三场，每场 10 句', '她发来的短信改得俏皮些', '第 3 至 5 句改得狠一点', '只说两三句话就走', '多写写奶奶'):
             self.assertEqual(self.size(wish=wish), usual, f'“{wish}” is not about the length of a chapter')
         self.assertGreater(self.size(wish='写长一点'), usual)
         self.assertEqual(self.size(author=SimpleNamespace(wish='每章约 30 句')), (24, 27, 34), 'the editor lays the words of the message on the author')
         self.assertEqual((self.size(row={'rules': ['每章 30 句左右']}), self.size({'note': '短篇'}), self.size(row={'rules': ['他一口气骂了三十句脏话']})), ((24, 27, 34), (1, 12, 25), usual))
 
+    # “全线五章，总共约 200 句” asked for 200 lines of every chapter, and turned back a chapter of forty.
+    def test_a_figure_for_the_whole_story_is_shared_out(self):
+        five = lambda text: self.size(row={'events': [{'key': k} for k in 'abcde'], 'rules': [text]})
+        self.assertEqual(self.size(row={'rules': ['每章 40 句']}), (32, 36, 46))
+        for text in ('全线五章，总共约 200 句', '总共 200 句', '五章总共 200 句', '全文 4800 字', '整条线大约四千八百字', '总篇幅 200 句', '五章合计 200 句', '短篇，五章，全文约 4800 字', '每章 40 句', '每章三场，总共约 40 句', '共 5 章，每章 40 句', '全线五章，每章 960 字'):
+            self.assertEqual(five(text), (32, 36, 46), text)
+        self.assertEqual((five('全文 12000 字'), five('全文 1.2 万字'), five('篇幅一万二千字')), ((80, 90, 115),) * 3, 'five figures are read whole')
+        self.assertEqual(self.size(wish='总共 120 句', author=SimpleNamespace(run=3)), (32, 36, 46), 'three chapters written at once')
+        for wish, wanted in (('把后面两章写了，一共 80 句', (32, 36, 46)), ('写第二章，总共 40 句', (32, 36, 46)), ('写第 2 章，约 40 句', (32, 36, 46)), ('总共 160 句', (64, 72, 92)), ('万一行不通就换个地方', self.size())):
+            self.assertEqual(self.size(wish=wish, row={'events': [{'key': k} for k in 'ab']}), wanted, wish)
+
     def test_else_it_is_as_long_as_in_the_original(self):
         line = {'events': [{'key': k} for k in 'abc']}
         event = lambda code, npc: {'type': code, 'npc': npc, 'condition': [[1, 12, 101, 7, 9]]}
-        self.assertEqual([self.size(event=event(*e), row=line) for e in ((2, 3), (101, 3), (2, 77001), (71, 101), (101, 0))], [(41, 51, 72), (41, 51, 72), (30, 38, 64), (15, 15, 23), (19, 19, 50)])
+        self.assertEqual([self.size(event=event(*e), row=line) for e in ((2, 3), (101, 3), (2, 77001), (71, 101), (101, 0))], [(41, 51, 72), (41, 51, 72), (30, 38, 64), (15, 15, 23), (19, 19, 46)])
+        self.assertEqual({self.size(event=event(code, 0)) for code in (0, 1, 3, 101, 802, 901)}, {(19, 19, 46)}, 'at home, at school, somewhere in town')
         self.assertEqual(self.size(event=event(2, 77001)), (24, 30, 62), 'a single event of somebody else is shorter than a storyline of its own')
         self.assertEqual(self.size(event=event(523, 101)), (1, 8, 25), 'a birthday present is no chapter')
 
@@ -262,7 +284,7 @@ class Wanting(Written):
         self.assertEqual(self.lacks(f'{long}\n罗晓（难过）：走不走？\n- 一起走 【结束】\n{way(9)}\n- 留在这里 【结束】\n{way(9)}'), [])
         self.assertIn('大纲要求提到之前的选择', ''.join(self.lacks(long.replace('罗晓：第1句', '罗晓（难过）：第1句'), 'rain')))
         self.assertEqual([re.search('没有一句写了情绪|之前的选择', x)[0] for x in self.lacks(long, 'rain')], ['之前的选择', '没有一句写了情绪'])
-        self.assertEqual(len(self.lacks(long.replace('罗晓：', ''), 'rain')), 1, 'the narrator has no face')
+        self.assertEqual([re.search('大半是旁白|之前的选择', x)[0] for x in self.lacks(long.replace('罗晓：', ''), 'rain')], ['之前的选择', '大半是旁白'], 'the narrator has no face, and a chapter about somebody is not his alone')
 
     def test_nobody_is_asked_for_more_than_he_wants(self):
         short = '罗晓：听听看。\n雨停了。'
@@ -272,6 +294,25 @@ class Wanting(Written):
         self.assertEqual([bool(chapter.wanting(self.author, self.pid, {**gift, 'when': when}, studio_script.read(short))) for when in ('社交时', '接听来电时', '遇到路人', '赠送生日礼物时')], [True, True, False, False], 'only where the original tells a story')
         self.author.enough = True
         self.assertEqual(self.lacks(short, 'shop'), [])
+
+    def test_a_story_that_names_nobody_is_asked_for_its_length_as_well(self):
+        """Chapters of four to nine lines about the family went through without a word. Of the original's 147 such stories 6 are over before twelve lines."""
+        lacks = lambda n, second='梁超', **more: chapter.wanting(self.author, self.pid, {'title': '停电', 'when': '新回合开始时', 'time': '初二', **more}, studio_script.read('\n'.join(['罗晓：又停电了。', *[f'{second}：第{k}句。' for k in range(n)]])))
+        self.assertIn('这一章应有 19 至 46 句', lacks(6, storyline='家里')[0])
+        self.assertEqual([bool(x) for x in (lacks(12, storyline='家里'), lacks(6), lacks(6, storyline='家里', second='罗晓'), lacks(6, storyline='家里', when='由其他剧情引出'), lacks(6, storyline='家里', note='作者要短篇'))], [False] * 5, 'long enough, alone, one voice, a piece of something else, short on purpose')
+        self.assertIn('19 至 46 句', self.lacks('罗晓：听听看。\n雨停了。', 'shop', when='必选事件按钮', who='主角')[0])
+
+    def test_a_chapter_that_comes_back_as_short_as_it_was_goes_back_once_more(self):
+        told, said = set(), lambda n: self.lacks('\n'.join(f'罗晓：第{k}句。' for k in range(n)), 'shop')
+        send = lambda n, **more: chapter.sent_back('修机铺', '篇幅 shop', said(n), lambda marks: [m for m in marks if m not in told and not told.add(m)], **more)
+        first, second, third = send(8), send(8), send(8)
+        self.assertTrue('还差以下内容' in first and '第 1 场' in first)
+        self.assertTrue('仍只有 8 句' in second and '第 1 场' in second and '你来我往' not in second, second)
+        self.assertEqual(third, '', 'then it is written')
+        told.clear()
+        self.assertEqual((bool(send(8)), send(11)), (True, ''), 'somebody has worked on it')
+        told.clear()
+        self.assertEqual((bool(send(8)), send(8, again=False)), (True, ''), 'edit mode')
 
 
 class Places(Written):

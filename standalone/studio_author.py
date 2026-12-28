@@ -20,7 +20,7 @@ import studio_agent
 import wording
 from studio_agent import AXIS_NAMES, ENTRY, FACES, NARRATOR, NOTHING, PROTAGONIST, SEVERAL, AgentError, Draft, Unknown, acts, choices, ids, is_number, near, number, speaker_of
 from studio_logic import ALWAYS, NEEDS_CONDITION, NEVER, WHEN, chance, is_time, kind_text, logic, round_text, season_of, span_text, time_rows, when
-from studio_plot import AGAIN
+from studio_plot import AGAIN, unique
 
 SIDE = ('SwitchNoteCfg', 'EventFolderCfg', 'EventNoteCfg', 'StoryOutlineCfg', 'PersonOutfitCfg', 'PersonRomanceCfg')
 STATES = {'草稿': 'draft', '编写中': 'doing', '待修改': 'fix', '已完成': 'done'}
@@ -226,6 +226,8 @@ class Named:
 
 
 class Author(studio_agent.Studio):
+    over, choices = {}, {}  # for create_events: {chapter: its event, which gives way to a new version}, {event that is gone: {words of a choice: [(its number, the line behind it)]}}
+
     # ── conditions and effects ──
     def names(self, pid, doc=None, new=(), story=None):
         """(name of a record, does a record exist) for conditions and effects. `new` holds records made in the same call, `story` what
@@ -348,7 +350,8 @@ class Author(studio_agent.Studio):
     def create_events(self, mod, events, storyline=None, frame=False):
         """Several events at once. They may name each other, and each other's lines and options, by key or title before any number
         exists, and chapters of an outline that have been written before. An event is written (lines), a copy of another one (copy_of) or
-        what follows from one line of an event on (split_at). `frame`: events whose lines somebody will write later, {place: (outline, chapter)}."""
+        what follows from one line of an event on (split_at). `frame`: events whose lines somebody will write later, {place: (outline, chapter)}. A chapter gets
+        the number it had, and is written into the event the outline page has prepared for it."""
         import studio_lines
         import studio_outline
         import studio_plot
@@ -357,7 +360,8 @@ class Author(studio_agent.Studio):
             raise AgentError('events 至少需要一个事件。')
         draft = self._draft(mod)
         self._readable(draft.doc, 'talks', 'options', 'events')
-        doc, numbers, keys, option_keys, outlines = draft.doc, {}, [], {}, studio_outline.rows(self, draft.id)
+        doc, numbers, keys, option_keys, outlines, prepared = draft.doc, {}, [], {}, studio_outline.rows(self, draft.id), {}
+        given = [{*e} - {'key', 'title', 'lines', 'then', 'before', 'exclude', 'storyline', 'state', 'note', 'staging'} if isinstance(e, dict) else () for e in events]  # settings the call itself speaks of
         chapters = {} if frame else studio_outline.filled(self, outlines, [e for e in events if isinstance(e, dict)], storyline, doc)  # what the author has agreed to need not be written again
         filed, seats = {}, chapters or (frame if isinstance(frame, dict) else {})
         self._unmet(doc, outlines, chapters, [e for e in events if isinstance(e, dict)])
@@ -384,7 +388,7 @@ class Author(studio_agent.Studio):
             if key in numbers:
                 raise AgentError(f'key“{key}”重复，请为每个事件写不同的代号。')
             keys.append(key)
-            numbers[key] = n in chapters and self._former(doc, chapters[n][1]) or self._new_event_id(draft)
+            numbers[key] = n in seats and self._seat(draft, outlines[seats[n][0]], seats[n][1], {*numbers.values()}, prepared) or self._new_event_id(draft)
             draft.put('events', numbers[key], {'id': numbers[key], 'title': str(e['title'])})
         for n, (of, _) in chapters.items():  # a chapter stands in the storyline of its outline, whether that was said or not
             if not storyline and not events[n].get('storyline') and (line := studio_outline.shelf(self, draft.id, doc, outlines[of])):
@@ -416,7 +420,7 @@ class Author(studio_agent.Studio):
             if e.get('lines'):  # every line and option has its number before one of them is written: any event may ask for what another one offers
                 story.expect(draft, numbers[key], e['lines'])
             draft.lit |= {t for t in (known(e['then'], 'then') if e.get('then') not in (*NOTHING, []) else 0, *(o.get('next_event') or 0 for s in self._flat(e.get('lines')) for o in s.get('options') or [])) if t}
-        joined = list(studio_outline.joins(self, doc, outlines, seats, [numbers[k] for k in keys]))  # what the outline has said when there was nothing to join yet
+        joined = [(b, o, i) for b, o, i in studio_outline.joins(self, doc, outlines, seats, [numbers[k] for k in keys]) if i not in prepared or not studio_plot.led(doc, i)]  # what the outline has said when there was nothing to join yet
         draft.lit |= {ident for _, _, ident in joined}
         names, waves = self.names(draft.id, doc, story.fresh(), story), self._waves(doc, keys, titles, events, numbers, source)
         for wave in waves:
@@ -456,7 +460,7 @@ class Author(studio_agent.Studio):
                         e['storyline'] = shelf
                     row = doc['events'][str(ident)]
                 else:
-                    row = {**self._trigger(draft, e, ident, names, known, option_keys, notes), 'talkId': [first]}
+                    row = {**(prepared[ident] if ident in prepared and not given[keys.index(key)] else self._trigger(draft, e, ident, names, known, option_keys, notes)), 'talkId': [first]}  # what somebody has set by hand stays
                     draft.put('events', ident, row)
                     if row['type'] in (70, 71):
                         notes += self._call_screen(draft, first, row['npc'], lines)
@@ -475,7 +479,7 @@ class Author(studio_agent.Studio):
         for before, option, ident in joined:
             if option:
                 row = draft.row('options', option)
-                row['effect'] = [*(row.get('effect') or []), [50, 100, ident]]
+                row['effect'] = unique([*(row.get('effect') or []), [50, 100, ident]])
             notes += self._leads(draft, ident, before, option, asked) if option else self._hands_over(draft, before, ident, asked)
             notes.append(f'“{doc["events"][str(ident)].get("title")}”已按大纲接在“{doc["events"][str(before)].get("title")}”' + (f'的选项“{doc["options"][str(option)].get("content")}”' if option else '') + '之后播放。')
         for n, (of, chapter) in chapters.items():  # written earlier, and over once this one has happened: it had no number yet when they were
@@ -517,8 +521,16 @@ class Author(studio_agent.Studio):
             if ahead:
                 e['storyline'] = ahead
                 notes.append(f'“{e["title"]}”已归入剧情线“{ahead}”。')
-        ahead = {idents[at]: [n for c in outlines[of]['events'][:next((i for i, c in enumerate(outlines[of]['events']) if c['key'] == chapter['key']), 0)] for n in [plans[of][1].get(c['key'])] if n] for at, (of, chapter) in chapters.items()}  # chapters stand in the order of their outline
-        shelf = self._shelve(draft.id, events, idents, storyline, [ahead.get(i) or studio_plot.direct(doc, i, owners) for i in idents], None, [[known(v, 'before') for v in listed(e['before'])] if e.get('before') not in (*NOTHING, []) else [] for e in events])
+        states = self._side(draft.id, 'EventNoteCfg') if prepared else {}
+        for e, ident in zip(events, idents):  # “草稿” was said of the empty event
+            e.update({'state': '无'} if ident in prepared and not frame and not e.get('state') and (states.get(str(ident)) or {}).get('state') == STATES['草稿'] else {})
+        ahead, later = {}, {}
+        for at, (of, chapter) in chapters.items():  # chapters stand in the order of their outline
+            all_ = [plans[of][1].get(c['key']) or 0 for c in outlines[of]['events']]
+            place = next((i for i, c in enumerate(outlines[of]['events']) if c['key'] == chapter['key']), 0)
+            ahead[idents[at]], later[idents[at]] = [n for n in all_[:place] if n], all_[place + 1:]
+        shelf = self._shelve(draft.id, events, idents, storyline, [ahead.get(i) or studio_plot.direct(doc, i, owners) for i in idents], None,
+                             [[known(v, 'before') for v in listed(e['before'])] if e.get('before') not in (*NOTHING, []) else later.get(i, []) for i, e in zip(idents, events)], {*doc.get('_choices', ())})
         stands = {i: f.get('name') for f in shelf['EventFolderCfg']['set'].values() for i in ids(f.get('events'))}
         for entry in out:
             entry.update({'storyline': stands[entry['id']]} if stands.get(entry['id']) else {})
@@ -526,12 +538,74 @@ class Author(studio_agent.Studio):
                             {**tables, **shelf, studio_outline.TABLE: {'set': {k: {**r, 'id': int(k)} for k, r in told.items()}, 'remove': [], 'base': {k: {**outlines[k], 'id': int(k)} for k in told}}})
         return {**self._noted(notes, result), **self._unfinished(draft.id, [] if frame else [i for i, e in zip(idents, events) if e.get('state') != '草稿'], storyline)}
 
+    def _typed(self, doc, event):
+        """The rows of an event that say something else in the window and are not saved yet: {(table, number): row, None for one that is gone}."""
+        out = {}
+        for table, key, size in (('EvtCfg', 'events', 1), ('TalkCfg', 'talks', 1000), ('OptionCfg', 'options', 100)):
+            part = self.unsaved.get(table) or {}
+            out.update({(key, k): row for k, row in [*(part.get('set') or {}).items(), *((k, None) for k in part.get('remove') or ())] if str(k).isdigit() and int(k) // size == event and row != doc[key].get(str(k))})
+        return out
+
+    def _seat(self, draft, outline, chapter, taken, prepared):
+        """The number of a chapter that has had one: its event was taken back or deleted, or gives way to a new version (`over`), or nobody says anything in it yet
+        (`prepared` keeps its settings). Whatever was written later waits for it and for its choices: those of the same words keep their numbers too. 0 when
+        something else uses it."""
+        import studio_outline
+        import studio_plot
+        doc, ident = draft.doc, int(chapter.get('link') or 0)
+        lines, options = ([int(k) for k in doc[key] if ident and str(k).isdigit() and int(k) // size == ident] for key, size in (('talks', 1000), ('options', 100)))
+        row, stays = doc['events'].get(str(ident)), self.over.get(chapter['key']) != ident
+        if not ident or ident in taken or (stays and (not self._own(doc, 'events', ident) or studio_outline.voiced(doc, chapter)) if row else lines or options):
+            return 0
+        if self._typed(doc, ident):
+            raise AgentError(f'“{chapter.get("title") or chapter["key"]}”的事件正在编辑器中修改，尚未保存。保存后再编写。', code='conflict')
+        had, asked = {} if row else self.choices.get(ident) or self._awaited(doc, outline, chapter, ident), set()
+        for o in options:
+            had.setdefault(studio_outline._bare(doc['options'][str(o)].get('content')), []).append((o, next(iter(ids(doc['options'][str(o)].get('talkId'))), 0)))
+        studio_plot.relink(self, draft, lambda c: asked.update(studio_plot.asked(c)[2] if studio_plot.asked(c)[0] > 1 else ()))
+        doc['_choices'] = {**doc.get('_choices', {}), ident: (had, asked)}
+        prepared.update({ident: clone(row)} if row and stays else {})
+        cues = doc.get('audioCues') or {}
+        if {*map(str, lines)} & {*(cues.get('sfx') or {})} or any({*lines} & {*ids(g.get('talkIds'))} for g in cues.get('bgm') or []):
+            cues = self._silence(draft, lines)
+            cues['sfx'] = {t: v for t, v in cues['sfx'].items() if not t.isdigit() or int(t) not in lines}
+        for key, gone in (('talks', lines), ('options', options)):
+            for i in gone:
+                draft.drop(key, i)
+        draft.redirect.update({str(t): [] for t in lines})
+        doc['branchFolders'] = {k: f for k, f in doc['branchFolders'].items() if f.get('parentTalkId') not in lines}
+        return ident
+
     @staticmethod
-    def _former(doc, chapter):
-        """The number a chapter had before its event was taken back or deleted, 0 when something uses it: chapters written later still wait for it."""
-        ident = int(chapter.get('link') or 0)
-        used = ident in doc['_busy']['events'] or any(int(k) // size == ident for key, size in (('events', 1), ('talks', 1000), ('options', 100)) for k in doc[key] if str(k).isdigit())
-        return 0 if used else ident
+    def _awaited(doc, outline, chapter, event):
+        """{words of a choice: [(its number, 0)]} of an event that is gone, as far as the outline tells which later chapter waits for which of its choices."""
+        import studio_outline
+        import studio_plot
+        row, out = studio_outline.keyed(outline), {}
+        words = {f'{chapter["key"]}.{c.get("key") or n}': studio_outline._bare(c.get('text')) for n, c in enumerate(chapter.get('choices') or [], 1)}
+        for x in row['events']:
+            own, there = studio_outline.reached(row, x), (doc['events'].get(str(studio_outline.written(doc, x))) or {}).get('condition') or []
+            named = [v for w in [*listed(own.get('after_option')), *(c[2:] for c in listed(own.get('condition')) if isinstance(c, list) and c[:2] in ([3, 2], [3, -2]))] for v in listed(w) if isinstance(v, str) and v in words]
+            have = [o for c in there for a in [studio_plot.asked(c)] if a and a[0] == 2 for o in a[2] if o // 100 == event]
+            out.update({words[v]: [(o, 0)] for v, o in zip(named, have)} if len(named) == len(have) else {})
+        return out
+
+    def _reserved(self, doc, block, specs):
+        """A choice that takes the place of one of the same words has its number, and so has the first line behind it when somebody waits for that. A number somebody waits
+        for never goes to anything else: a condition that is not met any more is better than one that is met by the wrong thing."""
+        import studio_outline
+        lines, marks = super()._reserved(doc, block, specs)
+        had, asked = doc.get('_choices', {}).get(block) or ({}, ())
+        had, kept = {k: [*v] for k, v in had.items()}, {}
+        for o in (o for s in self._flat(specs) for o in s.get('options') or []) if had else ():
+            for number, first in [had[w].pop(0)] if had.get(w := studio_outline._bare(o['text'])) else ():
+                kept.update({id(o): number, **({id(o['lines'][0]): first} if first in asked and o.get('lines') else {})})
+        for key, got in (('talks', lines), ('options', marks)):
+            mine = {i: kept[i] for i in got if i in kept}
+            if mine or {*asked} & {*got.values()}:
+                free = iter(self._free({**doc, key: {**doc[key], **dict.fromkeys(map(str, {*asked, *mine.values()}))}}, key, block, len(got) - len(mine)))
+                got.update({i: mine[i] if i in mine else next(free) for i in got})
+        return lines, marks
 
     @staticmethod
     def _shuts(chapter, other):
@@ -972,9 +1046,9 @@ class Author(studio_agent.Studio):
         """A line by its number, as “event.words” or {"event", "text"}, or by words that are said only once in this mod."""
         return Named(self, doc, known).line(given, label, False)
 
-    def _shelve(self, pid, events, numbers, storyline, preds, before=None, ahead=()):
+    def _shelve(self, pid, events, numbers, storyline, preds, before=None, ahead=(), again=()):
         """Storylines and work states shown on the event page: new events stand behind the ones they follow and in front of those in
-        `ahead`. `before`: the storylines as this call has changed them already."""
+        `ahead`. `before`: the storylines as this call has changed them already. `again`: events that have been there before keep their place."""
         import studio_plot
         there, remarks = self._side(pid, 'EventFolderCfg'), self._side(pid, 'EventNoteCfg')
         folders, notes = clone(there), {}
@@ -982,7 +1056,8 @@ class Author(studio_agent.Studio):
 
         def named(e):
             name = str(e.get('storyline') or storyline or '').strip().strip('《》')
-            return self._storyline(folders, name) if name else None
+            key = self._storyline(folders, name) if name else None
+            return None if key and any(x is e and i in again and i in ids(folders[key].get('events')) for i, x in zip(numbers, events)) else key
         changed = studio_plot.shelve(folders, named, events, numbers, preds, ahead)
         for ident, e in zip(numbers, events):
             if e.get('state') or e.get('note') is not None and 'note' in e:
@@ -1071,7 +1146,7 @@ class Author(studio_agent.Studio):
             tables['EventNoteCfg'] = {**shelf['EventNoteCfg'], 'remove': (tables.get('EventNoteCfg') or {}).get('remove', [])}
         row = doc['events'][str(event)]
         notes += map(Fault, self._one_sided(row) if {'after', 'condition', 'add_condition'} & set(given) else ())
-        notes += [Fault(f'{text}修复：{fix}。') for text, fix in studio_plot.less(self, doc, event, names)] if {'favor', 'after', 'after_option', 'after_line', 'condition', 'add_condition'} & set(given) else ()
+        notes += self._untimely(draft, [event]) if {'when', 'who', 'place', 'time', 'favor', 'gender', 'chance', 'times', 'condition', 'add_condition', 'remove_condition', *WAITS} & set(given) or then is not None or exclude is not None else ()
         now = row.get('condition') or []
         dropped = [c for c in gone if c not in now and c != ALWAYS]
         remark = ((tables.get('EventNoteCfg') or {}).get('set') or {}).get(str(event)) or {}
@@ -1080,6 +1155,14 @@ class Author(studio_agent.Studio):
             notes.append(f'与大纲《{now_[0][1]["title"]}》的“{now_[1]["key"]}”一章不同：{"；".join(new)}。以事件为准时，用 save_outline 写 outline={now_[0][0]} 改这一章。')
         result = self._save(draft, {'event': event, **self._told(draft, event, names), **shown, **({'replaced': self._saying(draft, dropped)} if dropped else {})}, tables)
         return self._noted(notes, self._mine_first(result, [row.get('title')]))
+
+    def _untimely(self, draft, events):
+        """What is still wrong with when these events come after somebody has changed it, as far as a call can mend it: half a repair is answered as one.
+        What never comes at all is named by the check behind every save."""
+        import studio_craft
+        timely = lambda f: '触发设置' in f['where'] or any(w in f['problem'] for w in ('开头写着', '台词说现在是', '下一回合才出现'))
+        found = [f for e in events if NEVER not in (draft.doc['events'][str(e)].get('condition') or []) for f in studio_craft._held(self, draft.id, draft.doc, e, set())[0] if f['weight'] > 4 and timely(f) and '{' in f['fix']]
+        return [Fault(f"{f['where']}：{f['problem']}修复：{f['fix']}。作者要求如此的保留。") for f in found]
 
     def _planned(self, draft, event):
         """((number, outline), chapter, where the two differ) of an event that is a chapter of an outline."""
@@ -2093,6 +2176,8 @@ class Author(studio_agent.Studio):
                 draft.row('events', event)['condition'] = condition
             if stuck is not None:
                 notes.append(Fault(f'“{title(chain[stuck])}”（{span_text(fitted[stuck])}）仍排不进这个先后：它前面的事件在此之前放不下。它的日期由作者写明，没有改动，请确认日期或先后。'))
+        if fit is True or not changes:  # else the next call puts years and 好感 in order first
+            notes += self._untimely(draft, [e for e, was, is_ in zip(chain, now, fitted) if given.get(e) or fit is True and span_text(was) != span_text(is_)])
         import studio_outline
         folders = self._side(draft.id, 'EventFolderCfg')
         lists = studio_plot.lined_up(folders, chain)
