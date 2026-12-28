@@ -2,7 +2,8 @@
 (() => {
 'use strict';
 const D = window.Desk, { esc, ico, asset, matches, morph, state, api } = D;
-const strip = v => String(v ?? '').replace(/<\/?(?:color|size|b|i|u|s|sup|sub|sprite|align|link)(?:[= ][^>]*)?>/gi, '');
+/* 其他程序写坏的内容，名称可能不是文字：当作没有写 */
+const strip = v => (typeof v === 'boolean' || v === Object(v) && !Array.isArray(v) ? '' : String(v ?? '')).replace(/<\/?(?:color|size|b|i|u|s|sup|sub|sprite|align|link)(?:[= ][^>]*)?>/gi, '');
 const first = v => Array.isArray(v) ? v.find(x => typeof x === 'string' && x.trim()) || '' : typeof v === 'string' ? v : '';
 const nameOf = r => { if (!r) return ''; for (const k of ['name', 'title', 'big', 'txt', 'text', 'content', 'desc', 'answer', 'username', 'msgTxt', 'dsc']) { const t = strip(first(r[k])).replace(/\s*\n\s*/g, ' ').trim(); if (t) return t; } return ''; };
 

@@ -15,11 +15,13 @@ assert.deepEqual(first(),['TypeError: enter is not a function','x is undefined']
 // Saying and keeping in one. An error without a word of Chinese is never shown, whatever it looks like; its cause is named where it is known.
 for(const [error,said,other] of [[named('Error','weird'),PLAIN],[named('Error','503'),PLAIN],[named('Error','EvtCfg.json'),PLAIN],[named('NotAllowedError',''),'没有访问权限，请检查系统设置后重试。'],[named('OverconstrainedError',''),'无法使用麦克风。','无法使用麦克风。'],
  [named('InvalidStateError','The source image could not be decoded.'),'文件格式不受支持，无法读取。'],[named('SyntaxError',"Expected ',' or '}' after property value in JSON at position 17 (line 3 column 5)"),'内容格式有误（第 3 行第 5 列），无法读取。'],
+ // A browser repeats the piece of the text it stumbled over: Chinese inside of an English sentence.
+ [named('SyntaxError','Unexpected token \'天\', ...""name": 天台}" is not valid JSON'),'内容格式有误，无法读取。'],
  // “Not found” in a fault of the code itself says nothing about files.
  [named('NotFoundError',"Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node."),PLAIN],[named('Error','图片尺寸过大。'),'图片尺寸过大。'],['已保存。','已保存。'],['','尚未登录','尚未登录'],[null,PLAIN],
  // The window itself reaches only the service of the editor; what the service writes speaks of the network.
  [named('TypeError','Load failed'),'无法连接编辑器的本地服务，请重新打开拾光工坊。'],['Load failed','无法连接，请检查网络后重试。']])assert.equal(tell(error,other),said);
-assert.deepEqual(first(),['Error: weird','Error: 503','Error: EvtCfg.json','NotAllowedError: ','OverconstrainedError: ','InvalidStateError: The source image could not be decoded.',"SyntaxError: Expected ',' or '}' after property value in JSON at position 17 (line 3 column 5)","NotFoundError: Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",'TypeError: Load failed','Load failed']);
+assert.deepEqual(first(),['Error: weird','Error: 503','Error: EvtCfg.json','NotAllowedError: ','OverconstrainedError: ','InvalidStateError: The source image could not be decoded.',"SyntaxError: Expected ',' or '}' after property value in JSON at position 17 (line 3 column 5)",'SyntaxError: Unexpected token \'天\', ...""name": 天台}" is not valid JSON',"NotFoundError: Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",'TypeError: Load failed','Load failed']);
 // Safari writes only the places into a stack. What was cancelled on purpose is no fault.
 tell(named('TypeError',"undefined is not an object (evaluating 'a.b')",{stack:'go@http://127.0.0.1/pack/core.js:1:2'}));assert.equal(sent[0].text,"TypeError: undefined is not an object (evaluating 'a.b')\ngo@http://127.0.0.1/pack/core.js:1:2");sent.length=0;
 assert.equal(tell(named('AbortError','The user aborted a request.')),'操作已取消。');assert.equal(sent.length,0);

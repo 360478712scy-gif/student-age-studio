@@ -222,7 +222,7 @@ class AppUpdates:
         wording.keep(error,'在线更新')  # not the ones above: without a way to GitHub each start would write one
         if isinstance(error,PermissionError):return '更新目录不可写，请检查用户数据目录权限。'
         if isinstance(error,OSError):return '更新文件读写失败，请检查磁盘空间和目录权限。'
-        return wording.told(error) if wording.HAN.search(str(error)) else '更新未完成：'+wording.why(error)+'。'
+        return wording.told(error) if wording.chinese(error) else '更新未完成：'+wording.why(error)+'。'
 
     def download(self):
         with self.lock:

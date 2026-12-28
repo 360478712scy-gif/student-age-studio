@@ -83,7 +83,7 @@ class MediaWarmup:
     def missed(self, what, error, printed=''):
         """What is shown of a failure. `printed`: what a helper process had to say about it."""
         said=wording.output(printed,'缓存失败') if printed else wording.why(error,'缓存失败')
-        if printed or not wording.HAN.search(str(error)): self.originals[what]=str(printed or f'{type(error).__name__}: {error}')[-600:]
+        if printed or not wording.chinese(error): self.originals[what]=str(printed or f'{type(error).__name__}: {error}')[-600:]
         return said
 
     @staticmethod

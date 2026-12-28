@@ -63,7 +63,7 @@ const AI={quota:{rows:[{name:'5 小时',left:12,resets:now+5000}]},'voice-state'
  // The stage, the settings, menus, windows and the AI tools.
  const others=async()=>{const {page,rest,read,shut,run}=await reader();
   // A message of the browser never reaches the author as it is.
-  await run('消息',()=>STUDIO_REPORT_ERROR(new TypeError('enter is not a function')));assert(HAN.test(await page.textContent('#toast-region')));await shut();
+  assert(HAN.test(await page.evaluate(()=>{STUDIO_REPORT_ERROR(new TypeError('enter is not a function'));return document.querySelector('#toast-region').textContent;})));await rest(160);await read('消息');await shut();
   assert.deepEqual(await page.evaluate(list=>list.filter(t=>!Desk.tableLabel(t,'')),Object.keys(schemas)),[],'tables without a name on the pages');
   // The events in each order they can be listed in, then the stage with every panel: on a line with a speaker, one with options and an empty one.
   await page.evaluate(()=>STUDIO_NAV.openPage('story'));await rest(250);for(const by of['who','time','when','place','state','folder'])await run('story 按 '+by,by=>{const P=DeskHost.page;P.ui.by=by;P.draw();},by,60);

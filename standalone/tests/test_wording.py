@@ -9,6 +9,7 @@ import json
 import re
 import socket
 import ssl
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -50,6 +51,16 @@ class Wording(unittest.TestCase):
         lost = RuntimeError('odd')
         lost.__cause__ = PermissionError(errno.EACCES, 'Permission denied')
         self.assertEqual(wording.why(lost), '没有访问权限', 'what lies behind it says more')
+
+    def test_a_chinese_name_inside_an_error_does_not_make_it_chinese(self):
+        """Folders, names and pieces of a mod are Chinese. What a library says about them is not, and nobody reads it."""
+        unknown = '原因未能识别，详见错误日志'
+        for error, said in ((subprocess.CalledProcessError(1, ['open', '/Users/我/素材浏览/CG · 原版']), '外部程序未能正常完成'), (KeyError('天台'), unknown), (ValueError("'天台' is not in list"), unknown), (AttributeError("'str' object has no attribute '天台'"), unknown), (ValueError("invalid literal for int() with base 10: '第三回合'"), unknown),
+                            (zipfile.BadZipFile("Bad CRC-32 for file '夏末/雨.png'"), '压缩文件已损坏'), (OSError("cannot identify image file '/Users/我/雨 天.png'"), '文件格式不受支持，无法读取'), (RuntimeError('天台 is not a valid bundle'), unknown), (RuntimeError('“天台”不能读取：No such file or directory'), '“天台”不能读取。未找到所需的文件或设备')):
+            with self.subTest(repr(error)):
+                self.assertEqual(wording.why(error), said)
+                self.assertNotRegex(wording.told(error), LATIN)
+        self.assertEqual(wording.output('/Users/我/雨天.mp3: Invalid data found when processing input\n'), '文件不完整或已损坏，无法读取')
 
     def test_what_a_helper_has_printed_is_named_by_its_cause(self):
         for text, said in (("Traceback (most recent call last):\n  File \"a.py\", line 1\nPermissionError: [Errno 13] Permission denied: '/x'\n", '没有访问权限'), ('ValueError: 未找到原版人物模型：a', '未找到原版人物模型：a'), ('zipfile.BadZipFile: File is not a zip file', '压缩文件已损坏'),

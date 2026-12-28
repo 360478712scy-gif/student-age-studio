@@ -13,17 +13,20 @@ PLAIN = '操作未完成，请重试。详细原因已写入错误日志。'
 UNKNOWN = '原因未能识别，详见错误日志'
 # What an English sentence is known by: the class of an error, or one of the small words. Names alone are none: Claude Code, GPT-6.3 Astra.
 # re.A: a word ends where Chinese begins, as it does for the regular expressions of the window.
-SPOKEN = re.compile(r"\b(?:is|are|was|were|be|been|not|no|a|an|the|to|of|for|in|at|on|by|with|from|as|and|or|but|if|while|during|this|that|it|its|you|your|we|can|cannot|can't|could|couldn't|did|didn't|does|doesn't|don't|has|have|had|must|should|will|would|please|failed|failure|fails|error|errors|invalid|illegal|unable|expected|unexpected|undefined|null|denied|refused|found|missing|unknown|unsupported|aborted|exceeded|timeout|timed|required|exists|empty|bad|wrong|too|already|only|try|again"
-                    r"|incorrect|provided|expecting|unterminated|returned|exited|closed|broken|corrupt|corrupted|truncated|incomplete|mismatch|expired|unauthorized|forbidden|overloaded|unavailable|insufficient|exceeds|reached|disconnected|suspended|disabled|rejected|terminated|crashed|killed|before|after|without|when|because)\b"
-                    r"|\b[A-Z][A-Za-z]*(?:Error|Exception|Warning)\b|\bE(?:ACCES|NOENT|PERM|EXIST|NOSPC|BUSY|IO|CONNREFUSED|CONNRESET|TIMEDOUT)\b"
-                    r"|\b(?:Service|Gateway|Payload|Method|Length|Precondition|Unprocessable) (?:Unavailable|Time-?out|Too|Not|Required|Failed|Entity|Content)\b|\bHTTP Error\b"
-                    r"|^[\W\d]*(?:Error|Failed|Failure|Invalid|Unable|Cannot|Can't|Could|Unexpected|Unknown|Unsupported|Missing|No|Not|Access|Permission|Request|Internal|Bad|Please|Incorrect|Overloaded|Forbidden|Unauthorized|Timeout|Timed|Aborted|Insufficient|Expecting|Unterminated|Extra data|Illegal|Broken|Remote|Command|Too|You|Your|There|This|Something)\b", re.A)
+SPOKEN = re.compile(r"\b(?:is|are|was|were|be|been|not|no|a|an|the|to|of|for|in|at|on|by|with|from|as|and|or|but|if|while|during|this|that|it|its|you|your|we|can|cannot|can't|could|couldn't|did|didn't|does|doesn't|don't|has|have|had|must|should|will|would|please|failed|failure|fails|error|errors|invalid|illegal|fail|fault|busy|unable|expected|unexpected|undefined|null|denied|refused|found|missing|unknown|unsupported|aborted|exceeded|timeout|timed|required|exists|empty|bad|wrong|too|already|only|try|again"
+                    r"|incorrect|provided|expecting|unterminated|returned|exited|closed|broken|corrupt|corrupted|truncated|incomplete|mismatch|expired|unauthorized|forbidden|overloaded|unavailable|insufficient|exceeds|reached|disconnected|suspended|disabled|rejected|terminated|crashed|killed|cancelled|canceled|blocked|interrupted|unreachable|offline|locked|overflow|violation|exception|unexpectedly|deprecated|before|after|without|when|because)\b"
+                    r"|\b[A-Z][A-Za-z]*(?:Error|Exception|Warning)\b|\bE(?:ACCES|NOENT|PERM|EXIST|NOSPC|BUSY|IO|PIPE|MFILE|INVAL|NOTFOUND|ADDRINUSE|CONNREFUSED|CONNRESET|TIMEDOUT)\b"
+                    r"|\b(?:Service|Gateway|Payload|Content|Entity|URI|Method|Length|Precondition|Unprocessable) (?:Unavailable|Time-?out|Too|Not|Required|Failed|Entity|Content)\b"
+                    r"|\b(?:net::)?ERR_[A-Z_]+\b|\b(?=[A-Z_]*(?:ERROR|FAILED|LOST|DENIED|REFUSED|OUT_OF_MEMORY|TIMED?_?OUT))[A-Z]+(?:_[A-Z]+)+\b|\[object \w+\]|\bHTTP Error\b"
+                    r"|^[\W\d]*(?:Error|Failed|Failure|Invalid|Unable|Cannot|Can't|Could|Unexpected|Unknown|Unsupported|Missing|No|Not|Access|Permission|Request|Internal|Bad|Please|Incorrect|Overloaded|Forbidden|Unauthorized|Timeout|Timed|Aborted|Insufficient|Expecting|Unterminated|Extra data|Illegal|Broken|Remote|Command|Conflict|Exception|Traceback|Fail|Busy|Killed|None|Operation|Connection|Network|Socket|Proxy|Payment|Upgrade|Expectation|Range|Loop|Rate|Quota|Retry|Duplicate|Premature|Interrupted|Cancell?ed|Locked|Gone|Unavailable|Crashed|Panic|Too|You|Your|There|This|Something)\b", re.A)
 # One word on its own inside a Chinese text is the name of something, unless it speaks of a fault: “缺少参数：to、from。” stays, “读取失败：timeout” does not.
-ALONE = re.compile(r"^\W*(?:[Ff]ailed|[Ff]ailure|[Ee]rrors?|[Ii]nvalid|[Ii]llegal|[Uu]nexpected|undefined|null|[Dd]enied|[Rr]efused|[Uu]nknown|[Uu]nsupported|[Aa]borted|[Ee]xceeded|[Tt]imeout|[Oo]verloaded|[Uu]nauthorized|[Ff]orbidden|[Uu]navailable|[Cc]orrupted|[Tt]runcated|[Dd]isconnected|[Tt]erminated)\W*$|\b[A-Z][A-Za-z]*(?:Error|Exception|Warning)\b|\bE[A-Z]{3,}\b", re.A)
+ALONE = re.compile(r"^\W*(?:[Ff]ailed|[Ff]ailure|[Ee]rrors?|[Ii]nvalid|[Ii]llegal|[Uu]nexpected|undefined|null|[Dd]enied|[Rr]efused|[Uu]nknown|[Uu]nsupported|[Aa]borted|[Ee]xceeded|[Ee]xception|[Cc]onflict|[Ff]ail|[Bb]usy|None|[Tt]imeout|[Oo]verloaded|[Uu]nauthorized|[Ff]orbidden|[Uu]navailable|[Cc]orrupted|[Tt]runcated|[Dd]isconnected|[Tt]erminated)\W*$|\b[A-Z][A-Za-z]*(?:Error|Exception|Warning)\b|\bE[A-Z]{3,}\b|\bERR_[A-Z_]+\b|\b[A-Z]+(?:_[A-Z]+)+\b", re.A)
+# Something is missing where a value belongs: the part of the text with it in it is not shown.
+LOST = re.compile(r"(?<![\w.])undefined(?![\w.])|\[object \w+\]", re.A)
 # A text without a word of Chinese is a name only as long as nothing in it is written like an ordinary word.
 ORDINARY = re.compile(r"(?<![\w.\-/])[a-z]{3,}(?![\w.\-/])|\b[a-z]+(?:_[a-z]+)+\b", re.A)
 KNOWN = [(re.compile(p, re.I), said) for p, said in (
-    (r'failed to fetch|fetch failed|load failed|network ?error|network request failed|err_(?:connection|network|internet|empty)|connection (?:was )?(?:refused|reset|closed|abort|lost|error|failed)|closed connection|econnre|(?:could not|cannot|unable to) connect|socket hang up|getaddrinfo|enotfound|name or service not known|nodename nor servname|network is unreachable|no route to host|broken pipe|disconnected', '无法连接，请检查网络后重试。'),
+    (r'failed to fetch|fetch failed|load failed|network ?error|network request failed|err_(?:connection|network|internet|empty)|connection (?:was )?(?:refused|reset|closed|abort|lost|error|failed)|closed connection|econnre|(?:could not|cannot|unable to) connect|socket hang up|getaddrinfo|enotfound|name or service not known|nodename nor servname|network is unreachable|no route to host|broken pipe|epipe|disconnected', '无法连接，请检查网络后重试。'),
     (r'abort|cancell?ed', '操作已取消。'), (r'timed? ?out|etimedout', '等待时间过长，操作已停止，请重试。'),
     (r'quota|no space|enospc|disk (?:is )?full', '存储空间不足，请清理磁盘后重试。'), (r'out of memory|allocation (?:failed|size)|cannot allocate memory', '内存不足，请关闭其他程序后重试。'),
     (r'read-only file system', '磁盘为只读，无法写入。'),
@@ -89,14 +92,30 @@ def _bared(text):
     text = re.sub(r'[“《「][^”》」]*[”》」]', '', text)
     text = re.sub(r'(?<![A-Za-z0-9_:\\/])(?:[A-Za-z]:)?[\\/](?:[^\s，。；：（）“”\\/]+(?: [^\s，。；：（）“”\\/]+){0,5}[\\/])+(?:' + SPACED + r'|[^\s，。；：（）“”]*)', ' ', text)
     text = re.sub(r'(?<![^\s，。；：（）“”])[^\s，。；：（）“”]*[\\/](?:' + SPACED + r'|[^\s，。；：（）“”]*)', ' ', text)  # from the beginning of a word only: a long one without a slash would take seconds
-    text = re.sub(r"(^|[，。；：、（\n])(?!\s*(?:error|failed|failure|invalid|unable|cannot|can't|could|unexpected|unknown|unsupported|missing|no|not|access|permission|request|bad)\b)" + SPACED, r'\1 ', text, flags=re.A | re.I)
+    text = re.sub(r"(^|[，。；：、（\n])(?!\s*(?:error|failed|failure|invalid|unable|cannot|can't|could|unexpected|unknown|unsupported|missing|no|not|access|permission|request|bad|getaddrinfo)\b)" + SPACED, r'\1 ', text, flags=re.A | re.I)
     return re.sub(r'(?<![\w\-])[\w\-]+\.[A-Za-z]\w{1,5}\b', ' ', text, flags=re.A)
+
+
+def _named(text):
+    """Without anything that may be the name of something: also what stands in straight quotes, and Chinese names of files."""
+    text = re.sub(r"'.*'|\".*\"", ' ', _bared(text), flags=re.S)
+    return re.sub(r"""(?<![^\s'"“”，。；：])[^\s'"“”，。；：]+\.[A-Za-z][A-Za-z0-9]{1,4}(?![A-Za-z0-9])""", ' ', text)
+
+
+def chinese(text):
+    """Whether a text is said in Chinese. What a library complains about often carries a Chinese name, a path or a piece of a file: that does
+    not make it Chinese. Neither does a name on its own in front of an English sentence, without any Chinese punctuation."""
+    bare = _named(str(text))
+    if re.search('[，。；：！？、（）]', bare):
+        return bool(HAN.search(str(text)))
+    ends = bare.strip()  # begun and closed in Chinese: the English in between is a name
+    return bool(HAN.search(bare)) and (bool(HAN.match(ends) and HAN.match(ends[-1])) or not (re.search('(?<![A-Za-z])[A-Za-z]{2,}[ ,:]+[A-Za-z]{2}', bare) and SPOKEN.search(bare)))
 
 
 def foreign(text):
     """Whether something in a text is said in English."""
     bare = _bared(str(text))
-    return bool(SPOKEN.search(bare)) or not HAN.search(str(text)) and bool(ORDINARY.search(bare))
+    return bool(SPOKEN.search(bare)) or not chinese(text) and bool(ORDINARY.search(bare))
 
 
 def known(text):
@@ -109,8 +128,8 @@ def _cut(text):
     out, lost = [], []
     for p in re.split(r'(?<=[。；：，、！？）\n])|(?=[（])', text):
         bare = _bared(p)
-        if not HAN.search(bare) and SPOKEN.search(bare) and (re.search(r'\S\s+\S', p) or ALONE.search(bare)):
-            lost.append(bare)
+        if LOST.search(p) or not HAN.search(_named(p)) and SPOKEN.search(re.sub(r"'[^']*'|\"[^\"]*\"", ' ', bare) if HAN.search(bare) else bare) and (re.search(r'\S\s+\S', p) or ALONE.search(bare)):
+            lost.append(bare or p)
             if out:
                 out[-1] = re.sub('[：，、（]+$', '' if p.endswith('）') else '。', out[-1]) + ('\n' if p.endswith('\n') else '')
         elif HAN.search(bare) and re.search('[A-Za-z]{2}', bare):
@@ -134,7 +153,7 @@ def words(text, other=PLAIN):
         return other
     if not re.search('[A-Za-z]{2}', raw):
         return raw
-    if not HAN.search(raw):
+    if not chinese(raw):
         return known(raw) or other if foreign(raw) else raw
     raw = tables(raw)
     said, lost = _cut(raw)
@@ -177,7 +196,7 @@ def _one(error):
     if isinstance(error, OSError) and (said := WINDOWS.get(getattr(error, 'winerror', None)) or SYSTEM.get(error.errno)):
         return said
     text = str(isinstance(error, OSError) and error.strerror or error).strip()
-    return _half(words(text)) if HAN.search(text) else _spoken_by(names, text)
+    return _half(words(text)) if chinese(text) else _spoken_by(names, text)
 
 
 def why(error, other=UNKNOWN):
@@ -198,7 +217,7 @@ def told(error, other=PLAIN):
     """An exception as a sentence of its own. What the editor says itself stays as it is."""
     own = getattr(error, 'message', None)
     text = own if isinstance(own, str) else str(error)
-    if HAN.search(text):
+    if chinese(text):
         return words(text, other)
     said = why(error, '')
     return said + '。' if said else other
@@ -215,7 +234,7 @@ def _line(text):
     line = text.strip()
     kind = re.match(r'((?:\w+\.)*\w*(?:Error|Exception|Expired|BadZipFile|gaierror|error))(?:: |$)', line)
     line = line[kind.end():] if kind else line
-    if HAN.search(line):
+    if chinese(line):
         return _half(words(line))
     if number := re.search(r'\[(WinError|Errno) (\d+)\]', line):
         if said := (WINDOWS if number[1] == 'WinError' else SYSTEM).get(int(number[2])):

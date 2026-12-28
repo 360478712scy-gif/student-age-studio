@@ -152,7 +152,7 @@ window.STUDIO_REFRESH_PROJECT_LIST = () => window.STUDIO_REFRESH_PROJECTS?.();
 window.STUDIO_REMOVE_PROJECT = async project => {
   const current = project.id === window.STUDIO_CURRENT_PROJECT?.(), n = current && D.save.dirty() ? D.save.count() : 0;
   const first = await api('project-remove', { projectId: project.id }), text = (first.subscribed ? 'Steam 订阅与文件均保留，可在工坊设置中重新读取。' : '模组文件夹将移至恢复目录，可手动取回。') + (n ? `其中 ${n} 处未保存的修改将一并放弃。` : '');
-  if (!await ask({ title: `${first.subscribed ? '从列表移除' : '删除'}“${first.name}”`, text, yes: first.subscribed ? '移除' : '删除', danger: true })) return false;
-  const r = await api('project-remove', { projectId: project.id, confirmation: first.confirmation }); if (current) D.save.abandon(); toast(r.hidden ? '已从列表移除。' : '模组已移至“' + r.recoveryPath + '”。'); await window.STUDIO_REFRESH_PROJECTS?.(); return true;
+  if (!await ask({ title: `${first.subscribed ? '从列表移除' : '删除'}“${first.name ?? project.name}”`, text, yes: first.subscribed ? '移除' : '删除', danger: true })) return false;
+  const r = await api('project-remove', { projectId: project.id, confirmation: first.confirmation }); if (current) D.save.abandon(); toast(r.hidden ? '已从列表移除。' : r.recoveryPath ? '模组已移至“' + r.recoveryPath + '”。' : '模组已删除。'); await window.STUDIO_REFRESH_PROJECTS?.(); return true;
 };
 })();

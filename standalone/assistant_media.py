@@ -49,7 +49,7 @@ def _error(text, code='error', cause=''):
 def _refused(said, hint='', status=0, what='服务拒绝了请求', code='media_failed'):
     """What a service complains about: its own words when they are Chinese, else the cause as far as it is known. The original goes to the AI and into the error log."""
     import assistant
-    own = wording.words(said) if wording.HAN.search(said) else ''
+    own = wording.words(said) if wording.chinese(said) else ''
     if own != said:
         wording.keep(said, '图片与音频接口')
     if own:

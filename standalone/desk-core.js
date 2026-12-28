@@ -192,7 +192,8 @@ HTMLDialogElement.prototype.remove = function () { if (!this.isConnected || this
 
 /* ── 按需加载 ── 打开哪一页才取哪一页的脚本和样式 */
 const packs = window.STUDIO_PACKS || {}, loading = new Map();
-function addScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = ok; s.onerror = () => no(Error('页面文件读取失败：' + src)); document.head.append(s); }); }
+/* 读不到时再问一次，分清是服务已经断开还是缺少文件；是哪个文件写进错误日志 */
+function addScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.async = false; s.onload = ok; s.onerror = () => { window.STUDIO_KEEP('Failed to load ' + src); fetch(src).then(r => no(Error(r.ok ? '页面文件读取失败，请重试。' : '页面文件缺失，请重新安装或更新编辑器。')), no); }; document.head.append(s); }); }
 function need(name) {
   if (loading.has(name)) return loading.get(name);
   const pack = packs[name];
