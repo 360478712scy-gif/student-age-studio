@@ -171,9 +171,10 @@ def _several(author, mod, events, feelings, apply, replace, keep=None):
     return {**({'saved': True} if apply else {}), 'events': out, **notes, 'note': ('ask 中的句子原版多会改变表情，请判断情绪，写进 feelings（键为句编号）后再次调用。' if any(o.get('ask') for o in out) else '') + ('接着用 review_event 核对，再用 play_event 试播。' if apply else '写入：以相同参数加 apply=true 再调用一次。')}
 
 
-def directed(author, mod, event, orders, apply=None, sees=False):
+def directed(author, mod, event, orders, apply=None, sees=False, boards=None):
     """The orders of somebody who has looked at a storyboard (play_event), “[16] 主角 站到 麦彦华 右侧”, carried out like those of the director in the editor: what was not done and why,
-    the lines as they are now, and for one who `sees` their pictures. They are written at once, all in one step; with apply=False they are only tried."""
+    the lines as they are now, and for one who `sees` their pictures. They are written at once, all in one step; with apply=False they are only tried. `boards`: {(mod, event): what the
+    last storyboard of this conversation has shown}, which the numbers go by."""
     import assistant_eyes
     if event in NOTHING or isinstance(event, (list, dict)):
         raise AgentError('orders 一次导演一个事件，event 写它的编号或名称。')
@@ -183,7 +184,10 @@ def directed(author, mod, event, orders, apply=None, sees=False):
         raise AgentError('只能编排本模组的事件。要修改原版事件先用 adopt_original 放进模组。')
     if not author._chain(doc, ident):
         raise AgentError('这个事件还没有对话。')
-    made = assistant_eyes.staged(author, project['id'], ident, orders, sees)
+    boards, key = {} if boards is None else boards, (project['id'], ident)
+    made = assistant_eyes.staged(author, project['id'], ident, orders, sees, boards.get(key))
+    if key in boards and not made['done']:
+        boards[key] = made['read']
     if not made['done']:
         raise AgentError('没有写入。' + ('以下指令都没有执行：\n' + '\n'.join(f'{text}：{why}' for text, why in made['refused'][:20]) if made['refused'] else '画面已经是这样。') + '\n每条写成“[句号] 人物 指令”，句号为 play_event 给出的数字或对话编号，全部指令见专题“演出”。')
     saved = {}
@@ -194,6 +198,7 @@ def directed(author, mod, event, orders, apply=None, sees=False):
         for line, row in made['rows'].items():
             work.row('talks', line).update({k: row[k] for k in assistant_eyes.STAGED if k in row})
         saved = author._save(work, {'event': ident})
+    boards.update({key: made['read']} if key in boards else {})
     found = [f'写入后发现：{p}' for p in saved.get('problems', ())]
     return {'text': '\n'.join(['演出已写入。' if saved else '仅试排，没有写入。写入时去掉 apply。', made['text'], *found]), 'pages': made['pages']}
 

@@ -1127,7 +1127,7 @@ class Run:
             import assistant_eyes
             self.show(r, state='look', look={'saw': assistant_eyes.sees(self.a, self.s)})  # the first the window hears of the chapter being there: its row goes on being busy
             with self.row(assistant_tools.DIRECT['name'], assistant_tools.DIRECT['title'], {'event': event}) as answer:
-                found = assistant_eyes.look(self.a, self.s, self.author, self.pid, event, assistant_tools.on_stage(self.a, self.pid, *wishes), goes_on)
+                found = assistant_eyes.look(self.a, self.s, self.author, self.pid, event, show=goes_on, fresh=True, **assistant_tools.on_stage(self.a, self.pid, *wishes))
                 answer.append(json.dumps(assistant_tools.directed(event, found), ensure_ascii=False))
         except Stopped:
             if self.s.stopping or self.s.deleted:

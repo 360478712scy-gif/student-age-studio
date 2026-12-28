@@ -137,7 +137,8 @@ class Talk:
                 driver.close()
             except Exception as error:
                 self.a.server.error_logs.write(error, operation=self.where)
-        shutil.rmtree(self.folder, ignore_errors=True)
+        if not getattr(driver, 'left', False):  # else the number in it is still needed, see links.leftovers
+            shutil.rmtree(self.folder, ignore_errors=True)
 
 
 # ── one text ──

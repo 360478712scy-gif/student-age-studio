@@ -52,6 +52,7 @@ function open(reply){
   const looks=(answer,input={event:'一桌人欠的'})=>{const i={k:'tool',name:'direct_event',ours:true,status:'ok',input,result:JSON.stringify(answer,null,1)+'\n<handbook>…</handbook>'};return [w.op(i)[1],w.op(i)[2][1],w.told(i)];};
   assert.deepEqual(looks({event:1849391,changed:2,done:['第 12 句“说\"好\"？”：薛诗蕾起身。','另有 1 处。'],left:['第 3 句“好”：两人重叠']}),['看画面排演出','1849391','第 12 句“说"好"？”：薛诗蕾起身。\n另有 1 处。\n\n仍需留意：\n第 3 句“好”：两人重叠']);
   assert.deepEqual(looks({event:1849391,changed:0},{event:1849391}),['看画面排演出',1849391,'画面与文字相符，没有改动。']);
+  assert.equal(looks({event:1849391,changed:0,unmet:['第 3 句，主角坐下：这一句刚刚有修改，保持原样。']})[2],'提出的调整都没有执行。\n第 3 句，主角坐下：这一句刚刚有修改，保持原样。');
   // A call the tools have sent back is no fault of the author's, and says what it was for.
   assert.deepEqual([['尚未生成。请先按以下画风资料核对提示词。','read_first'],['尚未写入。剧情模式下，由你构思的剧情需要作者先同意。','not_agreed'],['参数 lines 应为数组。','bad_argument']].map(([error,code])=>w.told({ours:true,status:'bad',result:`{"error": "${error}", "code": "${code}"}`})),['已先向助手提供所需资料，由助手核对后重新提交。','剧情尚未确认，没有写入内容。','内容不完整或格式有误，已退回助手补正。']);
   // A card nobody waits for any more: the answer is kept with it, then the assistant is told in words the service knows.

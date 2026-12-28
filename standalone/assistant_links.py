@@ -1007,16 +1007,17 @@ class AcpDriver(Driver):
         import base64
         import mimetypes
         blocks, able = [], self.can.get('promptCapabilities') or {}
+        if not able.get('image') and any(part.get('data') is not None for part in parts):  # there is no file one could lead the tool to instead, and whoever asks must not believe that it was seen
+            raise LinkError(f'{self.link["name"]} 不支持图片。')
         if not self.sent_rules:
             blocks.append({'type': 'text', 'text': '以下是本次工作的说明，请始终遵守，不必复述。\n\n' + self.rules + '\n\n以下是用户的消息。'})
             self.sent_rules = True
         for part in parts:
             if part['type'] == 'text':
                 blocks.append({'type': 'text', 'text': part['text']})
-            elif part.get('data') is not None:  # there is no file one could lead the tool to instead
-                if able.get('image'):
-                    kind, data = _picture(part)
-                    blocks.append({'type': 'image', 'mimeType': kind, 'data': data})
+            elif part.get('data') is not None:
+                kind, data = _picture(part)
+                blocks.append({'type': 'image', 'mimeType': kind, 'data': data})
             elif part['type'] in ('image', 'audio'):
                 if able.get(part['type']):
                     blocks.append({'type': part['type'], 'mimeType': {'.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.flac': 'audio/flac'}.get(Path(part['path']).suffix.lower()) or mimetypes.guess_type(part['path'])[0] or ('image/png' if part['type'] == 'image' else 'audio/mpeg'), 'data': base64.b64encode(Path(part['path']).read_bytes()).decode()})
@@ -1166,8 +1167,9 @@ class AcpDriver(Driver):
             except LinkError:
                 pass
             self.session = None
+        self.left = bool(held)  # whether something of it is still on the disk: then the folder with its number stays, and it goes at a later start
         super().close()
-        forget(held)
+        self.left = not forget(held)
 
 
 class ApiDriver(Driver):

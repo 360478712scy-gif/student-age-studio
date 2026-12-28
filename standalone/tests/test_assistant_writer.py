@@ -870,6 +870,12 @@ class Looks(Writes):
         run = self.order(wish=BRIEF)
         self.assertEqual((self.states(run), 'look' in run['rows'][0], [k for k in self.read('TalkCfg') if int(k) // 1000 == run['rows'][0]['event']], self.titles(), self.errors), (('done', ['done']), False, [], [], []), 'the author has deleted it, and it stays deleted')
 
+    def test_a_director_who_says_nothing_of_use_has_not_looked(self):
+        self.say = lambda who, text: '抱歉，我无法处理图片内容。' if who == 'director' else None
+        row = self.order(keys=['jam'], wish=BRIEF)['rows'][0]
+        tool = next(i for i in reversed(self.session.data['items']) if i['k'] == 'tool' and i['name'] == 'direct_event')
+        self.assertEqual((row['state'], row.get('look'), tool['status'], '没有需要改动' in tool['result']), ('done', {'missed': True}, 'bad', False))
+
     def test_when_nobody_looks(self):
         run = self.order(keys=['jam'], wish=BRIEF)
         self.assertEqual((len(self.looks()), 'look' in run['rows'][0]), (1, False), 'nothing was to be changed: nothing is said about it')
@@ -910,7 +916,7 @@ class Looks(Writes):
         import assistant_eyes
         gone, stays = ({'where': '第 1 句', 'problem': problem, 'fix': ''} for problem in ('有人没有登场。', '有人离得太远。'))
         found = {'done': [f'第 {n} 句“好”：罗晓起身。' for n in range(1, 15)], 'left': ['第 3 句“好”：两人重叠。'], 'saw': False}
-        with patch.object(studio_finish, '_laid', lambda *_: ([gone, stays], ['第 2 句看不到说话人。', '第 5 句没有背景。'], {'opened': True, 'scored': False, 'ways': 2})), patch.object(assistant_eyes, 'look', lambda *_: found), \
+        with patch.object(studio_finish, '_laid', lambda *_: ([gone, stays], ['第 2 句看不到说话人。', '第 5 句没有背景。'], {'opened': True, 'scored': False, 'ways': 2})), patch.object(assistant_eyes, 'look', lambda *_, **__: found), \
                 patch.object(studio_craft, 'review', lambda *_, **__: {'problems': [stays]}), patch.object(studio_finish, 'rehearsed', lambda *_: ([{'problems': ['第 5 句没有背景。']}], True)):
             run = self.order(keys=['jam'], wish=BRIEF)
         row, card = run['rows'][0], self.records()[0]

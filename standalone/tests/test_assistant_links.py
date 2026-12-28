@@ -28,10 +28,12 @@ import unittest
 import uuid
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import assistant
 import assistant_links as links
+import assistant_reader
 
 STUDIO = {'url': 'http://127.0.0.1:9/mcp', 'token': 'key-of-this-conversation', 'stdio': ['python', 'bridge.py'], 'env': {'STUDIO_BRIDGE_TOKEN': 'key-of-this-conversation'}}
 TOOLS = [{'name': 'get_event', 'description': '读事件', 'inputSchema': {'type': 'object', 'properties': {'event': {'type': 'integer'}}}}]
@@ -392,7 +394,7 @@ class WhatArrives(Case):
         data, able = base64.b64encode(page).decode(), {'initialize': {'agentCapabilities': {'promptCapabilities': {'image': True}, 'sessionCapabilities': {'delete': {}}}}}
         lies = lambda: [p.name for p in self.root.rglob('*') if p.is_file() and any(part in p.read_bytes() for part in (page[:200], data[:200].encode()))]
         with patch(f'{__name__}.STUDIO', None):
-            for name, kind, answers in (('codex', 'codex', None), ('claude', 'claude', None), ('blind', 'acp', None), ('acp', 'acp', able)):
+            for name, kind, answers in (('codex', 'codex', None), ('claude', 'claude', None), ('acp', 'acp', able)):
                 with self.subTest(name):
                     before = {p for p in self.root.rglob('*') if p.is_file()}
                     driver = self.talk(kind, 'echo()', answers)
@@ -404,7 +406,6 @@ class WhatArrives(Case):
         self.assertEqual(heard['codex']['params']['input'][-1], {'type': 'image', 'url': 'data:image/jpeg;base64,' + data}, 'the form of its own protocol, UserInput in codex app-server generate-json-schema')
         self.assertEqual(heard['claude']['message']['content'][-1]['source'], {'type': 'base64', 'media_type': 'image/jpeg', 'data': data})
         self.assertEqual(heard['acp']['params']['prompt'][-1], {'type': 'image', 'mimeType': 'image/jpeg', 'data': data})
-        self.assertEqual([b['type'] for b in heard['blind']['params']['prompt']], ['text', 'text'], 'a tool that takes none is not led to a file: there is none')
 
     def test_pictures_and_sounds_a_tool_made_arrive_as_files(self):
         drawn = self.root / '图 1.png'
@@ -979,6 +980,33 @@ class ModelsAndSessions(Case):
             os.utime(cut, (time.time() - 90000,) * 2)
             links.leftovers(self.work / 'own')
             self.assertEqual((left(), cut.exists(), fresh.exists()), ({theirs}, False, True))
+            put()
+            helper = SimpleNamespace(root=self.work, link=lambda ident: {}, api=SimpleNamespace(ApiError=KeyError))
+            session, unlink, held = SimpleNamespace(data=dict.fromkeys(('link', 'model', 'effort')), thread=threading.current_thread(), running=True, stopping=False, deleted=False, driver=None), Path.unlink, [True]
+
+            def busy(path, *given, **more):  # as on Windows while the tool still has the file open
+                if held and path.suffix == '.db':
+                    raise PermissionError(32, 'in use')
+                return unlink(path, *given, **more)
+            with patch.object(Path, 'unlink', busy), patch(f'{__name__}.STUDIO', None), patch.object(links.time, 'sleep', lambda _: None):
+                driver = self.talk('acp', 'echo()', said)
+                talk = assistant_reader.Talk(helper, session, '', 'eyes')
+                talk.folder.mkdir(parents=True)
+                self.ask(driver)
+                (talk.folder / '.session').write_text(mine)
+                talk.driver = driver
+                talk.close()
+                self.assertEqual((left(), talk.folder.exists()), ({mine, theirs}, True), 'the number is kept as long as it is needed')
+                held.clear()
+                os.utime(talk.folder, (time.time() - 90000,) * 2)
+                links.leftovers(self.work / 'work')
+                self.assertEqual((left(), talk.folder.exists()), ({theirs}, False))
+
+    def test_pictures_a_tool_cannot_take_are_never_left_out_without_a_word(self):
+        driver = self.talk('acp', 'echo()', {'initialize': {'agentCapabilities': {'promptCapabilities': {}}}, 'session/new': {'sessionId': 's'}})
+        driver.open()
+        with self.assertRaisesRegex(links.LinkError, '不支持图片'):
+            driver.prompt([{'type': 'text', 'text': '附图是分镜。'}, {'type': 'image', 'data': b'\xff\xd8\xff', 'mime': 'image/jpeg'}])
 
     def test_an_older_claude_code_works_without_the_newer_options(self):
         old = '''

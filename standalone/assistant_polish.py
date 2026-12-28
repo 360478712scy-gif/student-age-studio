@@ -347,7 +347,8 @@ class Polish:
                     job.driver.close()
                 except Exception as error:
                     self.a.server.error_logs.write(error, operation='润色对话：结束连接')
-            shutil.rmtree(folder, ignore_errors=True)
+            if not getattr(job.driver, 'left', False):  # else the number in it is still needed, see links.leftovers
+                shutil.rmtree(folder, ignore_errors=True)
             self.a.quotas.pop(link['id'], None)
             failed = job.failed or ('' if job.stopping else failed)
             job.tell({'t': 'end', 'stopped': job.stopping and not failed, 'error': self.a.said(failed, '润色对话').replace('请新建对话后继续', '请缩小范围后重试') if failed else ''})

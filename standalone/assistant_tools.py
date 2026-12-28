@@ -166,28 +166,40 @@ def view_picture(h, a):
 DIRECT = _tool('direct_event', '看画面排演出', '重排一个事件的演出：由看得到分镜的导演逐句调整站位、朝向、表情与动作，台词不变，约两分钟。作者嫌演出不好看、要求动起来或重排时才用；wish 照作者的原话写。',
                {'event': {'type': ['string', 'integer']}, 'wish': {'type': 'string'}}, ['event'], False)
 SHOWS = 12  # so many changes are told one by one
-STAGE = re.compile('演出|站位|登场|退场|表情(?!包)|动作(?!游戏)|镜头|走位|画面|气泡|震动|闪白|朝向|走近|走动|转身|背对|面对面')
+STAGE = re.compile('演出|站位|登场|退场|表情(?!包)|动作(?!游戏)|镜头|走位|画面|气泡|震动|闪白|朝向|走近|走动|转身|背对|面对面|跳动|摇晃')
+MOVES = re.compile('走|跑|退|站|坐|蹲|跪|躺|靠|凑|围|扑|抱|推(?!送|荐)|拉|跳|抬头|低头|回头|扭头|点头|摇头|鞠躬|起身|背过|背着身|面向|面对|看向|转(?![发账告载学])|进来|出去|离开|过来|过去|上前|中间|[左右](?:边|侧)|距离|隔(?!天|壁)|(?<![附最])近|远')  # of somebody on a stage
+WRITING = re.compile('写|旁白|台词|描写|对白|句子|文字|生成|情节|短信|画风|插图|插画|配图|小游戏')
 
 
-def on_stage(helper, project, wish, *others):
-    """What the author wants to be seen, for whoever directs: `wish` as it is, but for messages and posts, which come on no stage, and whatever `others` (wishes about a whole
-    chapter) and the rules that hold for good say about the stage."""
+def on_stage(helper, project, wish='', *others):
+    """What the author wants to be seen, for whoever directs, as the arguments of assistant_eyes.look: `wish`, the 演出要求 of a chapter, but for sentences that are only about a message or
+    a post, which come on no stage; what `others`, wishes about the writing of whole chapters, say about the stage; and apart from these, because most of it is meant for the words, what else
+    there is of it and the rules that hold for good."""
     import studio_craft
     said = lambda text: [x.strip() for x in re.split(r'(?<=[。；！？\n])', str(text or '')) if x.strip()]
+
+    def seen(x):
+        bare = studio_craft.POST.sub('', studio_craft.SMS.sub('', x))
+        return bare == x or STAGE.search(bare) or MOVES.search(bare)
     try:
         memory = helper.memory.state(project)
         rules = [r['text'] for r in memory['rows'] if r['kind'] == 'rule' and r['on'] and r['scope'] in ('all', project)] if memory['on'] else []
     except OSError:  # held by somebody at this moment
         rules = []
-    return '\n'.join(dict.fromkeys([x for x in said(wish) if not studio_craft.SMS.search(x) and not studio_craft.POST.search(x)] + [x for text in (*others, *rules) for x in said(text) if STAGE.search(x)]))[:1000]
+    about = [x for text in others for x in said(text) if STAGE.search(x)]
+    found = {'wish': [*filter(seen, said(wish)), *(x for x in about if not WRITING.search(x))],
+             'rules': [*(x for x in about if WRITING.search(x)), *(x for text in rules for x in said(text) if STAGE.search(x) and not WRITING.search(x))]}
+    return {k: '\n'.join(dict.fromkeys(some))[:2000] for k, some in found.items() if some}
 
 
 def directed(event, found):
     """What has come of a look (assistant_eyes.look), for the assistant and for the row in the conversation."""
     done, more = found['done'], len(found['done']) - SHOWS
-    note = ('' if found['saw'] and done else '对照画面逐句看过' if found['saw'] else '当前模型不能查看图片，按文字与坐标逐句看过') + ('' if done else '，没有需要改动的地方')
-    return {'event': event, 'changed': len(done), **({'done': [*done[:SHOWS], *([f'另有 {more} 处。'] if more > 0 else [])]} if done else {}), **({'left': found['left'][:6]} if found['left'] else {}), **({'note': note + '。'} if note else {}),
-            'next': '用一两句话告诉作者调整了什么。整个事件不必再用 suggest_staging 编排。'}
+    unmet = found.get('unmet') or []
+    note = ('' if found['saw'] and done and not unmet else '对照画面逐句看过' if found['saw'] else '当前模型不能查看图片，按文字与坐标逐句看过' if found.get('blind', True) else '图片没有发送成功，按文字与坐标逐句看过')
+    note += '，提出的调整都没有执行' + ('' if done else '，演出保持原样') if unmet else '' if done else '，没有需要改动的地方'
+    return {'event': event, 'changed': len(done), **({'done': [*done[:SHOWS], *([f'另有 {more} 处。'] if more > 0 else [])]} if done else {}), **({'left': found['left'][:6]} if found['left'] else {}), **({'note': note + '。'} if note else {}), **({'unmet': [*unmet[:4], *([f'另有 {len(unmet) - 4} 处。'] if len(unmet) > 4 else [])]} if unmet else {}),
+            'next': f'用一两句话告诉作者{"调整没有执行的原因" if unmet else "调整了什么"}。整个事件不必再用 suggest_staging 编排。'}
 
 
 def direct_event(h, a):
@@ -221,7 +233,7 @@ def direct_event(h, a):
         with assistant_reader.turn(s, 'directing'):
             asked = [assistant_story.turn(s), event, str(a.get('wish') or '').strip()]
             if s.directed.get('of') != [*asked, now()]:
-                found = assistant_eyes.look(helper, s, author, pid, event, on_stage(helper, pid, asked[2]), goes_on)
+                found = assistant_eyes.look(helper, s, author, pid, event, show=goes_on, **{**on_stage(helper, pid), 'wish': asked[2]})  # said about this very staging: every word of it counts
                 s.directed = {'of': [*asked, now()], 'answer': directed(event, found)}
             return s.directed['answer']
     except assistant_reader.Stopped:

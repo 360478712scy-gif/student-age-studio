@@ -1097,15 +1097,16 @@ def rhythm(frames):
 # ── the sheets ──
 PAGE, GAP, ROWS, PAGES, MOST = 1500, 8, 4, 3, 1_500_000  # pixels, pixels, rows of three pictures or one strip, sheets, bytes for all of them
 ROOM = 1.5         # so much a strip has to tell for the row it takes, by the measure of _tells
-KEY = ('每格为一句对话播放完、动作停下后的画面，按剧情顺序从左到右、从上到下排列。格下为对话编号、说话人与台词。左上角为这一句发生的变化，'
+KEY = ('每格为一句对话播放完、动作停下后的画面，按剧情顺序从左到右、从上到下排列。格下为{}、说话人与台词。左上角为这一句发生的变化，'
        '人物脚下为姓名与表情，黄底表示这一句有变化，“同默认”表示游戏中没有这个表情的画面。说话或被点亮的人较亮，其余较暗。一行四格的为一句对话中动作的经过，左上角为该句开始后的秒数，箭头从原位指向现在的位置，编号与下方文字对应。')
 
 
-def sheets(frames, strips=(), keep=(), wide=PAGE):
+def sheets(frames, strips=(), keep=(), wide=PAGE, named='对话编号'):
     """Contact sheets: {'pages': [bytes of a JPEG], 'lines': [[line, …] of every page], 'left': [line, …] that found no room, 'note': words for whoever looks at them}.
 
     Pictures at rest and film strips in the order of the story, a strip in the place of its line's picture. When there are too many, what changes least gives way, the lines
-    in `keep` last of all. `frames` may be empty: then only the strips are drawn. `wide`: how wide a sheet is in the end; at 1050 the words can still be read."""
+    in `keep` last of all. `frames` may be empty: then only the strips are drawn. `wide`: how wide a sheet is in the end; at 1050 the words can still be read.
+    `named`: what the numbers under the pictures are called."""
     films = {id(s['frame']): s for s in strips}
     cells, left = _chosen([(f, films.get(id(f))) for f in frames] or [(s['frame'], s) for s in strips], set(keep))
     pages = _layout(cells)
@@ -1120,7 +1121,7 @@ def sheets(frames, strips=(), keep=(), wide=PAGE):
             out.append(data.getvalue())
         if sum(map(len, out)) <= MOST:
             break
-    note = KEY + (f'另有 {len(left)} 处变化较小的画面没有画出：对话 {"、".join(map(str, left[:12]))}{" 等" if len(left) > 12 else ""}。' if left else '')
+    note = KEY.format(named) + (f'另有 {len(left)} 处变化较小的画面没有画出：{named} {"、".join(map(str, left[:12]))}{" 等" if len(left) > 12 else ""}。' if left else '')
     shown = [p['picture'] for f, _ in cells for p in f['people'] + f['gone']]
     note += '标有“缺立绘”“缺表情”的人物只是图片还没有读取，不是剧情的问题。' if any(p.lacks and not p.bare for p in shown) else ''
     note += '标有“无立绘”的人物没有设置立绘，灰色轮廓只表示站位，游戏中看不到此人。' if any(p.bare for p in shown) else ''

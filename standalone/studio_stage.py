@@ -521,7 +521,7 @@ def play(author, mod, event_id, picks=None, gender=None):
         return False, f'{say(rows)}：不成立' + (f'（前面已按“{say([why[0]])}”{"" if why[1] else "不"}成立播放）' if why else '')
     import scoring
     music = author._starts(pid, doc, chain, scoring.graph(doc['talks'], doc['options'], chain))
-    while at and len(shown) < 400:
+    while at and len(shown) < max(400, 2 * len(chain)):
         talk = doc['talks'].get(str(at))
         if not talk:
             notes.append(f'对话 {at} 不存在，剧情在此中断。')
@@ -665,16 +665,17 @@ def rehearsal(author, mod, event_id, picks=None, gender=None):
                 answer['lines'][f['n'] - 1]['places'] = now
             last = now
         lines = list(dict.fromkeys(line['id'] for line in answer['lines']))
-        found = [f'{lines[n - 1]}：{text}' for n, text in assistant_eyes.doubts(assistant_eyes.Show(author, pid, doc, event, like=SimpleNamespace(ways=[way], lines=lines)))] if own else []
+        number = lambda text: re.sub(r'第 (\d+) 句', lambda m: f'对话 {lines[int(m[1]) - 1]} ' if 0 < int(m[1]) <= len(lines) else m[0], text)  # who reads this has never been given the small numbers
+        found = [f'{lines[n - 1]}：{number(text)}' for n, text in assistant_eyes.doubts(assistant_eyes.Show(author, pid, doc, event, like=SimpleNamespace(ways=[way], lines=lines)))] if own else []
     except Exception as error:  # an odd picture or a damaged record of the mod takes nothing away from what was asked for
         wording.keep(error, 'AI 工具：试播的位置')
         found = []
     return {**answer, **({'doubts': found, 'doubtsNote': '按文字与坐标找出，不一定成立，对照上下文判断。演出不合适时用 suggest_staging 的 orders 改，写法见专题“演出”。'} if found else {})}
 
 
-def storyboard(author, mod, event_id, rules=lambda: True):
+def storyboard(author, mod, event_id, rules=lambda: True, gender=None, boards=None):
     """The same for whoever can see and is to direct, every line once whatever way leads there: {'text', 'pages': sheets as JPEG}. `rules`() is asked whether it has yet to be told
-    how one directs and which orders there are."""
+    how one directs and which orders there are. `boards` keeps which lines the numbers mean, see studio_craft.directed."""
     import assistant_eyes
     import mod_advice
     project, doc = author._load(mod)
@@ -682,10 +683,12 @@ def storyboard(author, mod, event_id, rules=lambda: True):
     own = str(event) in doc['events'] and author._own(doc, 'events', event)
     if own and not author._chain(doc, event):
         raise AgentError('这个事件还没有对话。')
-    board = assistant_eyes.board(author, pid, event)
+    board = assistant_eyes.board(author, pid, event, gender=gender)
     if not own:
         return {'text': '这是原版的剧情，供参照演出，不能修改。\n\n' + board['text'], 'pages': board['pages']}
-    lines, runs = assistant_eyes.Show(author, pid, doc, event).lines, []
+    lines, runs = list(board['read']), []
+    if boards is not None:
+        boards[pid, event] = board['read']
     for n, line in enumerate(lines, 1):
         runs += [] if runs and line - n == runs[-1][0] - runs[-1][1] else [(line, n)]
     last = [n - 1 for _, n in runs[1:]] + [len(lines)]

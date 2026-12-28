@@ -362,7 +362,7 @@ class Handler:
         self.held['sees'] = True
         self.looked(mod, event)
         self.handed(['演出 要点'])
-        return shown(studio_stage.storyboard(s, mod, event, lambda: self.told is None or '演出' not in self.told and bool(self.fresh(['导演']))))  # the whole topic holds the rules as well
+        return shown(studio_stage.storyboard(s, mod, event, lambda: self.told is None or '演出' not in self.told and bool(self.fresh(['导演'])), gender, self.held.setdefault('boards', {})))  # the whole topic holds the rules as well
 
     def staged(self, mod, a):
         """suggest_staging: by the habits of the original, or by the orders of whoever has seen the storyboard. Pictures go only to a model that has asked for some before: others may not be able to take them."""
@@ -372,7 +372,7 @@ class Handler:
         if beside := [k for k in ('draft', 'feelings', 'replace') if a.get(k)]:
             import studio_agent
             raise studio_agent.AgentError(f'没有写入。orders 单独提交，不与 {"、".join(beside)} 写在一起。')
-        done = studio_craft.directed(self.get_studio(), mod, a.get('event'), a['orders'], a.get('apply'), bool(self.held.get('sees')))
+        done = studio_craft.directed(self.get_studio(), mod, a.get('event'), a['orders'], a.get('apply'), bool(self.held.get('sees')), self.held.setdefault('boards', {}))
         self.looked(mod, a['event'])
         return shown(done)
 
