@@ -35,6 +35,33 @@ class Packaging(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
 
+    def test_the_page_of_a_version_lists_the_clients_that_are_there(self):
+        """Windows comes first and does not wait: the Mac client joins the page later, and until then the page says that it is still to come."""
+        clients, there, said = load(ROOT / 'tools/publish_client.py'), [], []
+        version = clients.APP_VERSION
+
+        def gh(*words, needed=True):
+            said.append(words[1])
+            if words[1] == 'view' and not needed:
+                return bool(there)
+            if words[1] == 'upload':
+                there.extend(Path(w).name for w in words[3:] if str(w).endswith('.zip'))
+            if words[1] == 'edit':
+                pages.append(Path(words[words.index('--notes-file') + 1]).read_text(encoding='utf-8'))
+            return json.dumps({'assets': [{'name': n} for n in there]})
+        pages, files = [], [f'release/StudentAgeStudio-Windows-x64-{version}.zip', f'release/StudentAgeStudio-Mac-arm64-{version}.zip']
+        with mock.patch.object(clients, 'gh', gh), mock.patch.dict(os.environ, TAG='v' + version, GITHUB_SHA='0' * 40, GITHUB_REPOSITORY='somebody/something'):
+            for name in files:
+                with mock.patch.object(sys, 'argv', ['publish_client.py', name]), mock.patch('builtins.print'):
+                    clients.main()
+        self.assertEqual(said, ['view', 'create', 'upload', 'view', 'edit', 'view', 'upload', 'view', 'edit'])
+        link = [f'(https://github.com/somebody/something/releases/download/v{version}/{Path(n).name})' for n in files]
+        self.assertEqual([[k in p for k in link] for p in pages], [[True, False], [True, True]])
+        self.assertEqual(['随后上传' in p for p in pages], [True, False])
+        self.assertEqual(clients.page(version, 'v' + version, 'a/b', [Path(files[0]).name], ['windows']).count('Mac Apple Silicon'), 0)
+        self.assertEqual(re.findall(r'(?m)^## (.*)', pages[1]), ['下载客户端', '本版更新', '应用内更新'])
+        self.assertFalse(re.findall(r'(?m)^# ', pages[1]))
+
     def test_a_kind_of_file_travels_with_every_client_and_every_update_or_with_none(self):
         listed = {'package.py': (ROOT / 'desktop/package.py').read_text(encoding='utf-8'), 'build.ps1': (ROOT / 'desktop/windows/build.ps1').read_text(encoding='utf-8-sig')}
         for name, text in listed.items():
