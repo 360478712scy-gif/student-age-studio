@@ -1728,7 +1728,7 @@ function playCurrentLine(){
 const castTime=scene=>StudentAgeScene.castLength(scene);
 /* 换场：一开始对话框就收起；遮严时换成只有场景的画面，揭开后人物和对话才出来 */
 function coverScene(kind,scene,done,rate=1){
- const root=largeScene.container,later=kind==='later',path=later?null:StudentAgeScene.backgroundPath(S.doc,{background:scene.background,roles:scene.roles});if(!later)root.classList.add('scene-bare');
+ const root=largeScene.container,later=kind==='later',path=later?null:StudentAgeScene.backgroundPath(S.doc,{background:scene.background,roles:scene.roles,grade:scene.grade});if(!later)root.classList.add('scene-bare');
  const bare=()=>{stageAudio?.place(scene.background);largeScene.draw(S.doc,{...scene,roles:clone(scene.motionStarts||{}),motions:[],cg:null,nativeComic:null,paperId:0,cleared:scene.cleared,screen:{...scene.screen,command:[]}},{edit:false});};
  const cover=StudentAgeScreenEffects.cover(largeScene,kind,path?assetUrl(path):null,later?null:bare,()=>{root.classList.remove('scene-bare');done();},{rate});
  return {cancel(){cover.cancel();root.classList.remove('scene-bare');}};
@@ -1831,7 +1831,7 @@ function warmAhead(scene){
  const seen=new Set(),queue=[scene.talkId],keep=[],want=path=>{if(path)keep.push(assetUrl(path));};let left=6;
  while(queue.length&&left>0){
   const row=S.doc.talks[queue.shift()];if(!row||seen.has(row.id))continue;seen.add(row.id);left--;
-  const fx=row.screenEffect||[],code=Number(fx[0]),bg=id=>want(S.doc.backgrounds?.[id]&&StudentAgeScene.backgroundPath(S.doc,{background:Number(id),roles:scene.roles}));if(Number(row.bg)>0)bg(row.bg);if(code===4007||code===4018)bg(fx[1]);
+  const fx=row.screenEffect||[],code=Number(fx[0]),bg=id=>want(S.doc.backgrounds?.[id]&&StudentAgeScene.backgroundPath(S.doc,{background:Number(id),roles:scene.roles,grade:scene.grade}));if(Number(row.bg)>0)bg(row.bg);if(code===4007||code===4018)bg(fx[1]);
   if(code===4015||code===4019||code===4016){const cg=S.doc.cgs?.[fx[1]],url=cg?.urls?.[protagonistGender()===2&&cg.urls.length>1?1:0];if(code!==4016)want(url);else if(url)for(let i=1;i<=(cg.comic?.[Number(fx[2])-1]||0);i++)want(`comic/${url}/${fx[2]}-${i}`);}
   for(const id of [...ids(row.nextTalk),...ids(row.nextTalk2),...ids(row.option).flatMap(o=>[...ids(S.doc.options?.[o]?.talkId),...ids(S.doc.options?.[o]?.talkId2)])])if(id>0&&Remote.ready(S.doc.talks,id))queue.push(id);
  }

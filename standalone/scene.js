@@ -161,7 +161,7 @@ const POST={1:-800,3:0,2:800},MOVES=new Set([1001,1002,1003,2001,2002,3001,3002,
 const together=names=>names.length<2?names[0]||'':names.slice(0,-1).join('、')+'和'+names.at(-1);
 function apply(doc,prior,talk,grade=1,recordTrace=true) {
   if(globalThis.StudentAgeRemoteTalks?.nodeInfo(talk))talk=StudentAgeRemoteTalks.sceneRecord(talk);
-  const state=copy({...prior,trace:[]}),half=(state.reference?.[0]||2560)/2;state.motions=[];state.positionTracks={};state.acts={};state.boxShakes=[];state.warnings=[];state.paperId=0;state.talkId=talk.id;state.trace=recordTrace?[...prior.trace,talk.id]:[];
+  const state=copy({...prior,trace:[]}),half=(state.reference?.[0]||2560)/2;state.motions=[];state.positionTracks={};state.acts={};state.boxShakes=[];state.warnings=[];state.paperId=0;state.talkId=talk.id;state.grade=grade;state.trace=recordTrace?[...prior.trace,talk.id]:[];
   // NewTalkView retains roleCloths independently of the visible cast.
   state.roleCloths??={};state.cells??=[];state.spare??=[];state.seats??={};state.cast??=[];state.order??=[];
   const drop=id=>{const at=state.cells.indexOf(id);if(at>=0){state.cells[at]=null;state.spare.push(at);}state.cast=state.cast.filter(v=>v!==id);state.order=state.order.filter(v=>v!==id);delete state.roles[id];};
@@ -178,7 +178,7 @@ function apply(doc,prior,talk,grade=1,recordTrace=true) {
   // actors across a black transition. CG/comic mode bypasses this clear.
   const bg=Number(talk.bg)||0,changesScene=bg===-1||bg===-2||(bg!==prior.background&&!!doc.backgrounds?.[bg]),covered=!!(prior.cg||prior.nativeComic);
   // 第一次出现背景、黑场、换成同一张图时用黑幕，其余用圆点或菱形
-  state.transition=!covered&&changesScene?{kind:!prior.background||bg<=0||backgroundPath(doc,{background:bg,roles:prior.roles})===backgroundPath(doc,prior)?'wipe':'mosaic',from:prior.background,...(prior.talkId==null?{opening:true}:{})}:null;
+  state.transition=!covered&&changesScene?{kind:!prior.background||bg<=0||backgroundPath(doc,{background:bg,roles:prior.roles,grade})===backgroundPath(doc,prior)?'wipe':'mosaic',from:prior.background,...(prior.talkId==null?{opening:true}:{})}:null;
   state.screen=window.StudentAgeScreenEffects?.state(prior.screen,talk,bg>0&&bg!==prior.background&&!!doc.backgrounds?.[bg]);state.cleared=changesScene&&bg!==-2&&!covered;
   if(state.cleared){Object.assign(state,{roles:{},motionStarts:{},cells:[],spare:[],seats:{},cast:[],order:[],talkingAxis:2});}
   // 通话中换了背景：另一半画面收起，通话还没有结束，之后登场的人都不显示，直到挂断
@@ -439,7 +439,8 @@ function portraitCandidates(doc,role) {
 }
 function backgroundPath(doc,state) {
   const bg=doc.backgrounds?.[state.background];if(!bg)return null;
-  const grade=Object.values(state.roles).find(r=>r.visible)?.grade??1;
+  // 台上没有人时按这一段剧情的学段
+  const grade=Object.values(state.roles).find(r=>r.visible)?.grade??state.grade??1;
   return grade>0&&bg.gaozhongUrl&&doc.backgrounds[bg.gaozhongUrl]?.url||bg.url;
 }
 

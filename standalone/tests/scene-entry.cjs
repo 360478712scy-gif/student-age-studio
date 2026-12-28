@@ -26,6 +26,13 @@ test('换场景后说话人自动再登场：站位改当前这一幕，预览�
   assert.equal(visible(doc,[1,2],3).x,800);
   assert.equal(visible(doc,[1],3).x,-800,'上一幕不能被连带改动');
 });
+test('台上没有人时，背景按剧情的学段：小学不显示高中的画面',()=>{
+  const doc=make();doc.backgrounds[1].gaozhongUrl=2;
+  doc.talks[1]={id:1,bg:1,roleIds:[],roles:[],nextTalk:[2]};
+  doc.talks[2]={id:2,bg:0,roleIds:[3],roles:[[3,1002,1,1,0]],nextTalk:[]};
+  const at=(last,grade)=>{const trace=[1,2].slice(0,last);return Scene.backgroundPath(doc,Scene.reconstruct(doc,last,{trace,roots:[1],grade,reference:[2560,1440]}));};
+  assert.deepEqual([at(1,0),at(2,0),at(1,1),at(2,1)],['bg/class','bg/class','bg/park','bg/park']);
+});
 for(const [name,last] of [['第三句',3],['第四句',4]]){
   test('换场景后隔句再登场，停在'+name+'编辑：站位改再登场那一句',()=>{
     const doc=make();
