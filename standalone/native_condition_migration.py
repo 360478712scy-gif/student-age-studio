@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import struct
 import threading
+import wording
 
 VERSION = 1
 _SIGN = 0x80000000
@@ -454,6 +455,15 @@ def _save_marker(project, marker, api):
         _MARKERS[str(project.path.resolve())] = marker
 
 
+def _called(store, issue, names):
+    """The field of an unresolved condition as the pages call it."""
+    try:
+        label = next(f.get('label') for f in store.table_schema(issue['file'][:-5])['fields'] if f.get('name') == issue['field'])
+    except Exception:
+        label = None
+    return label if wording.HAN.search(str(label or '')) else names.get(issue['field'], '条件')
+
+
 def repair(store, project_id, api, fields_map=None):
     """Repair before opening a project, never while loading/saving an active draft.
 
@@ -490,7 +500,8 @@ def repair(store, project_id, api, fields_map=None):
             except (ValueError, UnicodeError, IndexError, TypeError, OverflowError) as error:
                 revised = None
                 entry = {'fingerprint': stamp, 'fields': fields, 'includeSocial': include_social, 'converted': 0,
-                         'unresolved': [], 'unresolvedCount': 0, 'error': str(error)[:120]}
+                         'unresolved': [], 'unresolvedCount': 0, 'error': wording.why(error, '内容格式有误')[:120]}
+                wording.keep(error, '检查旧版条件：' + name)
             if revised is not None:
                 changes['Cfgs/zh-cn/' + name] = revised
                 converted += entry['converted']
@@ -498,7 +509,7 @@ def repair(store, project_id, api, fields_map=None):
         unresolved_count += entry.get('unresolvedCount', 0)
         unresolved.extend(dict(issue, file=name) for issue in entry.get('unresolved', [])[:max(0, _SAMPLE_LIMIT - len(unresolved))])
         if entry.get('error'):
-            warnings.append(name + ' 的自动条件修复未执行，原文件已保留：' + entry['error'])
+            warnings.append(name + ' 的自动条件修复未执行，原文件已保留：' + wording.words(entry['error'], '内容格式有误').rstrip('。') + '。')  # an entry of an earlier version holds the original
     backup = None
     with store.lock:
         for name, stamp in scanned.items():
@@ -523,7 +534,7 @@ def repair(store, project_id, api, fields_map=None):
     if converted:
         warnings.append('已自动将 ' + str(converted) + ' 条旧数值扩展条件转换为原版条件，原文件已备份。')
     if unresolved_count:
-        positions = '、'.join(issue['file'] + ' #' + issue['recordId'] + ' ' + issue['field'] for issue in unresolved[:5])
+        positions = '、'.join(issue['file'] + ' #' + issue['recordId'] + ' ' + _called(store, issue, FIELDS) for issue in unresolved[:5])
         warnings.append('有 ' + str(unresolved_count) + ' 条旧条件无法在原版中等价表达，已保留原文；请手动改为原版支持的条件。'
                         + ('位置：' + positions + ('等。' if unresolved_count > 5 else '。') if positions else ''))
     return {'warnings': warnings, 'converted': converted, 'unresolved': unresolved,

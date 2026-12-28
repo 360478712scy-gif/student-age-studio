@@ -15,6 +15,8 @@ import shutil
 import sys
 from pathlib import Path
 
+import gameplay_features
+
 PERSON_TABLES = {'PersonCfg': '人物', 'PersonGrowCfg': '人物成长', 'KZoneProfileCfg': '企鹅个人档', 'ModFaceCfg': '人物表情',
                  'BirthdayPaintGuessCfg': '生日画作'}
 TABLE_LABELS = {'EvtCfg': '事件', 'TalkCfg': '对话', 'OptionCfg': '选项', 'BgCfg': '场景', 'CGCfg': 'CG', 'ActionCfg': '行动',
@@ -30,7 +32,7 @@ def _api(store):
 
 
 def _label(table):
-    return PERSON_TABLES.get(table) or TABLE_LABELS.get(table) or table
+    return PERSON_TABLES.get(table) or TABLE_LABELS.get(table) or gameplay_features.PACKED.get(table, {}).get('label') or table + '.json'
 
 
 def _row_name(table, row):
@@ -76,10 +78,10 @@ def _tables(store, project):
         try:
             rows = api.read_json(path, {})
             if not isinstance(rows, dict):
-                raise api.ApiError(table + ' 不是以编号为键的配置表')
+                raise api.ApiError(f'“{_label(table)}”不是以编号为键的配置表')
             result[table] = {str(k): v for k, v in rows.items()}
         except api.ApiError as error:
-            problems.append(f'{project.name}：{table} 无法读取（{error.message}），合并时会跳过这张表。')
+            problems.append(f'{project.name}：“{_label(table)}”无法读取（{error.message.rstrip("。")}），合并时会跳过这张表。')
     return result, problems
 
 

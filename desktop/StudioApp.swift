@@ -23,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     var iconRoot: URL?
     var microphone: MicrophoneBridge?
     var terminationReply: (Bool) -> Void = { NSApp.reply(toApplicationShouldTerminate: $0) }
+    let userData = ProcessInfo.processInfo.environment["STUDIO_USER_DATA_ROOT"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
+        ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("StudentAgeStudio")
+    var logFolder: URL { ProcessInfo.processInfo.environment["STUDIO_ERROR_LOG_ROOT"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? userData.appendingPathComponent("ErrorLogs") }
+    var serviceOutput: URL { readyFile.appendingPathExtension("log") }    // 编辑服务启动期间的报错，只用来写错误日志
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         let menu = NSMenu(); let appItem = NSMenuItem(); menu.addItem(appItem)
@@ -38,8 +42,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let version = Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "2.0.0"
         window.title = "拾光工坊 2.0 · 学生时代模组编辑器 · \(version)"; window.minSize = NSSize(width: 1000,height: 680); if let screen = NSScreen.main { window.setFrame(screen.visibleFrame, display: false) }; window.delegate = self
         // 固定了日间或夜间时按设置来，否则跟随系统；网页打开后由网页告知当前主题
-        let userData = ProcessInfo.processInfo.environment["STUDIO_USER_DATA_ROOT"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("StudentAgeStudio")
         let settings = userData.appendingPathComponent("display-settings.json")
         let saved = ((try? Data(contentsOf: settings)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String:Any])?["theme"] as? String
         let systemIsLight = NSApp.effectiveAppearance.bestMatch(from: [.aqua,.darkAqua]) == .aqua
@@ -86,14 +88,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             let program = resource.appendingPathComponent("standalone/update_bootstrap.py")
             let bundledPython = Bundle.main.resourceURL!.appendingPathComponent("python/bin/python3").path
             let executable = ProcessInfo.processInfo.environment["STUDIO_PYTHON"] ?? (FileManager.default.fileExists(atPath: bundledPython) ? bundledPython : "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3")
-            guard FileManager.default.fileExists(atPath: executable) else { throw NSError(domain:"Studio",code:1,userInfo:[NSLocalizedDescriptionKey:"应用运行环境不完整，请重新解压完整的 Mac 版应用。"])}
+            guard FileManager.default.fileExists(atPath: executable) else { return fail("应用运行环境不完整，请重新解压完整的 Mac 版应用。") }
+            if readyFile != nil { try? FileManager.default.removeItem(at: serviceOutput) }
             readyFile = FileManager.default.temporaryDirectory.appendingPathComponent("student-age-studio-\(UUID().uuidString).json")
             let p = Process(); p.executableURL = URL(fileURLWithPath: executable)
             p.arguments = ["-B","-u",program.path,"--port",String(port),"--ready-file",readyFile.path]
             var environment = ProcessInfo.processInfo.environment
             environment.removeValue(forKey: "PYTHONHOME"); environment.removeValue(forKey: "PYTHONPATH")
             environment["PYTHONNOUSERSITE"] = "1"; environment["PYTHONDONTWRITEBYTECODE"] = "1"
-            environment["STUDIO_UPDATE_MANAGED"] = sourceRoot == nil ? "1" : "0"
+            environment["STUDIO_UPDATE_MANAGED"] = sourceRoot == nil ? "1" : "0"; environment["STUDIO_ERROR_LOG_ROOT"] = logFolder.path
             // 语音输入：本机识别由旁边的小程序完成，麦克风只由界面使用
             let ear = Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("StudioEar").path
             if environment["STUDIO_EAR"] == nil && FileManager.default.isExecutableFile(atPath: ear) { environment["STUDIO_EAR"] = ear }
@@ -103,10 +106,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
                 DispatchQueue.main.async { self?.serverLeft(child, resourceRoot: resourceRoot, sourceRoot: sourceRoot) }
             }
             p.environment = environment; p.currentDirectoryURL = resource
-            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            FileManager.default.createFile(atPath: serviceOutput.path, contents: nil)
+            p.standardOutput = FileHandle.nullDevice; p.standardError = (try? FileHandle(forWritingTo: serviceOutput)) ?? FileHandle.nullDevice
             try p.run(); server = p
             readyTimer = Timer.scheduledTimer(withTimeInterval: 0.15,repeats: true) { [weak self] _ in self?.checkReady() }
-        } catch { fail(error.localizedDescription) }
+        } catch { serviceFailed(error) }
     }
     /// 窗口还开着而服务已经结束。退出码 42 表示换到了新版本，需要重新载入界面；其余为意外退出，用原来的端口和令牌重新启动，界面接着使用
     func serverLeft(_ child: Process, resourceRoot: URL, sourceRoot: String?) {
@@ -127,12 +131,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     func checkReady() {
         attempts += 1
         if let bytes = try? Data(contentsOf: readyFile), let json = try? JSONSerialization.jsonObject(with: bytes) as? [String:Any], let text = json["url"] as? String, let url = URL(string:text) {
-            readyTimer?.invalidate(); try? FileManager.default.removeItem(at:readyFile)
+            readyTimer?.invalidate(); for file in [readyFile!, serviceOutput] { try? FileManager.default.removeItem(at:file) }
             if url == page { return }                                    // 地址与令牌都没有变，界面接着使用
             page = url; allowedOrigin = "\(url.scheme!)://\(url.host!):\(url.port!)"; web.load(URLRequest(url:url))
             // 在线更新与版本回退之后，标题显示实际运行的版本
             if let running = json["version"] as? String, ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"] == nil { window.title = (running.hasPrefix("1.") ? "拾光工坊 · " : "拾光工坊 2.0 · ") + "学生时代模组编辑器 · \(running)" }
-        } else if page == nil && (attempts > 800 || server?.isRunning == false) { readyTimer?.invalidate(); fail("编辑服务未能启动。" + (ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"] == nil ? "再次打开仍失败时，请重新解压完整的 Mac 版应用包。" : "可从项目目录运行 standalone/server.py 查看原因。")) }
+        } else if page == nil && (attempts > 800 || server?.isRunning == false) { serviceFailed() }
+    }
+    /// 编辑服务没有启动：说明原因与错误日志的位置。系统的报错与服务停止前的输出写进日志，不显示
+    func serviceFailed(_ error: Error? = nil) {
+        readyTimer?.invalidate()
+        let late = error == nil && server?.isRunning == true, output = (try? Data(contentsOf: serviceOutput)).map { String(decoding: $0.suffix(20000), as: UTF8.self) } ?? ""
+        let number = output.components(separatedBy: "[Errno ").dropFirst().last.flatMap { Int32($0.prefix { $0.isNumber }) }
+        let reason = late ? "等待时间过长" : error.flatMap(Self.why) ?? number.flatMap { Self.causes[$0] } ?? (output.range(of: "ModuleNotFoundError|ImportError|Library not loaded", options: .regularExpression) == nil ? nil : "应用文件不完整")
+        let ended = late ? "进程仍在运行，没有回应" : "进程已退出，" + (server?.terminationReason == .uncaughtSignal ? "信号" : "代码") + " \(server?.terminationStatus ?? 0)"
+        let log = record(error.map { "\($0)" } ?? output + "\n" + ended, "启动编辑服务")
+        fail("编辑服务未能启动" + (reason.map { "：" + $0 } ?? "") + "。" + (ProcessInfo.processInfo.environment["STUDIO_SOURCE_ROOT"] == nil ? "再次打开仍失败时，请重新解压完整的 Mac 版应用包。" : "可从项目目录运行 standalone/server.py 查看原因。") + (log.map { "\n错误日志：" + $0 } ?? ""))
+    }
+    /// 系统的报错只取编号，换成中文原因，写法同 standalone/wording.py。系统自己的说明随语言变化，还会带出内部名称，不直接显示
+    static let causes: [Int32:String] = [EPERM:"没有访问权限", EACCES:"没有访问权限", ENOENT:"文件或文件夹不存在", ENOTDIR:"文件或文件夹不存在", ENOSPC:"磁盘空间不足", EDQUOT:"磁盘空间不足", EROFS:"磁盘为只读", EIO:"磁盘读写出错", EMFILE:"打开的文件过多", ENFILE:"打开的文件过多", ENOMEM:"内存不足", ENOEXEC:"程序无法在此系统上运行", EBADARCH:"程序无法在此系统上运行", EADDRINUSE:"端口已被占用"]
+    static func why(_ error: Error) -> String? {
+        var e = error as NSError; while let inner = e.userInfo[NSUnderlyingErrorKey] as? NSError { e = inner }
+        let cocoa: [CocoaError.Code:Int32] = [.fileNoSuchFile:ENOENT, .fileReadNoSuchFile:ENOENT, .fileReadNoPermission:EACCES, .fileWriteNoPermission:EACCES, .fileWriteOutOfSpace:ENOSPC, .fileWriteVolumeReadOnly:EROFS]
+        return e.domain == NSPOSIXErrorDomain ? causes[Int32(e.code)] : e.domain == NSCocoaErrorDomain ? cocoa[CocoaError.Code(rawValue: e.code)].flatMap { causes[$0] } : nil
+    }
+    /// 原文写进错误日志，返回文件位置。文件夹、文件名与格式同 standalone/error_logs.py，设置页、自动清理与 AI 助手都能认出
+    @discardableResult func record(_ original: String, _ operation: String) -> String? {
+        let clock = DateFormatter(); clock.locale = Locale(identifier: "en_US_POSIX"); clock.timeZone = TimeZone(identifier: "UTC"); clock.dateFormat = "yyyyMMdd'T'HHmmssSSSSSS'Z'"
+        let file = logFolder.appendingPathComponent("error-\(clock.string(from: Date()))-\(UUID().uuidString.lowercased().suffix(12)).log")
+        let head = "拾光工坊 2.0 · 学生时代模组编辑器 · 错误日志\n软件版本：\(Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "源码")\n系统：macOS \(ProcessInfo.processInfo.operatingSystemVersionString)\n操作：\(operation)\n\n错误详情 / 堆栈：\n"
+        let text = head + (page?.fragment.map { original.replacingOccurrences(of: $0, with: "[已隐藏]") } ?? original)
+        do { try FileManager.default.createDirectory(at: logFolder, withIntermediateDirectories: true); try text.write(to: file, atomically: true, encoding: .utf8); return file.path } catch { return nil }
     }
     func fail(_ text:String) {
         let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
@@ -161,10 +190,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
           const id = '\(requestID)';
           const reply = (allowed, error) => window.webkit.messageHandlers.studioCloseDecision.postMessage({id, allowed: allowed === true, error: error || ''});
           if (typeof window.STUDIO_REQUEST_CLOSE !== 'function') { reply(true); return; }
-          Promise.resolve().then(() => window.STUDIO_REQUEST_CLOSE()).then(value => reply(value), error => reply(false, String(error)));
+          Promise.resolve().then(() => window.STUDIO_REQUEST_CLOSE()).then(value => reply(value), error => reply(false, window.STUDIO_TELL?.(error) || error?.message || String(error)));
         })();
         """) { [weak self] _,error in
-            if let error=error { self?.finishClose(requestID, allowed:false, error:error.localizedDescription) }
+            if let error=error { self?.record("\(error)", "关闭窗口"); self?.finishClose(requestID, allowed:false, error:"页面暂时无法响应。") }
         }
         return .terminateLater
     }
@@ -212,12 +241,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     }
     func showCloseError(_ message:String) {
         dismissCloseError()
+        var message=message
+        if message.range(of:"\\p{Han}",options:.regularExpression) == nil { record(message,"关闭窗口");message="关闭前的保存未能完成，修改内容仍然保留。" }   // 1.x 的界面交来的可能是原文
         guard let data=try? JSONSerialization.data(withJSONObject:[message]), let json=String(data:data,encoding:.utf8) else { return }
         web.evaluateJavaScript("window.STUDIO_NOTIFY?.((" + json + ")[0],true)",completionHandler:nil)
     }
 
     @objc func dismissCloseError() { closeErrorBanner?.removeFromSuperview();closeErrorBanner=nil }
-    func applicationWillTerminate(_ notification:Notification) { microphone?.stop();readyTimer?.invalidate();stopServer();if let file=readyFile{try? FileManager.default.removeItem(at:file)} }
+    func applicationWillTerminate(_ notification:Notification) { microphone?.stop();readyTimer?.invalidate();stopServer();if let file=readyFile{for left in [file,serviceOutput]{try? FileManager.default.removeItem(at:left)}} }
     /// 先请服务自行收尾，由它结束启动过的 AI 工具与 ComfyUI；几秒内没有退出时强制结束，最后清理仍在读取素材的子进程
     func stopServer() {
         guard let server = server, server.isRunning else { return }

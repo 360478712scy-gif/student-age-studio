@@ -2,6 +2,9 @@
 from plain import clone
 import math
 import re
+import wording
+
+LEDGERS = {'nativeSnapshot': '原版', 'upAudio': 'UP '}  # who a record of exported sounds belongs to
 
 
 def issues(data, audios, talks, valid_id):
@@ -23,7 +26,7 @@ def issues(data, audios, talks, valid_id):
             if not valid_id(ident) or str(ident) not in audios:
                 note('声音设置引用了不存在的音频，请重新选择。')
             elif kind is not None and (2 if audios[str(ident)].get('type') == 2 else 1) != kind:
-                note('请选择音乐类型的 BGM。' if kind == 1 else '请选择音效类型的声音。')
+                note('请选择音乐类型的声音。' if kind == 1 else '请选择音效类型的声音。')
         if 'loop' in cue and not isinstance(cue['loop'], bool): note('声音循环方式无效。')
         volume = cue.get('volume', 1)
         if type(volume) not in (int, float) or not math.isfinite(volume) or not 0 <= volume <= 1:
@@ -56,7 +59,7 @@ def issues(data, audios, talks, valid_id):
         if occupied.intersection(safe): note('同一句不能属于两个背景音乐范围，请先替换原范围。')
         occupied.update(safe)
     for field in ('nativeSnapshot', 'upAudio'):
-        if field in data and not isinstance(data[field], dict): note(field + ' 音频归属记录格式无效。')
+        if field in data and not isinstance(data[field], dict): note(LEDGERS[field] + '音频归属记录格式无效。')
     tracked = data.get('upAudio', {})
     if isinstance(tracked, dict):
         for field in ('effects', 'aliases'):
@@ -85,7 +88,7 @@ def save(store, project, data, previous, maps, original_talks, api):
         invalid = not isinstance(ledger, dict) or (field == 'upAudio' and any(not isinstance(ledger.get(k, {}), dict) for k in ('effects', 'aliases')))
         if invalid:
             compile_previous[field] = {}
-            ledger_notes.append('既有 ' + field + ' 音频归属记录未完成，已保留原有指令并建立新的归属记录。')
+            ledger_notes.append('既有的' + LEDGERS[field] + '音频归属记录未完成，已保留原有指令并建立新的归属记录。')
     probe = dict(draft) if isinstance(draft, dict) else draft
     if isinstance(probe, dict):
         for field in ('nativeSnapshot', 'upAudio'):
@@ -126,6 +129,7 @@ def save(store, project, data, previous, maps, original_talks, api):
     except (ValueError, TypeError, KeyError, IndexError, AttributeError) as error:
         # API/I/O/JSON-read exceptions deliberately propagate. Only in-memory
         # incomplete configuration rolls back its generated fields.
+        wording.keep(error, '写入音乐与音效')
         for key, row in talks.items():
             saved = before[key]
             if {f: row[f] for f in ('audio', 'effect') if f in row} != saved:
@@ -133,7 +137,7 @@ def save(store, project, data, previous, maps, original_talks, api):
                 for field in ('audio', 'effect'):
                     if field in saved: row[field] = clone(saved[field])
                     else: row.pop(field, None)
-        return {relative: api.json_bytes(draft)}, set(), ['声音草稿已保存，沿用原有游戏音频和 UP 配置：' + str(error)]
+        return {relative: api.json_bytes(draft)}, set(), ['声音草稿已保存，沿用原有游戏音频和 UP 配置：' + wording.why(error, '部分设置尚未完成') + '。']
     changes, touched = {}, set()
     if local_audios != old_local_audios:
         maps['AudioCfg.json'] = local_audios; touched.add('AudioCfg.json')

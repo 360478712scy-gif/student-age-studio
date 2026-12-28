@@ -20,7 +20,7 @@ function change(value){
 let pending=Promise.resolve();
 window.STUDIO_SET_THEME=value=>{
  apply(value); // 先换再存，不等磁盘
- const task=pending.then(async()=>{const r=await fetch('/api/display-settings',{method:'POST',headers:{'X-Studio-Token':window.STUDIO_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({theme:value})});const v=await r.json();if(!r.ok)throw Error(v.error||'外观保存失败');});
+ const task=pending.then(async()=>{const r=await fetch('/api/display-settings',{method:'POST',headers:{'X-Studio-Token':window.STUDIO_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({theme:value})});const v=await window.STUDIO_ANSWER(r);if(!r.ok)throw Error(v.error||'外观保存失败');});
  pending=task.catch(()=>{});return task;
 };
 addEventListener('pywebviewready',()=>native(window.STUDIO_THEME,document.documentElement.dataset.theme));

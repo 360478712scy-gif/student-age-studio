@@ -191,7 +191,7 @@ async function bulk(P, files) {
   });
   async function run() {
     if (!rows.length || rows.some(r => !ready(r))) return false; const s = P.s; let bad = 0;
-    w.body.inert = true; try { for (const [n, r] of rows.entries()) { if (r.url) continue; w.say(`正在导入 ${n + 1} / ${rows.length}`); try { r.url = await D.sendImage(s, r.file); r.error = ''; } catch (error) { r.error = error instanceof TypeError ? '本地服务未响应' : error.message; bad++; } } } finally { w.body.inert = false; }
+    w.body.inert = true; try { for (const [n, r] of rows.entries()) { if (r.url) continue; w.say(`正在导入 ${n + 1} / ${rows.length}`); try { r.url = await D.sendImage(s, r.file); r.error = ''; } catch (error) { r.error = window.STUDIO_TELL(error); bad++; } } } finally { w.body.inert = false; }
     if (bad) { draw(); w.say(`${bad} 张图片导入失败，可再次导入或移除。`, true); return false; } if (!w.d.isConnected) return; if (!P.s.get('PersonCfg', id)) throw Error('该人物已不存在。');
     const used = new Set(rows.map(slotOf)); putImages(P, id, '批量导入图片', rows.map(r => ({ slot: slotOf(r), grade: gradeOf(r), face: r.face, url: r.url, name: fresh.face.has(r.face) ? names.get(r.face) : '' })), () => { for (const k of fresh.slot) if (used.has(k)) { outfitRow(P.s, id); P.s.set('PersonOutfitCfg', id, 'slots.' + k, { name: slots.get(k) }); } });
     const at = view(P), lead = rows[0]; if (P.id === id) { if (!rows.some(r => slotOf(r) === at.slot && gradeOf(r) === at.grade)) Object.assign(at, { slot: slotOf(lead), grade: gradeOf(lead), face: lead.face }); P.paint(); } D.toast(`已导入 ${rows.length} 张图片。`); return true;

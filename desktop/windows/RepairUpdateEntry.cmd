@@ -1,11 +1,6 @@
 @echo off
-setlocal
-echo Close StudentAge Studio before running this repair.
-echo This repair only restores the update panel entry.
-pause
-powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0RepairUpdateEntry.ps1" %*
+rem Every word is in the script next to this file: a batch file cannot hold Chinese that every console reads.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0RepairUpdateEntry.ps1" -Interactive %*
 set "RepairExitCode=%ERRORLEVEL%"
-echo.
-if "%RepairExitCode%"=="0" echo Done. Reopen Studio and check Version and feedback in Workshop settings.
-pause
+pause >nul
 exit /b %RepairExitCode%

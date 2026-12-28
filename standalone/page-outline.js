@@ -73,14 +73,14 @@ const eventOf = (S, e) => { const id = e.original ? seek(S, 'EvtCfg', e.original
 const freshKey = (row, base = 'c') => { let n = arr(row.events).length + 1; const taken = new Set(arr(row.events).map(e => e.key)); while (taken.has(base + n)) n++; return base + n; };
 /* 与 studio_outline.changes 相同：两份大纲相差哪些章、哪些项。对应哪个事件、写到哪里不算内容 */
 const OWN = new Set(['link', 'marks']);
-const WORD = { title: '名称', when: '触发时机', who: '人物', place: '地点', time: '时间', after: '前置', after_option: '前置选项', not_after: '互斥', then: '接续', condition: '条件', chance: '概率', times: '次数', action: '行动', item: '物品', state_id: '状态', target: '对象', plot: '剧情', choices: '选项', gains: '收获', staging: '演出', original: '原版事件', change: '改动', premise: '故事核心', tone: '基调', people: '人物', rules: '设定' };
+const WORD = { title: '名称', when: '触发时机', who: '人物', place: '地点', time: '时间', after: '前置', after_option: '前置选项', not_after: '互斥', then: '接续', condition: '条件', chance: '概率', times: '次数', action: '行动', item: '物品', state_id: '状态', target: '对象', plot: '剧情', choices: '选项', gains: '收获', staging: '演出', original: '原版事件', change: '改动', note: '备注', premise: '故事核心', tone: '基调', people: '人物', rules: '设定' };
 function changes(a, b) {
   const old = new Map(arr(a.events).map(e => [e.key, e])), now = new Map(arr(b.events).map(e => [e.key, e])), same = (x, y) => JSON.stringify(x) === JSON.stringify(y), out = [];
   for (const [k, e] of now) if (!old.has(k)) out.push({ key: k, what: '新增', title: e.title }); else { const f = [...new Set([...Object.keys(old.get(k)), ...Object.keys(e)])].filter(x => !OWN.has(x) && !same(old.get(k)[x], e[x])); if (f.length) out.push({ key: k, what: '修改', title: e.title, fields: f }); }
   for (const [k, e] of old) if (!now.has(k)) out.push({ key: k, what: '移除', title: e.title }); if (!same([...old.keys()].filter(k => now.has(k)), [...now.keys()].filter(k => old.has(k)))) out.push({ what: '调整顺序' });
   const f = ['title', 'premise', 'tone', 'people', 'rules'].filter(x => !same(a[x] || '', b[x] || '')); if (f.length) out.push({ what: '修改', fields: f }); return out;
 }
-const changeText = c => c.key ? `${c.what}“${c.title || '未命名'}”${c.fields ? '：' + c.fields.map(f => WORD[f] || f).join('、') : ''}` : c.fields ? '修改' + c.fields.map(f => WORD[f] || f).join('、') : c.what;
+const changeText = c => c.key ? `${c.what}“${c.title || '未命名'}”${c.fields ? '：' + c.fields.map(f => WORD[f] || '其他内容').join('、') : ''}` : c.fields ? '修改' + c.fields.map(f => WORD[f] || '其他内容').join('、') : c.what;
 
 /* 核对结果同时供助手阅读，带有字段与工具名称。显示给作者时换成界面上的说法，只对助手有用的句子略去 */
 const plainly = t => { const out = text(t).replace('没有事件名称。', '尚未填写章节名称。').replace(/没有写明这一章发生什么（plot）。/, '尚未填写剧情。').replace(/自建人物可先用 save_person 设为可社交/, '自建人物可在人物页设为可社交').replace(/，?去掉 after，改写条件.*$/, '，可改用“其他条件”。').replace(/\b(?:original|after|after_option|then|who|place) 指向的/g, '').replace(/（[a-z_]+）/g, '').replace(/\s*[a-z_]+（([^）]+)）/g, '$1'); const kept = out.match(/[^。]+。?/g)?.filter(x => !/[a-z]+_[a-z]+|list_|\[\d|\b(?:after|then|key|plot|original|events|find)\b/.test(x)).join('') || ''; return kept.trim() || '触发设置有误，请检查触发时机、对象与前后关系。'; };
@@ -255,7 +255,7 @@ async function agree(store, id) {
 }
 /* 手动编写：按大纲备好事件，直接打开剧本。前置章还没有事件时一并新建，触发条件才能指向它。后端只算出内容，由这里写入：
    事件、剧情线与对应关系是一步，撤销时一起退回，也不会顺带保存其他修改 */
-const FD = 'EventFolderCfg', NT = 'EventNoteCfg', plan = async (P, more) => { D.commit(); await D.save.flush(); try { return await api('outline-events', { projectId: P.s.project.id, outline: P.id, ...more }); } catch (e) { throw Error(plainly(e.message)); } };
+const FD = 'EventFolderCfg', NT = 'EventNoteCfg', plan = async (P, more) => { D.commit(); await D.save.flush(); try { return await api('outline-events', { projectId: P.s.project.id, outline: P.id, ...more }); } catch (e) { throw Error(plainly(window.STUDIO_TELL(e))); } };
 async function make(P, key = null) {
   const r = await plan(P, { keys: key && [key] }), w = P.s.w, made = r.events, ids = made.map(e => e.id), wait = [FD, NT].filter(t => !(t in w.now)); if (wait.length) await new D.Store(P.s.project).load(wait);
   for (const id of r.adopt) { if (!events_()) await window.STUDIO_REFRESH_CURRENT_PROJECT(true, true); if (await window.STUDIO_OVERRIDE_ORIGINAL_EVENT(id) === false) return; }

@@ -4,7 +4,7 @@
 const defaults={previous:'Alt+ArrowUp',next:'Alt+ArrowDown'},labels={previous:'上一句',next:'下一句'};
 const isMac=/Mac|iPhone|iPad/.test(navigator.platform),reservedMod=new Set(['KeyA','KeyC','KeyV','KeyX','KeyZ','KeyY','KeyS','KeyF','KeyR','KeyP','KeyL','KeyU','KeyW','KeyQ','KeyT','KeyN','KeyH','KeyJ','KeyK','KeyI','KeyB','Digit0','Equal','Minus']);
 let bindings={...defaults,...window.STUDIO_DIALOGUE_SHORTCUTS},stepping=false,composing=false;
-const names={ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',PageUp:'Page Up',PageDown:'Page Down',...(isMac?{Mod:'⌘',Alt:'⌥',Shift:'⇧'}:{Mod:'Ctrl'})};
+const names={ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→',PageUp:'Page Up',PageDown:'Page Down',Equal:'=',Minus:'−',...(isMac?{Mod:'⌘',Alt:'⌥',Shift:'⇧'}:{Mod:'Ctrl'})};
 const display=value=>value?value.split('+').map(v=>names[v]||v.replace(/^(Key|Digit)/,'')).join(' + '):'已禁用';
 function chord(e){if(e.ctrlKey&&e.metaKey||e.getModifierState?.('AltGraph'))return '';return [e.ctrlKey||e.metaKey?'Mod':'',e.altKey?'Alt':'',e.shiftKey?'Shift':'',e.code].filter(Boolean).join('+');}
 function invalid(value){if(!/^(?:Mod\+)?(?:Alt\+)?(?:Shift\+)?(?:Arrow(?:Up|Down|Left|Right)|Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Home|End|PageUp|PageDown|Equal|Minus)$/.test(value)||!value.includes('+'))return '请使用 Ctrl / ⌘、Alt 或 Shift 加方向键、字母、数字等组合。';const parts=value.split('+'),key=parts.at(-1);if((parts.includes('Mod')&&reservedMod.has(key))||key==='F5'||key==='F11'||parts.includes('Alt')&&['ArrowLeft','ArrowRight','F4'].includes(key))return '此组合已用于编辑器、系统或浏览器操作，请换一个。';return '';}
@@ -19,7 +19,7 @@ document.addEventListener('keydown',async e=>{
  // Claim matching keys while a selection is pending, preventing browser scrolling.
  e.preventDefault();stepping=true;try{await window.STUDIO_STEP_DIALOGUE(action==='previous'?-1:1);}catch(error){window.STUDIO_REPORT_ERROR?.(error);}finally{stepping=false;}
 });
-const send=async next=>{const r=await fetch('/api/display-settings',{method:'POST',headers:{'X-Studio-Token':window.STUDIO_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({dialogueShortcuts:next})}),data=await r.json();if(!r.ok)throw Error(data.error||'快捷键保存失败。');bindings={...data.dialogueShortcuts};window.STUDIO_DIALOGUE_SHORTCUTS={...bindings};};
+const send=async next=>{const r=await fetch('/api/display-settings',{method:'POST',headers:{'X-Studio-Token':window.STUDIO_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({dialogueShortcuts:next})}),data=await window.STUDIO_ANSWER(r);if(!r.ok)throw Error(data.error||'快捷键保存失败。');bindings={...data.dialogueShortcuts};window.STUDIO_DIALOGUE_SHORTCUTS={...bindings};};
 /* 设置窗口点一下按键后等待新的组合键；Esc 或移开焦点取消 */
 const record=(button,action)=>new Promise((done,fail)=>{
  const text=button.textContent,end=()=>{button.classList.remove('on');delete button._studioRecordShortcut;button.removeEventListener('blur',quit);},quit=()=>{end();button.textContent=text;done(false);};

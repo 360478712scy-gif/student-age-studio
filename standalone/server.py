@@ -9,6 +9,7 @@ from plain import clone, same
 import gc
 import hashlib
 import hmac
+import html
 import io
 import itertools
 import json
@@ -39,6 +40,7 @@ os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import save_review
 import references
+import wording
 import gameplay_features
 import original_mode
 from portraits import expression_status, native_cache_faces
@@ -141,19 +143,6 @@ def load_compatible_json(text):
             text = text[:start] + ',' + text[start:]
 
 
-JSON_MESSAGES = [
-    ("Expecting ',' delimiter", "缺少逗号「,」：上一项结尾没有用逗号隔开"),
-    ("Expecting ':' delimiter", "缺少冒号「:」：字段名后面应该是冒号"),
-    ("Expecting property name enclosed in double quotes", "这里应该是带双引号的字段名（可能多写了一个逗号，或少了字段）"),
-    ("Expecting value", "这里缺少一个值（可能多写了逗号，或值没有填）"),
-    ("Unterminated string starting at", "字符串没有结束的双引号"),
-    ("Extra data", "文件结尾之后还有多余内容（例如多了一个大括号或第二份数据）"),
-    ("Invalid control character at", "字符串里有不能直接出现的换行或控制字符"),
-    ("Invalid \\escape", "反斜杠转义写法不正确"),
-    ("Invalid \\uXXXX escape", "\\u 转义后面必须是 4 位十六进制"),
-]
-
-
 def _json_line_col(text, pos):
     line = text.count("\n", 0, pos) + 1
     col = pos - (text.rfind("\n", 0, pos) + 1) + 1
@@ -197,8 +186,7 @@ def analyze_json_text(text, repair=False, max_fixes=64, keep=None):
             valid = False
             original_pos = error.pos - sum(1 for offset in inserts if offset < error.pos)
             line, col = _json_line_col(text, original_pos)
-            message = next((zh for en, zh in JSON_MESSAGES if error.msg.startswith(en)), error.msg)
-            entry = {"line": line, "col": col, "pos": original_pos, "message": message, "raw": error.msg, "fixLine": line, "fixCol": col}
+            entry = {"line": line, "col": col, "pos": original_pos, "message": wording.json_fault(error), "raw": error.msg, "fixLine": line, "fixCol": col}
             start = error.pos
             while start and work[start - 1] in " \t\r\n":
                 start -= 1
@@ -216,9 +204,11 @@ def analyze_json_text(text, repair=False, max_fixes=64, keep=None):
                         continue
             errors.append(entry)
             break
-        except (ValueError, RecursionError) as error:
-            valid = False
-            errors.append({"line": 1, "col": 1, "pos": 0, "message": "无法解析：" + str(error), "raw": str(error), "fixLine": 1, "fixCol": 1})
+        except (ValueError, RecursionError) as error:  # a value no table can hold, such as NaN, or too many brackets
+            valid, raw = False, str(error)
+            pos = next((m.start() for m in re.finditer(r'"(?:\\.|[^"\\])*"|' + re.escape(raw), work) if m[0] == raw), 0)
+            line, col = _json_line_col(text, pos := pos - sum(1 for offset in inserts if offset < pos))
+            errors.append({"line": line, "col": col, "pos": pos, "message": "无法解析：" + wording.json_fault(error), "raw": raw, "fixLine": line, "fixCol": col})
             break
     else:
         valid = False
@@ -290,9 +280,10 @@ def _read_json(path, fallback=None):
     except OSError:
         raise ApiError("无法读取配置，请检查文件是否仍存在或被其他程序占用：" + str(path), 422, "file_unavailable")
     except (UnicodeError, ValueError, RecursionError) as error:
-        position = ''
+        position = '（' + (wording.why(error) if isinstance(error, UnicodeError) else wording.json_fault(error)) + '）'
         if isinstance(error, json.JSONDecodeError):
             position = '（第 ' + str(error.lineno) + ' 行，第 ' + str(error.colno) + ' 列）'
+        if not isinstance(error, UnicodeError):
             try:
                 # Report the first error that blocks reading, after the safe comma
                 # repairs the tolerant loader would apply; mention repairable ones.
@@ -445,7 +436,7 @@ def validate_map(value, name, allow_zero=False):
         raise ApiError(name + " 必须是以编号为键的配置表。")
     for key, row in value.items():
         if (not valid_id(key) and not (allow_zero and key == "0")) or not isinstance(row, dict) or row.get("id") != int(key) or isinstance(row.get("id"), bool):
-            raise ApiError(name + " 中的编号必须为正整数，并与行内 id 一致。")
+            raise ApiError(name + " 中的编号必须为正整数，并与该条内容自身的编号一致。")
     return value
 
 
@@ -456,13 +447,13 @@ def normalize_loaded_map(value, name):
     mismatches = 0
     for key, row in value.items():
         if (not valid_id(key) and key != "0") or not isinstance(row, dict):
-            raise ApiError(name + " 中的编号必须为正整数，并与行内 id 一致。")
+            raise ApiError(name + " 中的编号必须为正整数，并与该条内容自身的编号一致。")
         ident = int(key)
         if key != "0" and row.get("id") != ident:
             value[key] = {**row, "id": ident}
             mismatches += 1
         elif row.get("id") != ident or isinstance(row.get("id"), bool):
-            raise ApiError(name + " 中的编号必须为正整数，并与行内 id 一致。")
+            raise ApiError(name + " 中的编号必须为正整数，并与该条内容自身的编号一致。")
     return value, mismatches
 
 
@@ -517,9 +508,9 @@ def repair_map(value, name, allow_zero=False, warnings=None):
             result[key] = row; continue
         if valid_id(ident) and str(ident) not in value and str(ident) not in result:
             # The id typed inside the row wins: the row moves to that number.
-            notes.append(str(key) + ' 的表键已按行内 id 改为 ' + str(ident)); key = str(ident)
+            notes.append('编号 ' + str(key) + ' 已改为内容中填写的 ' + str(ident)); key = str(ident)
         elif key_ok:
-            row = {**row, "id": int(key)}; notes.append(str(key) + ' 的行内 id 已按表键改为 ' + str(key))
+            row = {**row, "id": int(key)}; notes.append('编号 ' + str(key) + ' 的内容中填写了其他编号，已改为一致')
         else:
             notes.append(str(key) + ' 不是有效编号，已按原样保留')
         result[key] = row
@@ -783,7 +774,7 @@ class StudioStore:
                 for key, row in rows.items():
                     if (not valid_id(key) and key != "0") or not isinstance(row, dict) or (
                             key == "0" and (row.get("id") != 0 or isinstance(row.get("id"), bool))):
-                        raise ApiError(name + " 中的编号必须为正整数，并与行内 id 一致。")
+                        raise ApiError(name + " 中的编号必须为正整数，并与该条内容自身的编号一致。")
                 maps[name] = rows
             except ApiError as error: failures[name] = error
         return maps, failures
@@ -2228,7 +2219,7 @@ class StudioStore:
                             elif isinstance(value, int) and not isinstance(value, bool) and str(value) in redirects:
                                 targets = resolve(value)
                                 if len(targets) > 1:
-                                    save_warnings.append("删除后的多个跳转无法写入单目标字段 " + filename + "/" + field + "，已使用第一个替代对话。")
+                                    save_warnings.append("删除对话后，" + filename[:-5] + " #" + str(row.get("id", "")) + " 只能指向一句对话，已使用第一个替代对话。")
                                 row[field] = targets[0] if targets else 0
                     if filename == "TalkCfg.json":
                         for key in redirects:
@@ -2499,7 +2490,7 @@ class StudioStore:
                         try:
                             stable_copy(file, target)
                         except OSError as error:
-                            raise ApiError('无法复制模组文件：' + str(relative) + '。请等待其他程序写入完成后重试。' + str(error), 422, 'copy_file_unavailable') from error
+                            raise ApiError('无法复制模组文件：' + str(relative) + '。' + wording.why(error) + '。请等待其他程序写入完成后重试。', 422, 'copy_file_unavailable') from error
                 manifest = read_json(source.path / "manifest.json", {})
                 metadata = manifest.get("metadata") or {}
                 manifest["title"] = display_name(name, source.name + "（本地副本）")
@@ -2555,7 +2546,7 @@ class StudioStore:
             schema = clone(gameplay_features.schemas()[name])
         schema.setdefault("name", name)
         schema.setdefault("label", {"EvtCfg": "剧情事件", "TalkCfg": "对话", "OptionCfg": "对话选项", "PersonCfg": "人物",
-                                     "ModFaceCfg": "人物表情", "BgCfg": "场景背景", "CGCfg": "CG 插画", "AudioCfg": "音频", "EndingPartCfg": "结局片段"}.get(name, name))
+                                     "ModFaceCfg": "人物表情", "BgCfg": "场景背景", "CGCfg": "CG 插画", "AudioCfg": "音频", "EndingPartCfg": "结局片段"}.get(name, name + ".json"))
         schema.setdefault("category", "剧情" if name in {"EvtCfg", "TalkCfg", "OptionCfg", "EndingCfg", "EndingPartCfg"}
                           else "人物" if "Person" in name or name == "ModFaceCfg" else "素材" if name in {"BgCfg", "CGCfg", "AudioCfg"} else "玩法与配置")
         if not isinstance(schema.get("fields"), list):
@@ -2817,7 +2808,8 @@ class StudioStore:
                     results.append("对话 #" + ident + " · 音效")
             for group in cues.get("bgm", []) if isinstance(cues.get("bgm", []), list) else []:
                 if isinstance(group, dict) and str(group.get("audioId")) in removed:
-                    results.append("背景音乐范围 " + str(group.get("id", "")))
+                    lines = group.get("talkIds") if isinstance(group.get("talkIds"), list) else []
+                    results.append("背景音乐" + (f"（对话 {lines[0]}" + (f" 起共 {len(lines)} 句" if len(lines) > 1 else "") + "）" if lines else ""))
         stamp = self.table_stamp()
         for source in sorted(sources):  # the first dozen is reported: always the same dozen
             if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*Cfg", source):
@@ -3123,7 +3115,7 @@ class StudioStore:
                 save_review.warn(ApiError, "模组说明最多 20000 个字符。")
             for field in ("tags", "dependencies"):
                 if revised.get(field) is not None and not isinstance(revised[field], list):
-                    raise ApiError(field + " 必须是列表。")
+                    raise ApiError(("标签" if field == "tags" else "前置模组") + "的格式无效。")
             changes = {"manifest.json": json_bytes(revised)}
             repaired_assets = 0
             new_package = str(metadata.get("packageId") or project.path.name)
@@ -3569,7 +3561,8 @@ class StudioStore:
             try:
                 metadata = video_transcode.transcode(source, converted)
             except ValueError as error:
-                raise ApiError(str(error), 422, 'video_conversion') from error
+                wording.keep(error, '视频转换')
+                raise ApiError(wording.told(error), 422, 'video_conversion') from error
             with self.lock:
                 project = self.project(payload.get('projectId'), writable=True)
                 if project.path.resolve() != original_path:
@@ -3705,7 +3698,8 @@ def prepare_audio_import(payload):
     try:
         converted = convert(raw, extension)
     except ValueError as error:
-        raise ApiError(str(error), 422, 'audio_conversion') from error
+        wording.keep(error, '音频转换')
+        raise ApiError(wording.told(error), 422, 'audio_conversion') from error
     return converted['wav'], '.wav', converted['aac']
 
 
@@ -3943,7 +3937,7 @@ class ResourceJobs:
         return self.get()
 
     def run(self, retry=False):
-        process, timer, lock_file = None, None, None
+        process, timer, lock_file, printed = None, None, None, None
         timed_out = threading.Event()
         try:
             root = game_cache(self.store.game)
@@ -3953,8 +3947,9 @@ class ResourceJobs:
                 lock_file_acquire(lock_file, blocking=False)
             except BlockingIOError:
                 raise ApiError("另一个窗口正在刷新素材，请稍候再试。", 409)
+            printed = tempfile.TemporaryFile()  # a pipe nobody reads meanwhile would fill up
             process = subprocess.Popen(quiet_command([*worker_command(self.script, self.store.game), *(['--retry'] if retry else [])]),
-                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", **process_options(quiet=True))
+                                       stdout=subprocess.PIPE, stderr=printed, text=True, encoding="utf-8", **process_options(quiet=True))
             def stop_after_timeout():
                 timed_out.set()
                 if process.poll() is None:
@@ -3982,7 +3977,10 @@ class ResourceJobs:
                     final = {key: value.get(key) for key in ("exported", "resourceKeys", "failures")}
             code = process.wait()
             if code != 0 or timed_out.is_set():
-                raise ApiError("资源刷新超时，请稍后重试。" if timed_out.is_set() else "资源读取失败，请检查游戏文件与本地素材读取组件。", 503)
+                printed.seek(max(0, printed.seek(0, 2) - 4000))
+                said = printed.read().decode('utf-8', 'replace')
+                cause = wording.output(said, '')
+                raise ApiError("资源刷新超时，请稍后重试。" if timed_out.is_set() else "资源读取失败" + ('：' + cause if cause else '') + "。请检查游戏文件与本地素材读取组件。", 503) from RuntimeError(said)
             if final and not final.get("resourceKeys"):
                 raise ApiError("没有读出可用素材，请检查游戏文件或本地解码组件后重新读取。",503)
             message = "原版音频已刷新，可试听并应用到对话。" if self.audio else "原版素材已刷新，可继续预览场景与人物。"
@@ -3995,7 +3993,8 @@ class ResourceJobs:
             with self.lock:
                 self.state.update(status="error", message=diagnostic['error'], errorLog=diagnostic['errorLog'])
         except Exception as exc:
-            diagnostic = ErrorLogs().response(exc, "资源刷新未完成，请检查游戏目录与读取组件。", 'internal_error', '后台素材读取：' + self.script.name)
+            cause = wording.why(exc, '')
+            diagnostic = ErrorLogs().response(exc, "资源刷新未完成" + ('：' + cause if cause else '') + "。请检查游戏目录与读取组件。", 'internal_error', '后台素材读取：' + self.script.name)
             with self.lock:
                 self.state.update(status="error", message=diagnostic['error'], errorLog=diagnostic['errorLog'])
         finally:
@@ -4009,6 +4008,8 @@ class ResourceJobs:
                     process.stdout.close()
             if lock_file is not None:
                 lock_file.close()
+            if printed is not None:
+                printed.close()
             if self.on_done: self.on_done()
 
 
@@ -4032,6 +4033,7 @@ class StudioServer(ThreadingHTTPServer):
         self.effect_presets = UserConditionPresets(self.display_path.with_name('effect-presets.json'), sys.modules[__name__], convert=False)
         self.store = store
         self.token = os.environ.pop('STUDIO_SESSION_TOKEN', '') or secrets.token_urlsafe(32)
+        self.keeper = wording.keeper = self.keep_original
         self.web_root = Path(web_root or Path(__file__).parent).resolve()
         from web_assets import WebAssets
         from bench_api import DeskState
@@ -4059,6 +4061,11 @@ class StudioServer(ThreadingHTTPServer):
                 self._assistant = assistant.Assistant(self, sys.modules[__name__])
             return self._assistant
 
+    def keep_original(self, error=None, *, operation, detail=None):
+        """What is only shown in Chinese goes into the error log as it was, without the session's token and the author's keys."""
+        keys = self._assistant.secrets.all().values() if self._assistant else ()
+        self.error_logs.write(error, operation=operation, detail=detail, private=(self.token, *(key for key in keys if len(key) > 5)))
+
     def restart_for_update(self):
         self.update_restart_requested = True
         threading.Thread(target=self.shutdown, daemon=True).start()
@@ -4074,7 +4081,7 @@ class StudioServer(ThreadingHTTPServer):
                 from user_preferences import load
                 saved = load(self.display_path)
             except (OSError, ValueError) as error:
-                raise ApiError('无法读取用户设置，原文件已保留：' + str(error), 500, 'settings_unreadable')
+                raise ApiError('无法读取用户设置，原文件已保留：' + wording.why(error) + '。', 500, 'settings_unreadable')
             favorites = saved.get('workshopFavorites', defaults)
             if not isinstance(favorites, list): favorites = defaults
             favorites = list(dict.fromkeys(v for v in favorites if isinstance(v, str) and v in eligible))
@@ -4134,6 +4141,7 @@ class StudioServer(ThreadingHTTPServer):
             except Exception: pass
         try: self.store.close()
         except Exception: pass
+        if wording.keeper is getattr(self, 'keeper', None): wording.keeper = None
         super().server_close()
 
     def cache_settings(self, payload=None):
@@ -4160,7 +4168,7 @@ class StudioServer(ThreadingHTTPServer):
                     target.mkdir(parents=True, exist_ok=True)
                     with tempfile.TemporaryFile(dir=target) as probe: probe.write(b'cache-path-check'); probe.flush()
                 except OSError as error:
-                    raise ApiError('缓存目录无法写入，请检查磁盘和权限：' + str(error))
+                    raise ApiError('缓存目录无法写入，请检查磁盘和权限：' + wording.why(error) + '。')
                 # Only first-time setup before preparation can switch in place.
                 # Later changes are saved without touching current drafts/workers.
                 activate = self.startup.get()['status'] == 'idle' and self.resources.state['status'] != 'running' and self.audio_resources.state['status'] != 'running'
@@ -4272,7 +4280,9 @@ class StudioServer(ThreadingHTTPServer):
     def select_mods(self, path):
         self.require_location_idle()
         try: row, selected = self.locations.choose_mods(path)
-        except (ValueError, TypeError, RuntimeError) as error: raise ApiError(str(error))
+        except (ValueError, TypeError, RuntimeError) as error:
+            wording.keep(error, '选择模组文件夹')
+            raise ApiError(wording.told(error))
         self.use_location(row)
         state = self.location_state()
         if selected:
@@ -4285,9 +4295,17 @@ class StudioServer(ThreadingHTTPServer):
         if not self.store.catalog_prepared():
             try:
                 result = subprocess.run(worker_command(self.web_root / 'extract_catalog.py',self.store.game), capture_output=True, text=True, encoding='utf-8', timeout=180, **process_options())
-                if result.returncode: raise ApiError("游戏配置读取失败，请检查游戏文件完整性和目录写入权限。",503)
+                if result.returncode:
+                    cause = wording.output(result.stderr, '')
+                    raise ApiError("游戏配置读取失败" + ('：' + cause if cause else '') + '。' + ('' if '请' in cause else "请检查游戏文件完整性和目录写入权限。"),503) from RuntimeError((result.stderr or '')[-4000:])
             except subprocess.TimeoutExpired: raise ApiError("游戏配置读取超时，请重试。",503)
         return self.location_state()
+
+
+# Shown when an address is opened by itself and cannot be: the editor's own requests are answered as JSON.
+FAILED_PAGE = '''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>页面无法显示</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.8 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}main{max-width:620px;padding:26px 32px}h1{margin:0 0 10px;font-size:19px}p{margin:0;overflow-wrap:anywhere}</style>
+<main><h1>页面无法显示</h1><p>%(message)s</p></main></html>'''
 
 
 class StudioHandler(BaseHTTPRequestHandler):
@@ -4298,9 +4316,17 @@ class StudioHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     disable_nagle_algorithm = True
     timeout = 60
+    error_message_format = FAILED_PAGE
 
     def log_message(self, *_):
         pass  # Never log URLs containing local session tokens or request bodies.
+
+    def send_response(self, code, message=None):
+        super().send_response(code, '')  # the words in a status line can only be English, and a browser may show them: the number is enough
+
+    def send_error(self, code, message=None, explain=None):
+        """What the library refuses by itself: damaged requests and methods nobody has written."""
+        super().send_error(code, {414: '请求地址过长。', 431: '请求头过长。', 501: '请求方法不支持。', 505: '请求的协议版本不支持。'}.get(code, '请求格式无效。'))
 
     def verify_request(self, needs_token=True):
         if self.headers.get("Host") != "127.0.0.1:" + str(self.server.server_port):
@@ -4344,6 +4370,12 @@ class StudioHandler(BaseHTTPRequestHandler):
             unbroken = all(a[0] == b[0] and a[2] == b[1] for a, b in zip(trail, trail[1:]))
             extra['X-Studio-Write'] = (trail[0][1] if unbroken else '-') + ':' + trail[-1][2]
             extra['X-Studio-Tables'] = ','.join(sorted({t for step in trail for t in step[3]})[:80])
+        if status >= 400 and isinstance(value, dict) and isinstance(value.get('error'), str):  # whatever a library had to say about it
+            said = wording.words(value['error'])
+            if said != value['error']: wording.keep(value['error'], self.command + ' ' + urllib.parse.urlsplit(self.path).path)
+            if self.command == 'GET' and 'text/html' in (self.headers.get('Accept') or ''):  # opened as a page of its own, not asked for by the editor
+                return self.send_data((FAILED_PAGE % {'message': html.escape(said)}).encode('utf-8'), 'text/html; charset=utf-8', status)
+            value = {**value, 'error': said}
         self.send_data(json_bytes(value), "application/json; charset=utf-8", status, extra=extra)
 
     def native_condition_warnings(self, project_id):
@@ -4436,7 +4468,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                         threading.Timer(.5,self.server.request_update_restart).start()
                         return
                 raise ApiError('未知的更新操作。',404)
-            except ValueError as error:raise ApiError(str(error),400)
+            except ValueError as error:
+                wording.keep(error,'在线更新')
+                raise ApiError(wording.told(error),400)
         if method == "GET":
             if route in {'/api/videos', '/api/video-folder', '/api/video-file'}:
                 import screen_videos
@@ -4781,6 +4815,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_json(self.server.error_logs.configure(payload))
             if route == "/api/backup-settings":
                 return self.send_json(self.server.store.backups.configure(payload))
+            if route == "/api/error-logs/window":  # what went wrong in the window, where only its Chinese summary was shown
+                self.server.error_logs.write(detail=str(payload.get('text') or '')[:4000], operation='界面 ' + str(payload.get('where') or '')[:200], private=(self.server.token,))
+                return self.send_json({'ok': True})
             if route == "/api/open-error-logs":
                 from platform_support import open_directory
                 self.server.error_logs.root.mkdir(parents=True, exist_ok=True)
@@ -4819,7 +4856,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if str(payload.get("role")) not in self.server.store.catalog().get("persons", {}):
                     raise ApiError("未找到原版人物模型。自建人物使用导入的表情图片。", 404)
                 try: result=expression_status(self.server.store.game, payload.get("role"),payload.get("grade"),payload.get("cloth"),payload.get("face",0),request=True,gender=payload.get("gender",1))
-                except ValueError as error: raise ApiError(str(error))
+                except ValueError as error:
+                    wording.keep(error, '人物表情')
+                    raise ApiError(wording.told(error))
                 return self.send_json(result)
             if route in ('/api/talk-segments/page', '/api/talk-segments/search'):
                 from talk_segments import SegmentError
@@ -4830,7 +4869,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                                   generation.search(payload.get('query'), payload.get('offset', 0), content_only=payload.get('contentOnly', False), body_only=payload.get('bodyOnly', False)))
                         return self.send_json(result)
                 except SegmentError as error:
-                    raise ApiError(str(error), 422, 'segment_unavailable') from error
+                    raise ApiError(wording.told(error), 422, 'segment_unavailable') from error
             if route == "/api/restore-original-event":
                 return self.send_json(save_review.perform(self.server.store.restore_original_event, payload, ApiError))
             if route == "/api/story/native":
@@ -5004,7 +5043,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                              # they must not hold every other request (opening dialogue, saving) behind them.
                              '/api/ids', '/api/audio', '/api/desk-state', '/api/draft', '/api/social-emojis', '/api/workshop', '/api/workshop-tables'}
                 or route.startswith('/api/bench'))
-            independent = independent or method == 'POST' and route in {'/api/save-all', '/api/draft', '/api/portrait-dimensions', '/api/desk-state', '/api/video-import', '/api/video-library-import', '/api/audio-import', '/api/asset-catalog-import', '/api/asset-library-import'}
+            independent = independent or method == 'POST' and route in {'/api/error-logs/window', '/api/save-all', '/api/draft', '/api/portrait-dimensions', '/api/desk-state', '/api/video-import', '/api/video-library-import', '/api/audio-import', '/api/asset-catalog-import', '/api/asset-library-import'}
             independent = independent or update_independent
             started = time.monotonic()
             tracked = route.startswith('/api/')
@@ -5024,7 +5063,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             finally:
                 if tracked: self.server.watchdog.end()
         except ProjectSettingsBusy as exc:
-            self.send_json({"error": str(exc), "code": "busy"}, 409)
+            self.send_json({"error": wording.told(exc), "code": "busy"}, 409)
         except (ApiError, workshop_publish.PublishError) as exc:
             try:
                 diagnostic = exc.status >= 500 or isinstance(exc.__cause__ or exc.__context__, (OSError, json.JSONDecodeError))
@@ -5038,12 +5077,13 @@ class StudioHandler(BaseHTTPRequestHandler):
         except PermissionError as exc:
             self.send_json(self.error_response(exc, "文件访问被拒绝，请检查访问权限：" + str(exc.filename or "当前模组目录"), "file_permission", method), 403)
         except OSError as exc:
-            detail = str(exc.strerror or exc)
             code = getattr(exc, 'winerror', None) or exc.errno
-            self.send_json(self.error_response(exc, "文件访问失败：" + str(exc.filename or "模组或备份目录") + "。" + detail + ("（系统错误 " + str(code) + "）" if code else ''), "file_unavailable", method), 422)
+            detail = wording.told(exc) if not code and wording.HAN.search(str(exc)) else "文件访问失败：" + str(exc.filename or "模组或备份目录") + "。" + wording.why(exc) + ("（系统错误 " + str(code) + "）" if code else '') + '。'
+            self.send_json(self.error_response(exc, detail, "file_unavailable", method), 422)
         except Exception as exc:
             try:
-                self.send_json(self.error_response(exc, "操作未完成，请检查文件权限、配置格式或重新打开应用。", "internal_error", method), 500)
+                cause = wording.why(exc, '')
+                self.send_json(self.error_response(exc, "操作未完成：" + cause + "。" if cause else "操作未完成，请检查文件权限、配置格式或重新打开应用。", "internal_error", method), 500)
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
@@ -5174,6 +5214,7 @@ def main():
             return studio_mcp.main(rest)
         import studio_cli
         raise SystemExit(studio_cli.main(rest))
+    wording.arguments()
     parser = argparse.ArgumentParser(description="学生时代创作工坊本地服务")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--ready-file")

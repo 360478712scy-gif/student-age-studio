@@ -18,6 +18,8 @@ import time
 from ctypes import c_bool, c_char_p, c_int, c_int32, c_uint32, c_uint64
 from pathlib import Path
 
+import wording
+
 APP_ID = 1991040
 BRIDGE_NAME = 'SteamworksPy64.dll'
 
@@ -42,8 +44,9 @@ ERESULT_NO_CONNECTION = 3
 ERESULT_INVALID_PARAM = 8
 ERESULT_FILE_NOT_FOUND = 9
 ERESULT_ACCESS_DENIED = 15
+ERESULT_TIMEOUT = 16
+ERESULT_NOT_LOGGED_ON = 21
 ERESULT_LIMIT_EXCEEDED = 25
-ERESULT_TIMEOUT = 21
 
 
 class SteamBridgeError(Exception):
@@ -271,8 +274,9 @@ class SteamBridge:
                     self._official_lib = self._factory(str(self.official_dll.resolve()))
                     self._lib = self._factory(str(self.bridge_path.resolve()))
                 except OSError as error:
+                    wording.keep(error, '加载 Steam 桥接组件')
                     raise SteamBridgeError(
-                        f'无法加载 Steam 桥接组件：{error}。请重新安装完整客户端。',
+                        f'无法加载 Steam 桥接组件：{wording.why(error)}。请重新安装完整客户端。',
                         503, 'steam_bridge_load_failed')
                 self._declare()
                 old_appid = os.environ.get('SteamAppId')
@@ -463,4 +467,7 @@ class SteamBridge:
             ERESULT_ACCESS_DENIED: '无权限，当前 Steam 账号不是该物品的作者',
             ERESULT_LIMIT_EXCEEDED: '超出 Steam 限制',
             ERESULT_TIMEOUT: 'Steam 超时',
+            ERESULT_NOT_LOGGED_ON: 'Steam 账号未登录',
+            10: 'Steam 正在处理其他操作', 11: '条目当前的状态不允许此操作', 12: '名称无效', 14: '已有同名条目', 17: '账号因封禁记录不能上传内容', 20: 'Steam 创意工坊暂时不可用', 22: '操作仍在处理中', 24: '账号被限制上传内容，请联系 Steam 客服',
+            29: '相同的内容已上传，请刷新工坊页面', 33: '条目正被其他操作占用', 35: '无法连接 Steam', 37: '磁盘读写出错', 38: '与 Steam 的连接中断', 43: '账号已停用', 44: '近期更改过密码或邮箱，Steam 暂不允许上传', 52: '操作已取消', 53: '内容已损坏', 54: '磁盘空间不足', 84: '操作过于频繁，请稍后重试', 86: '条目已被删除', 112: '受限账号不能上传内容',
         }.get(int(code), f'Steam 返回码 {code}')

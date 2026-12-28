@@ -5,7 +5,7 @@ const derived={TalkCfg:['EvtCfg',1000],OptionCfg:['EvtCfg',100],KZoneCommentCfg:
 const linked={LoveVindicateRateCfg:'PersonCfg',LoveBadmintonCfg:'PersonCfg',DIYCfg:'ItemCfg',BirthdayPaintGuessCfg:'PersonCfg',PersonGrowCfg:'PersonCfg',KZoneProfileCfg:'PersonCfg',ModFaceCfg:'PersonCfg',ActionEvtCfg:'ActionCfg',ShopCfg:'ItemCfg / BookCfg'};
 const token=window.STUDIO_TOKEN&&window.STUDIO_TOKEN!=='__STUDIO_TOKEN__'?window.STUDIO_TOKEN:location.hash.slice(1).replace(/^token=/,'');
 let registry=null,used=null,blocks={},reserved=new Set(),working=false,undoEntry=null,redoEntry=null;
-async function api(url,data){const response=await fetch(url,{method:data?'POST':'GET',headers:{'Content-Type':'application/json','X-Studio-Token':token},body:data?JSON.stringify(data):undefined});const value=await response.json();if(!response.ok)throw Error(value.error||'编号操作失败');return value;}
+async function api(url,data){const response=await fetch(url,{method:data?'POST':'GET',headers:{'Content-Type':'application/json','X-Studio-Token':token},body:data?JSON.stringify(data):undefined});const value=await window.STUDIO_ANSWER(response);if(!response.ok)throw Error(value.error||'编号操作失败');return value;}
 // 已占用的编号按连续的段存着：十万个编号只有几千段。查一个编号用二分，新用掉的另外记
 class Taken{
  constructor(tables,extra){const pairs=[];for(const runs of Object.values(tables))for(let i=0;i<runs.length;i+=2)pairs.push([runs[i],runs[i]+runs[i+1]]);pairs.sort((a,b)=>a[0]-b[0]);const from=[],to=[];for(const [a,b]of pairs)if(to.length&&a<=to[to.length-1]){if(b>to[to.length-1])to[to.length-1]=b;}else{from.push(a);to.push(b);}this.from=Float64Array.from(from);this.to=Float64Array.from(to);this.more=new Set(extra.map(Number));}
@@ -41,12 +41,12 @@ let inlineSession=null;
 function inline(anchor,{oldId,commit}){
  if(!anchor?.isConnected||working||inlineSession)return;
  const original=anchor.innerHTML,input=document.createElement('input'),error=document.createElement('span');
- input.type='text';input.inputMode='numeric';input.autocomplete='off';input.spellcheck=false;input.value=String(oldId);input.className='record-id-inline-input';input.setAttribute('aria-label','编辑编号');input.title='Enter 确认 · Esc 取消';
+ input.type='text';input.inputMode='numeric';input.autocomplete='off';input.spellcheck=false;input.value=String(oldId);input.className='record-id-inline-input';input.setAttribute('aria-label','编辑编号');input.title='按回车确认，按 Esc 取消';
  error.className='record-id-inline-error';error.setAttribute('role','alert');anchor.replaceChildren(input,error);anchor.classList.add('record-id-editing');let closed=false,busy=false;
  const finish=()=>{if(closed)return;closed=true;if(anchor.isConnected){anchor.innerHTML=original;anchor.classList.remove('record-id-editing');}inlineSession=null;};
  inlineSession={finish};
  const submit=async()=>{if(closed||busy)return;const text=input.value.trim(),id=Number(text);if(!/^\d+$/.test(text)||!Number.isSafeInteger(id)||id<1||id>2147483647){error.textContent='请输入 1–2147483647 的整数';input.setAttribute('aria-invalid','true');input.focus();return;}if(id===Number(oldId)){finish();return;}busy=true;working=true;input.readOnly=true;
-  try{const result=await commit(id);if(result===false)throw Error('内容已变化，请重试');finish();}catch(e){if(anchor.isConnected){error.textContent=e.message||'编号修改失败';input.setAttribute('aria-invalid','true');input.focus();}else finish();}finally{busy=false;working=false;input.readOnly=false;window.STUDIO_NAV?.changed();}
+  try{const result=await commit(id);if(result===false)throw Error('内容已变化，请重试');finish();}catch(e){if(anchor.isConnected){error.textContent=window.STUDIO_TELL(e,'编号修改失败');input.setAttribute('aria-invalid','true');input.focus();}else finish();}finally{busy=false;working=false;input.readOnly=false;window.STUDIO_NAV?.changed();}
  };
  input.onkeydown=e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();if(!busy)finish();}else if(e.key==='Enter'){e.preventDefault();submit();}};
  input.oninput=()=>{error.textContent='';input.removeAttribute('aria-invalid');};input.onblur=()=>{if(!closed&&!busy)submit();};

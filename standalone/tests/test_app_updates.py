@@ -158,6 +158,17 @@ class UpdatesTest(unittest.TestCase):
         self.assertEqual(result['status'],'error')
         self.assertIn('已重试',result['message'])
 
+    def test_a_damaged_answer_is_told_in_chinese(self):
+        for list_,archive_,said in ((b'<html>',b'','更新未完成：内容不是有效的 JSON（第 1 行第 1 列：这里缺少一个值）。'),(None,b'no archive','更新未完成：压缩文件已损坏。')):
+            self.updater.state={'status':'idle','message':'','progress':0}
+            self.release['assets'][0].update(size=len(archive_),digest='sha256:'+hashlib.sha256(archive_).hexdigest())
+            self.updater.opener=lambda url:io.BytesIO((list_ or json.dumps([self.release]).encode()) if 'api.github.com' in url else archive_)
+            result=self.updater.check()
+            if not list_:
+                self.assertEqual(result['status'],'available',result)
+                self.updater._download(self.updater.asset,self.release['tag_name']);result=self.updater.status()
+            self.assertEqual((result['status'],result['message']),('error',said))
+
     def test_source_feed_rejects_bad_commit_and_runtime(self):
         self.updater.config['sourceUpdates']=True
         feed={'format':1,'runtimeAbi':1,'version':'v1.3.1-beta.1','commit':'../main','size':10,'sha256':'a'*64}

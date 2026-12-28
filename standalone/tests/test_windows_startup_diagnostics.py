@@ -1,8 +1,10 @@
 import importlib.util
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 PATH = Path(__file__).resolve().parents[2] / 'desktop/windows/startup_diagnostics.py'
 SPEC = importlib.util.spec_from_file_location('windows_startup_diagnostics', PATH)
 diagnostics = importlib.util.module_from_spec(SPEC)
@@ -83,6 +85,16 @@ class StartupDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result['code'], 'webview_missing')
         result = diagnostics.classify_failure(self.failure(), '.', dependencies={'netfx': 'installed', 'webview': 'missing'}, environment={})
         self.assertEqual(result['code'], 'pythonnet_load')
+
+    def test_the_cause_is_told_in_chinese_and_the_original_is_kept(self):
+        def summary(error):
+            result = diagnostics.classify_failure(error, '.', dependencies={'netfx': 'installed', 'webview': 'unknown'}, environment={})
+            self.assertEqual(result['code'], 'startup_unknown')
+            self.assertIn(str(error), result['details'])
+            return result['summary']
+        self.assertEqual(summary(PermissionError(13, 'Permission denied', 'C:/data/x.json')), '编辑器启动失败：没有访问权限（C:/data/x.json）。')
+        self.assertEqual(summary(RuntimeError('WEBVIEW_REQUIREMENT: 未检测到可用的 Microsoft Edge WebView2 Runtime。')), '编辑器启动失败：WebView2 Runtime 无法使用。')
+        self.assertEqual(summary(RuntimeError('something odd')), '编辑器启动失败，请查看详细日志。')
 
 
 if __name__ == '__main__':

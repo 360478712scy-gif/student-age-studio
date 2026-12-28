@@ -17,6 +17,7 @@ import event_callers
 import save_all
 import server
 import studio_agent
+import wording
 from studio_agent import AXIS_NAMES, ENTRY, FACES, NARRATOR, NOTHING, PROTAGONIST, SEVERAL, AgentError, Draft, Unknown, acts, choices, ids, is_number, near, number, speaker_of
 from studio_logic import ALWAYS, NEEDS_CONDITION, NEVER, WHEN, chance, is_time, kind_text, logic, round_text, season_of, span_text, time_rows, when
 from studio_plot import AGAIN
@@ -1890,7 +1891,8 @@ class Author(studio_agent.Studio):
             try:
                 out.append({'file': Path(str(item.get('file'))).name, **self._import(project['id'], doc, item)})
             except (AgentError, server.ApiError, OSError, ValueError) as error:
-                out.append({'file': str(item.get('file')), 'error': getattr(error, 'message', None) or str(error)})
+                wording.keep(error, '导入素材')
+                out.append({'file': str(item.get('file')), 'error': wording.told(error, '文件未能导入。详细原因已写入错误日志。')})
         return {'items': out}
 
     def _import(self, pid, doc, item):
@@ -1918,7 +1920,8 @@ class Author(studio_agent.Studio):
         try:
             raw = art_kit.icon_file(raw, kind) if kind in ('icon', 'action_icon') else art_kit.fitted(raw, (2560, 1440) if kind in ('background', 'cg') else None, kind == 'portrait' if item.get('cut_out') is None else item['cut_out'])
         except ValueError as error:
-            raise AgentError(str(error)) from error
+            wording.keep(error, '导入素材')
+            raise AgentError(wording.told(error, '图片未能处理。详细原因已写入错误日志。')) from error
         size = lambda got: {'url': got['url'], 'size': [got['width'], got['height']]}
         if kind in ('background', 'cg'):
             got = call(self.store.import_image, kind=kind, name=name)

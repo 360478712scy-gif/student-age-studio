@@ -106,13 +106,13 @@ async function open(server,clock,{story=null,auto=false,readOnly=false,starting=
  const ears=new Map(),told=[],project={id:'local:a',name:'模组',readOnly};let alive=true;
  const on=(type,fn)=>ears.set(type,[...(ears.get(type)||[]),fn]),emit=event=>{for(const fn of ears.get(event.type)||[])fn(event);},live=fn=>()=>{if(alive)fn();};
  const document=besides({hidden:false,visibilityState:'visible',activeElement:null,dialog:null,querySelector:()=>document.dialog,querySelectorAll:()=>[],addEventListener:on});
- const window={STUDIO_TOKEN:'t',STUDIO_BOOTSTRAPPING:starting,STUDIO_CURRENT_PROJECT:()=>project.id,STUDIO_PROJECTS:()=>[project],STUDIO_NAV:{changed(){},autoSave:auto},STUDIO_IDS:{refresh:async()=>{}},STUDIO_TOAST(){},STUDIO_REPORT_ERROR:error=>told.push(error.message),
+ const window={STUDIO_TOKEN:'t',addEventListener:on,STUDIO_BOOTSTRAPPING:starting,STUDIO_CURRENT_PROJECT:()=>project.id,STUDIO_PROJECTS:()=>[project],STUDIO_NAV:{changed(){},autoSave:auto},STUDIO_IDS:{refresh:async()=>{}},STUDIO_TOAST(){},STUDIO_REPORT_ERROR:error=>told.push(error.message),
   STUDIO_STORY:story,STUDIO_DOC:story&&{S:{project,doc:story.base?{}:null,undo:[],redo:[]}}};
  // app.js reports every write of its own to the save code before the answer is used, so does this.
  const fetch=async(url,options)=>{const result=await server.fetch(url,options);if(!alive)await new Promise(()=>{});if(result.step)window.Desk.save.wrote(project.id,...result.step);return result;};
  const names={window,document,fetch,addEventListener:on,removeEventListener(){},dispatchEvent:emit,Event:Happening,CustomEvent:Happening,Date:{now:()=>clock.now},console:{error(){},warn(){}},
   setTimeout:(fn,ms)=>clock.set(live(fn),ms),setInterval:(fn,ms)=>clock.set(live(fn),ms,ms),clearTimeout:id=>clock.clear(id),sessionStorage:{getItem:k=>session.get(k)??null,setItem:(k,v)=>session.set(k,v)}};
- for(const file of ['desk-core.js','desk-store.js','desk-save.js']){load(file,names);Object.assign(window.Desk,{ask:async()=>true,strip:v=>String(v??''),nameOf:r=>r?.name||'',tableLabel:t=>t});}
+ load('desk-words.js',names);for(const file of ['desk-core.js','desk-store.js','desk-save.js']){load(file,names);Object.assign(window.Desk,{ask:async()=>true,strip:v=>String(v??''),nameOf:r=>r?.name||'',tableLabel:t=>t});}
  const D=window.Desk,w={window,document,told,D,save:D.save,s:null,emit:type=>emit(new Happening(type)),
   async load(...names){w.s=await D.Store.open(project,names);},item:id=>w.s.get('ItemCfg',id),type(id,field,value){w.s.set('ItemCfg',id,field,value);},
   async run(){const done=D.save.run();await clock.tick(0);return done;},

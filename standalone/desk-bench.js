@@ -175,7 +175,8 @@ class Page {
   }
   rowsAll() { const list = this.def.list, keep = list.filter; list.filter = null; try { return this.rowsOf(this.def, this.source() === 'changed' ? 'mine' : this.source()).map(x => x[1]); } finally { list.filter = keep; } }
   title(r, t = this.def) { return strip(t.list?.name ? t.list.name(r, this) : nameOf(r)) || '未命名'; }
-  name(spec, id) { for (const t of String(spec).split(/\s*\/\s*/)) { const r = this.s.ref(t, id); if (r) return D.titleOf(t, r, this.s, id) || D.tableLabel(t) + ' ' + id; } if (/TalkCfg|OptionCfg/.test(spec)) return this.s.talkNames[spec + id] || '#' + id; return Number(id) === 0 && spec === 'PersonCfg' ? '主角' : this.s.wait.size ? '…' : '已删除的内容 ' + id; }
+  /* 没有填写的编号在游戏里等于 0 */
+  name(spec, id) { id ??= 0; for (const t of String(spec).split(/\s*\/\s*/)) { const r = this.s.ref(t, id); if (r) return D.titleOf(t, r, this.s, id) || D.tableLabel(t) + ' ' + id; } if (/TalkCfg|OptionCfg/.test(spec)) return this.s.talkNames[spec + id] || '#' + id; return Number(id) === 0 ? spec === 'PersonCfg' ? '主角' : '未选择' : this.s.wait.size ? '…' : '已删除的内容 ' + id; }
   talkName(spec, id) { if (spec + id in this.s.talkNames) return; const s = this.s; s.talkNames[spec + id] = '…'; D.api('bench-talks?' + new URLSearchParams({ projectId: s.project.id, kind: spec === 'OptionCfg' ? 'option' : 'talk', ids: id })).then(r => { const x = r.rows[0]; s.talkNames[spec + id] = x ? (x.who ? x.who + '：' : '') + (x.text || '空白对话').slice(0, 40) : '已删除的对话 ' + id; s.onChange(true); }).catch(() => {}); }
   form(table, id, ro) { return form(this, table, id, ro ?? (this.readOnly || !this.editable(table, id))); }
   editable(table, id) { return !this.readOnly && (this.s.mine(table, id) || (table === this.table ? this.fixed() : !!this.s.meta[table]?.fixed) || this.def.open === true); }

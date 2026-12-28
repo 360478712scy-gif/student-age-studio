@@ -29,7 +29,7 @@ def warm(game,skip=()):
         for n in range(tries):
             try:fn();return True,''
             except Exception as e:
-                message=str(e) or '缓存失败'
+                message=f'{type(e).__name__}: {e}'  # media_warmup puts it into words and keeps the original
                 if n+1<tries:time.sleep(min(5,n+1))
         return False,message
     def report(done,total,failed,retrying=False):

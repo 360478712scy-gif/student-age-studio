@@ -84,6 +84,6 @@ def asset_name(row, kind, records=None, name_index=None):
                 return labels[numbered[1]] + ' ' + str(int(numbered[2]))
         if _han(stem):
             return stem
-    kind_name = ('背景音乐' if row.get('type') in (1, '1') else '音效') if kind == 'audio' else {'background':'场景', 'cg':'插画', 'portrait':'人物立绘'}.get(kind, '素材')
+    kind_name = {'1':'背景音乐', '3':'环境音'}.get(str(row.get('type')), '音效') if kind == 'audio' else {'background':'场景', 'cg':'插画', 'portrait':'人物立绘', 'avatar':'头像', 'item':'物品'}.get(kind, '素材')
     identifier = row.get('id')
     return kind_name + (' ' + str(identifier) if identifier is not None and str(identifier) else '（未命名）')

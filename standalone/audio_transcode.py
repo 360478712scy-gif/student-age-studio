@@ -8,6 +8,7 @@ import time
 import wave
 from pathlib import Path
 
+import wording
 from platform_support import process_options
 from video_transcode import _fast_start
 
@@ -54,6 +55,7 @@ def _run(command, deadline, outputs=()):
             errors.seek(0)
             log = errors.read(1024 * 1024).decode('utf-8', errors='replace')
             if process.returncode or _CORRUPTION.search(log):
+                wording.keep(log[-3000:], '音频转换')
                 if 'Unknown encoder' in log or 'Encoder not found' in log:
                     raise ValueError('音频转换组件不支持 AAC，请重新安装完整客户端。')
                 raise ValueError('无法解码这个音频，请使用包含音轨的完整、未损坏文件。')

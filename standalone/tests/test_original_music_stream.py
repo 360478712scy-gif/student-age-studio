@@ -72,7 +72,7 @@ class OriginalMusicStreamTests(unittest.TestCase):
                 header = b''
                 while b'\r\n\r\n' not in header:
                     header += client.recv(1024)
-                self.assertIn(b'206 Partial Content', header)
+                self.assertIn(b'HTTP/1.1 206 ', header)
                 self.assertTrue(entered.wait(1))
                 # Keep the client open without reading the remaining 32 MiB.
                 request = urllib.request.Request(self.app.origin + '/api/display-settings',

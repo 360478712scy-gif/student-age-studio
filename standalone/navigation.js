@@ -12,6 +12,8 @@ document.addEventListener('keydown',event=>{
  else if(key==='escape'&&!document.querySelector('dialog[open]'))event.preventDefault();
 },true);
 document.addEventListener('wheel',event=>{if(event.ctrlKey||event.metaKey)event.preventDefault();},{passive:false});
+// 文件落在不接收它的位置时，网页会离开编辑器去打开这个文件
+for(const name of ['dragover','drop'])window.addEventListener(name,event=>{if(!event.defaultPrevented&&[...event.dataTransfer?.types||[]].includes('Files')){event.preventDefault();event.dataTransfer.dropEffect='none';}});
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 document.body.classList.add('studio-navigation');
 const notice=document.createElement('div');notice.id='studio-navigation-notice';notice.hidden=true;notice.setAttribute('role','alert');document.body.append(notice);
@@ -27,7 +29,7 @@ function key(v){if(!v)return '';const s=v.state||{};return JSON.stringify([v.pro
 function updateCurrent(){const value=capture();if(cursor>=0&&key(entries[cursor])===key(value))entries[cursor]=value;}
 function record(){scheduled=null;if(busy())return;const value=capture();if(!value)return;if(key(entries[cursor])===key(value))entries[cursor]=value;else{entries.splice(cursor+1);entries.push(value);if(entries.length>100)entries.shift();cursor=entries.length-1;}render();}
 function changed(){if(scheduled)return;scheduled=setTimeout(record,90);}
-function error(e){notice.hidden=true;window.STUDIO_NOTIFY?.(e?.message||String(e),true);}
+function error(e){notice.hidden=true;window.STUDIO_REPORT_ERROR?.(e);}
 // 一闪而过的忙碌不显示：换页、保存通常只有几十毫秒，按钮和提示跟着变一下再变回来就是闪动。持续久了才显示
 const lags={};
 function lag(name,on,ms){const l=lags[name]||={since:0,timer:0};if(!on){l.since=0;clearTimeout(l.timer);l.timer=0;return false;}l.since||=performance.now();const left=ms-(performance.now()-l.since);if(left<=0)return true;l.timer||=setTimeout(()=>{l.timer=0;render();},left+4);return false;}
@@ -58,12 +60,12 @@ async function backupAll(){
 // All automatic transitions share one policy; explicit Save never goes through it.
 async function setAutoSave(value){
  if(preferencePromise)return preferencePromise;
- preferencePromise=(async()=>{const response=await fetch('/api/display-settings',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:JSON.stringify({autoSave:!!value})});const result=await response.json();if(!response.ok||result.error)throw Error(result.error||'自动保存设置未能写入');autoSave=result.autoSave===true;window.STUDIO_AUTO_SAVE=autoSave;})();render();
+ preferencePromise=(async()=>{const response=await fetch('/api/display-settings',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:JSON.stringify({autoSave:!!value})});const result=await window.STUDIO_ANSWER(response);if(!response.ok||result.error)throw Error(result.error||'自动保存设置未能写入');autoSave=result.autoSave===true;window.STUDIO_AUTO_SAVE=autoSave;})();render();
  try{await preferencePromise;}finally{preferencePromise=null;render();}
 }
 async function setSaveOnExit(value){
  if(preferencePromise)await preferencePromise;
- preferencePromise=(async()=>{const r=await fetch('/api/display-settings',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':STUDIO_TOKEN},body:JSON.stringify({saveOnExit:!!value})});const v=await r.json();if(!r.ok)throw Error(v.error);saveOnExit=v.saveOnExit;window.STUDIO_SAVE_ON_EXIT=saveOnExit;})();
+ preferencePromise=(async()=>{const r=await fetch('/api/display-settings',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':STUDIO_TOKEN},body:JSON.stringify({saveOnExit:!!value})});const v=await window.STUDIO_ANSWER(r);if(!r.ok)throw Error(v.error||'退出设置未能写入');saveOnExit=v.saveOnExit;window.STUDIO_SAVE_ON_EXIT=saveOnExit;})();
  try{await preferencePromise;}finally{preferencePromise=null;render();}
 }
 function askToLeave(closing){

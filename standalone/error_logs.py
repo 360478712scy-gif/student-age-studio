@@ -11,6 +11,7 @@ import traceback
 
 from game_locator import settings_path
 from platform_support import lock_file, unlock_file
+import wording
 
 APP_VERSION = '2.0.1'
 
@@ -146,4 +147,4 @@ class ErrorLogs:
         name = self.write(error, operation=operation, private=private)
         suffix = (' 错误日志已生成，可在“工坊设置 → 错误日志”查看。' if name else
                   ' 错误日志未能写入，请检查软件数据目录的写入权限或剩余空间。')
-        return {'error': message + suffix, 'code': code, 'errorLog': name}
+        return {'error': wording.words(message) + suffix, 'code': code, 'errorLog': name}

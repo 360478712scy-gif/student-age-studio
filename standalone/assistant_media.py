@@ -17,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 import assistant_links as links
+import wording
 
 RATIOS = {'1:1': 1, '16:9': 16 / 9, '9:16': 9 / 16, '3:2': 1.5, '2:3': 2 / 3, '4:3': 4 / 3, '3:4': .75, '21:9': 21 / 9}
 IMAGE = {
@@ -40,9 +41,20 @@ SECRET = ('authorization', 'x-goog-api-key', 'xi-api-key')  # the headers that c
 SIZES = {'立绘': (1024, 2304), '表情': (1024, 1024), '背景': (2560, 1440), 'CG': (2560, 1440), '图标': (1024, 1024), '头像': (1024, 1024), '配图': (1152, 864)}
 
 
-def _error(text, code='error'):
+def _error(text, code='error', cause=''):
     import studio_agent
-    return studio_agent.AgentError(text, code=code)
+    return studio_agent.AgentError(text, code=code, cause=cause)
+
+
+def _refused(said, hint='', status=0, what='服务拒绝了请求', code='media_failed'):
+    """What a service complains about: its own words when they are Chinese, else the cause as far as it is known. The original goes to the AI and into the error log."""
+    import assistant
+    own = wording.words(said) if wording.HAN.search(said) else ''
+    if own != said:
+        wording.keep(said, '图片与音频接口')
+    if own:
+        return _error(f'{hint}服务返回：{own}', code, said)
+    return _error(hint or assistant._cause(said, talk=False) or f'{"服务暂时不可用" if status >= 500 else what}{f"（错误 {status}）" if status else ""}。详细原因已写入错误日志。', code, said)
 
 
 def _why(raw, status):
@@ -88,7 +100,7 @@ def _call(url, body=None, headers=None, timeout=600, method=None):
     except urllib.error.HTTPError as error:
         text = told(_why(error.read().decode('utf-8', 'replace'), error.code))
         hint = {401: '密钥无效或已过期。', 402: '账户余额不足。', 403: '该密钥没有使用此模型的权限，或模型尚未在控制台开通。', 404: '接口地址或模型名称不正确。', 429: '请求过于频繁，或额度已用完。'}.get(error.code, '')
-        failed = _error(f'{hint}服务返回：{text}', 'media_failed')
+        failed = _refused(text, hint, error.code)
         failed.status = error.code
         raise failed from None
     except TimeoutError:
@@ -97,7 +109,8 @@ def _call(url, body=None, headers=None, timeout=600, method=None):
         raise _error('连接在传输途中中断。该请求可能已经计费，未自动重试。', 'media_broken') from None
     except OSError as error:
         reason = getattr(error, 'reason', None) or error
-        raise _error('生成超时。该请求可能仍在计费，未自动重试。' if isinstance(reason, TimeoutError) else f'无法连接服务：{told(str(reason))}', 'media_offline') from None
+        wording.keep(error, '图片与音频接口')
+        raise _error('生成超时。该请求可能仍在计费，未自动重试。' if isinstance(reason, TimeoutError) else f'无法连接服务：{wording.why(error)}。', 'media_offline', told(str(reason))) from None
     except ValueError:
         raise _error('接口地址或密钥的格式无效。请检查地址是否以 https:// 开头，密钥中是否混入了其他文字。', 'media_setup') from None
 
@@ -121,7 +134,7 @@ def _answered(raw):
     if not isinstance(value, dict):
         raise _error('服务返回的内容无法识别。请检查接口地址是否正确。', 'media_answer')
     if value.get('error') and not any(value.get(k) for k in ('data', 'images', 'steps', 'choices', 'content')):
-        raise _error('服务返回：' + _why(raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else raw, 200), 'media_failed')
+        raise _refused(_why(raw.decode('utf-8', 'replace') if isinstance(raw, bytes) else raw, 200))
     return value
 
 
@@ -246,7 +259,7 @@ def picture(assistant, prompt, size=(1024, 1024), refs=(), transparent=False, ma
         first = found[0] if isinstance(found, list) and found else {}
         first = first if isinstance(first, dict) else {'url': first}  # some relays send the bare address
         if first.get('error'):
-            raise _error('服务未能生成图片：' + str(first['error'].get('message') if isinstance(first['error'], dict) else first['error'])[:200], 'media_failed')
+            raise _refused(str(first['error'].get('message') if isinstance(first['error'], dict) else first['error'])[:200], what='服务未能生成图片')
         hit = first.get('b64_json') or (_fetch(first['url']) if first.get('url') else None)
     if not hit:
         raise _error('服务没有返回图片，可能被内容审核拦截。请调整描述后再试。', 'media_empty')
@@ -337,7 +350,7 @@ def generate_audio(h, a):
     raw, spec = sound(h.assistant, prompt, kind, seconds, bool(a.get('loop', kind != 'sound')))
     tail = assistant_web.sound_tail(raw)
     if not tail:  # a page or a message instead of a sound: do not keep it as one
-        raise _error(f'服务没有返回音频：{_why(raw[:2000].decode("utf-8", "replace"), "内容为空") if raw else "内容为空"}。请稍后再试。', 'media_empty')
+        raise _refused(_why(raw[:2000].decode('utf-8', 'replace'), 200), what='服务没有返回音频', code='media_empty') if raw else _error('服务没有返回音频：内容为空。请稍后再试。', 'media_empty')
     path = _save(h, raw, a.get('name') or {'music': '音乐', 'sound': '音效', 'ambient': '环境音'}[kind], tail)
     h.assistant._put(h.session, {'k': 'audio', 'path': str(path), 'name': str(a.get('name') or '')[:40], 'prompt': prompt[:600]})
     return {'file': str(path), 'service': spec['name'], 'next': f'用 import_assets 导入，as="{kind}"，再用 set_music 或台词的 sound 使用。'}
@@ -362,7 +375,8 @@ def check(assistant, what):
     except Exception as error:
         if getattr(error, 'status', 0) in (404, 405):
             return {'ok': True, 'message': '已连接。该服务不提供检查接口，首次生成时确认密钥是否可用。'}
-        return {'ok': False, 'message': getattr(error, 'message', str(error))}
+        wording.keep(error, '检查图片与音频接口')
+        return {'ok': False, 'message': wording.told(error, '接口检查未完成。详细原因已写入错误日志。')}
     return {'ok': True, 'message': '密钥可用。'}
 
 

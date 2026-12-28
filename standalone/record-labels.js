@@ -20,7 +20,7 @@ async function setVisible(value){
  const previous=shown;busy=true;shown=!!value;apply();
  try{
   const response=await fetch('/api/display-settings',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:JSON.stringify({showRecordIds:shown})});
-  const result=await response.json();if(!response.ok)throw Error(result.error||'显示设置保存失败');
+  const result=await window.STUDIO_ANSWER(response);if(!response.ok)throw Error(result.error||'显示设置保存失败');
   shown=result.showRecordIds;return true;
  }catch(error){shown=previous;throw error;}finally{busy=false;apply();}
 }

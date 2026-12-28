@@ -28,8 +28,80 @@ if hasattr(sys.stderr,'reconfigure'): sys.stderr.reconfigure(encoding='utf-8')
 WEBVIEW_REQUIREMENT = ('未检测到可用的 Microsoft Edge WebView2 Runtime。\n'
     '编辑器不能使用旧的 IE 内核，否则会出现布局错乱并停在“正在读取模组”。\n\n'
     '请安装或修复微软 WebView2 Evergreen Runtime 后重新打开编辑器：\n'
-    'https://developer.microsoft.com/microsoft-edge/webview2/\n\n'
+    'https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/\n\n'
     '本次未打开模组，也未修改模组文件。')
+
+# pywebview's own words, should it come to show one of them.
+WORDS = {'global.quitConfirmation': '退出拾光工坊', 'global.ok': '确定', 'global.quit': '退出', 'global.cancel': '取消', 'global.saveFile': '保存文件',
+         'windows.fileFilter.allFiles': '所有文件', 'windows.fileFilter.otherFiles': '其他文件类型'}
+# What a folder panel asks for, as in StudioApp.swift.
+FOLDERS = {'portrait': '人物立绘', 'background': '场景', 'cg': 'CG', 'audio': '声音', 'video': '视频素材', 'social': '动态配图', 'avatar': '人物头像', 'item': '物品图片', 'mods': '可编辑模组', 'game': '游戏', 'cache': '缓存', 'backup': '备份', 'comfyui': 'ComfyUI '}
+panel = {'title': '选择文件夹'}
+
+def speak_chinese():
+    """WebView2 and Windows have words of their own: menus, dialogs, hints on fields, the page for an address that does not answer, folder
+    panels. They take the language of Windows unless they are told. None of this may keep the editor from starting."""
+    os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']=(os.environ.get('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','')+' --lang=zh-CN').strip()
+    try:  # pywebview has no setting for the language
+        from webview.platforms import edgechromium
+        create = edgechromium.CoreWebView2CreationProperties
+        def properties():
+            made = create()
+            try: made.Language = 'zh-CN'
+            except Exception: pass
+            return made
+        edgechromium.CoreWebView2CreationProperties = properties
+    except Exception: pass
+    try:  # nor for the title of a folder panel
+        from webview.platforms.winforms import OpenFolderDialog
+        show = OpenFolderDialog.show
+        OpenFolderDialog.show = lambda parent=None, folder=None, several=False, title=None: show(parent, folder, several, title or panel['title'])
+    except Exception: pass
+    try:  # the panels of Windows, where its Chinese texts are installed
+        import ctypes
+        ctypes.WinDLL('kernel32').SetProcessPreferredUILanguages(8, ctypes.create_unicode_buffer('zh-CN\0'), None)
+    except Exception: pass
+
+def explain_empty_window():
+    """Windows that share a profile need equal settings. While a version from before the Chinese ones is still open, WebView2 refuses this
+    window, and pywebview would leave it empty without a word."""
+    try:
+        from webview.platforms import edgechromium
+        ready = edgechromium.EdgeChrome.on_webview_ready
+        def answered(self, sender, args):
+            ready(self, sender, args)
+            try:
+                if args.IsSuccess or self.form.IsDisposed or not self.form.Visible: return
+                from error_logs import ErrorLogs
+                logs, detail = ErrorLogs(), str(args.InitializationException)
+                name = logs.write(detail=detail, operation='创建编辑器窗口')
+                notice(('另一个拾光工坊窗口仍在运行，且版本或缓存设置不同，无法同时显示。请关闭该窗口后重新打开。' if '8007139f' in detail.lower()  # ERROR_INVALID_STATE
+                    else 'WebView2 未能启动，编辑器无法显示。请重新打开；仍无法显示时，修复或重新安装 WebView2 Runtime。')
+                    +'\n\n详细日志：\n'+(str(logs.root / name) if name else '错误日志无法写入：' + str(logs.root)), '拾光工坊 2.0 · 启动诊断')
+                self.form.Close()
+            except Exception: pass
+        edgechromium.EdgeChrome.on_webview_ready = answered
+    except Exception: pass
+
+def notice(text, title):
+    """A message of Windows. Its button speaks the language of Windows, so it is named while the message opens; whatever happens to that, the message appears."""
+    import ctypes
+    from ctypes import wintypes
+    user, hook = ctypes.WinDLL('user32'), None
+    try:
+        Watcher = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user.SetDlgItemTextW.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LPCWSTR]
+        user.SetWindowsHookExW.argtypes, user.SetWindowsHookExW.restype = [ctypes.c_int, Watcher, wintypes.HINSTANCE, wintypes.DWORD], wintypes.HHOOK
+        user.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+        @Watcher
+        def opening(code, window, _):
+            if code == 5:  # HCBT_ACTIVATE. The only button of a message has the number of OK or of Cancel
+                for button in (1, 2): user.SetDlgItemTextW(window, button, '确定')
+            return 0
+        hook = user.SetWindowsHookExW(5, opening, None, ctypes.WinDLL('kernel32').GetCurrentThreadId())  # WH_CBT, for this thread only
+    except Exception: pass
+    user.MessageBoxW(None, text, title, 16)
+    if hook: user.UnhookWindowsHookEx(hook)
 
 def require_modern_webview():
     import importlib
@@ -90,7 +162,7 @@ def main():
     if '--extract' in sys.argv:
         i=sys.argv.index('--extract'); name=sys.argv[i+1]
         # Any script of the selected version. A fixed list would refuse workers that an online update brings along later.
-        if not name.isidentifier() or not (WEB/(name+'.py')).is_file(): raise ValueError('Unknown worker')
+        if not name.isidentifier() or not (WEB/(name+'.py')).is_file(): raise ValueError('后台组件缺失，请重新安装完整客户端。')
         sys.argv=[str(WEB/(name+'.py')),*sys.argv[i+2:]]
         runpy.run_path(sys.argv[0],run_name='__main__'); return
     from child_processes import own_children
@@ -117,6 +189,7 @@ def main():
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("StudentAgeStudio.WebView2")
     os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS']=(os.environ.get('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','')+' --autoplay-policy=no-user-gesture-required').strip()
     require_modern_webview()
+    speak_chinese(); explain_empty_window()
     host=server.create_server(args)
     threading.Thread(target=host.serve_forever,daemon=True).start()
     import webview
@@ -130,13 +203,10 @@ def main():
             return True
         def show_theme(self, shown):
             dress(window, 'day' if shown == 'day' else 'night')
-        def choose_game(self):
-            result=window.create_file_dialog(webview.FileDialog.FOLDER)
-            return result[0] if result else None
+        def choose_game(self): return self.choose_folder('game')
+        def choose_mods(self): return self.choose_folder('mods')
         def choose_folder(self, kind=None):
-            result=window.create_file_dialog(webview.FileDialog.FOLDER)
-            return result[0] if result else None
-        def choose_mods(self):
+            panel['title']='选择'+FOLDERS.get(kind,'素材')+'文件夹'
             result=window.create_file_dialog(webview.FileDialog.FOLDER)
             return result[0] if result else None
     from error_logs import APP_VERSION, display_version
@@ -175,7 +245,7 @@ def main():
                 time.sleep(5);result=window.evaluate_js(Path(args.qa_script).read_text(encoding='utf-8'))
                 Path(args.qa_result).write_text(json.dumps({'ok':True,'result':result},ensure_ascii=False),encoding='utf-8')
             except Exception as e: Path(args.qa_result).write_text(json.dumps({'ok':False,'error':str(e)}),encoding='utf-8')
-    try: webview.start(ready,gui='edgechromium',private_mode=False,storage_path=str(storage))
+    try: webview.start(ready,localization=WORDS,gui='edgechromium',private_mode=False,storage_path=str(storage))
     finally:
         host.shutdown();host.server_close()
         import portraits
@@ -209,9 +279,9 @@ if __name__=='__main__':
                     report_path = write_report(report, Path(directory) / 'report.json')
                     subprocess.run([str(launcher), '--startup-error', str(report_path)], check=False)
                 raise SystemExit(43)
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(None,report['summary']+'\n\n详细日志：\n'+diagnostic,'拾光工坊 2.0 · 启动诊断',16)
+            notice(report['summary']+'\n\n详细日志：\n'+diagnostic,'拾光工坊 2.0 · 启动诊断')
         elif not WORKER:
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(None,'编辑器意外停止。未保存的修改保留在草稿中，重新打开后恢复。\n\n详细日志：\n'+diagnostic,'拾光工坊 2.0',16)
+            from startup_diagnostics import cause
+            why = cause(error)
+            notice('编辑器意外停止'+('：'+why if why else '')+'。未保存的修改保留在草稿中，重新打开后恢复。\n\n详细日志：\n'+diagnostic,'拾光工坊 2.0')
         raise

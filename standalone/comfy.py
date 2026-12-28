@@ -20,6 +20,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import wording
+
 PORTS = (8188, 8000, 8189)
 IDLE_SECONDS = 420
 WORDS = re.compile(r'抠图|去背|去底|移除背景|matting|rembg|remove[\s_-]*b(ack)?g|cut[\s_-]*out', re.I)
@@ -184,7 +186,7 @@ class Comfy:
         url, limit = f'http://127.0.0.1:{port}', time.monotonic() + 150
         while time.monotonic() < limit:
             if self.process.poll() is not None:
-                raise ComfyError('ComfyUI 启动失败：' + self._tail())
+                raise self._failed('ComfyUI 启动失败', self._tail())
             if _alive(url):
                 self.url, self.used = url, time.monotonic()
                 threading.Thread(target=self._sleep, daemon=True).start()
@@ -195,9 +197,16 @@ class Comfy:
 
     def _tail(self):
         try:
-            return (self.root / 'comfy.log').read_text(encoding='utf-8', errors='replace')[-400:].strip()
+            return (self.root / 'comfy.log').read_text(encoding='utf-8', errors='replace')[-4000:].strip()
         except OSError:
             return ''
+
+    @staticmethod
+    def _failed(what, said):
+        """ComfyUI speaks English: the cause is named where it is known, its own words go into the error log."""
+        wording.keep(said, 'ComfyUI')
+        cause = wording.output(said, '')
+        return ComfyError(what + ('：' + cause if cause else '') + '。')
 
     def _sleep(self):
         while self.process and self.process.poll() is None:
@@ -269,7 +278,7 @@ class Comfy:
                         shot = next((i for o in (done.get('outputs') or {}).values() for i in o.get('images') or []), None)
                         if not shot:
                             words = next((m[1].get('exception_message') for m in (done.get('status') or {}).get('messages') or [] if m[0] == 'execution_error'), '')
-                            raise ComfyError('ComfyUI 抠图失败。' + str(words or '')[:200])
+                            raise self._failed('ComfyUI 抠图失败', str(words or ''))
                         with urllib.request.urlopen(self.url + '/view?' + urllib.parse.urlencode({k: shot.get(k) or '' for k in ('filename', 'subfolder', 'type')}), timeout=60) as answer:
                             with Image.open(io.BytesIO(answer.read())) as result:
                                 result.load()
@@ -279,6 +288,7 @@ class Comfy:
                     time.sleep(.35)
                 raise ComfyError('ComfyUI 抠图超时。')
             except urllib.error.HTTPError as error:
-                raise ComfyError('ComfyUI 拒绝了抠图请求：' + error.read().decode('utf-8', 'replace')[:300]) from error
+                raise self._failed('ComfyUI 拒绝了抠图请求', error.read().decode('utf-8', 'replace')) from error
             except OSError as error:
-                raise ComfyError(f'与 ComfyUI 的连接中断：{error}') from error
+                wording.keep(error, 'ComfyUI')
+                raise ComfyError(f'与 ComfyUI 的通信中断：{wording.why(error)}。') from error

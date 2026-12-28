@@ -27,7 +27,7 @@ async function prepare() {
   if (!await ask({ title: '下载语音识别组件', text: `识别在本机完成。需下载约 ${Math.round(v.size / 1048576)} MB，仅此一次。`, yes: '下载' })) return null; await install(); return null;
 }
 async function install() { await call('install'); toast('正在下载语音识别组件，可继续编辑。'); const t = setInterval(async () => { const v = await look(true).catch(() => null); if (!v || v.loading && !v.loading.error) { emit(); return; } clearInterval(t); emit(); toast(v.loading?.error ? '下载失败：' + v.loading.error : '语音识别已可使用。', v.loading?.error ? 'note' : undefined); }, 1500); }
-const refused = e => e?.name === 'NotAllowedError' ? '麦克风权限未开启，可在系统设置的“隐私”中允许拾光工坊使用麦克风。' : e?.name === 'NotFoundError' ? '未找到麦克风。' : e?.name === 'NotReadableError' ? '麦克风正被其他程序使用。' : /[\u4e00-\u9fff]/.test(e?.message) ? e.message : '无法使用麦克风。';
+const refused = e => e?.name === 'NotAllowedError' ? '麦克风权限未开启，可在系统设置的“隐私”中允许拾光工坊使用麦克风。' : e?.name === 'NotFoundError' ? '未找到麦克风。' : e?.name === 'NotReadableError' ? '麦克风正被其他程序使用。' : /[\u4e00-\u9fff]/.test(e?.message) ? window.STUDIO_TELL(e) : (window.STUDIO_KEEP(e), '无法使用麦克风。');
 
 /* ── 收音 ── Mac 由主程序收音（网页收音在 WKWebView 里会断续），其他系统由网页收音；交来的都是 0.1 秒一段的 16 kHz 单声道 PCM16 */
 const mac = window.webkit?.messageHandlers, host = window.STUDIO_NATIVE_CAPABILITIES?.microphone && mac?.studioMicrophone; let serial = 0;
@@ -57,7 +57,7 @@ async function pump(me) {
 function heard(v, me) { const text = String(v.final || '').trim(); if (v.problem) toast(v.problem, 'note'); if (!text && !v.clip) return emit(); if (text && quick(text)) return emit(); window.DeskAI.heard(text, { clip: v.clip, free: me.free }); emit(); }
 
 /* 第一次把录音交给某个 AI 工具时说明一次 */
-function tell(name) { if (!name) return; const told = D.state.get('voice-told', []); if (told.includes(name)) return; D.state.set('voice-told', [...told, name].slice(-20)); toast(`录音随消息发送给 ${name}。可在“工坊设置 › AI 助手”中改为仅在本机识别。`, 'note'); }
+function tell(name) { if (!name) return; const told = D.state.get('voice-told', []); if (told.includes(name)) return; D.state.set('voice-told', [...told, name].slice(-20)); toast(`录音随消息发送给“${name}”。可在“工坊设置 › AI 助手”中改为仅在本机识别。`, 'note'); }
 const start = me => call('start', JSON.stringify({ link: link(), model: window.DeskAI?.model?.() || null, names: names(), project: window.STUDIO_CURRENT_PROJECT?.(), handsFree: me.free }));
 async function begin(free = false) {
   if (now) return; const me = now = { free, queue: [], text: '', wait: '', level: 0, at: performance.now(), state: 'open' }; emit();

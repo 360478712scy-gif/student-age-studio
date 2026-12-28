@@ -21,7 +21,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
    window.draft={content:'未保存'};window.STUDIO_PICKER_CONTEXT=()=>({project:{id:'local:qa',name:'QA'},revision:'r1',doc:{persons:{},draft},localIds:{}});
    window.openRecords=()=>STUDIO_ASSET_PICKER.pickRecords('portrait',{title:'表情',multiple:true,rows:[{id:1,name:'普通',selectionOnly:true},{id:2,name:'微笑',selectionOnly:true}],image:()=>'/image.png'});
   });
-  await page.addScriptTag({path:path.resolve(__dirname,'../desk-core.js')});await page.addScriptTag({path:path.resolve(__dirname,'../asset-picker.js')});
+  for(const file of ['desk-words.js','desk-core.js','asset-picker.js'])await page.addScriptTag({path:path.resolve(__dirname,'..',file)});
   for(let i=0;i<50;i++){
    await page.evaluate(()=>{window.picked=openRecords()});
    await page.waitForFunction(()=>document.querySelectorAll('[data-picker-asset-id]').length===2,null,{timeout:6000});

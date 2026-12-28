@@ -27,6 +27,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import wording
+
 WINDOWS = os.name == 'nt'
 HOME = Path.home()
 SOUND, SOUND_LIMIT = 'connector_openai_audiogen', 120 << 20  # Codex's own sound tool
@@ -35,7 +37,7 @@ MCP = 'studio'  # the name our tools carry inside every AI tool
 
 
 class LinkError(Exception):
-    pass
+    """Carries the words of a tool or a service as they came. Assistant.said puts them into Chinese and keeps the original."""
 
 
 def secure():
@@ -202,7 +204,8 @@ def _spawn(command, cwd, env):
     try:
         return subprocess.Popen(command, cwd=str(cwd), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **flags)
     except OSError as error:
-        raise LinkError(f'无法启动 {Path(name).name}：{error.strerror or error}') from error
+        wording.keep(error, '启动 AI 工具')
+        raise LinkError(f'无法启动 {Path(name).name}：{wording.why(error)}。') from error
 
 
 def _end(process):
@@ -407,6 +410,18 @@ class Driver:
         return match[1] if match and (not known or any(t['name'] == match[1] for t in known())) else None
 
 
+def _reason(text, other=''):
+    """Why a tool asks for permission. In English it is a set phrase of the tool; what it wants stands beside it anyway."""
+    return str(text) if wording.HAN.search(str(text or '')) else other if text else ''
+
+
+def _wider(given):
+    """The room Codex asks for, in words."""
+    files = given.get('fileSystem') or {}
+    said = ['访问网络'] * bool((given.get('network') or {}).get('enabled')) + [f'{verb} {path}' for key, verb in (('read', '读取'), ('write', '写入')) for path in files.get(key) or []]
+    return '\n'.join(said) or json.dumps(given, ensure_ascii=False)[:600]
+
+
 def _about(given):
     """What a tool asks permission for, in the words the author can judge it by."""
     if not isinstance(given, dict):
@@ -556,7 +571,7 @@ class CodexDriver(Driver):
                 self.fetches[-1].start()
         elif kind == 'mcpToolCall':
             result = item.get('result') or {}
-            self.emit({'t': 'tool', 'id': ident, 'name': item.get('tool'), 'ours': item.get('server') == MCP, 'input': item.get('arguments'), 'status': 'run' if not finished else 'ok' if item.get('status') == 'completed' and not result.get('isError') else 'bad', 'result': _words(result.get('content')) or (item.get('error') or {}).get('message', '')})
+            self.emit({'t': 'tool', 'id': ident, 'name': item.get('tool'), 'ours': item.get('server') == MCP, 'title': '' if item.get('server') == MCP else _called(item.get('tool')), 'input': item.get('arguments'), 'status': 'run' if not finished else 'ok' if item.get('status') == 'completed' and not result.get('isError') else 'bad', 'result': _words(result.get('content')) or (item.get('error') or {}).get('message', '')})
         elif kind == 'commandExecution':
             self.emit({'t': 'tool', 'id': ident, 'name': 'command', 'input': {'command': item.get('command')}, 'status': 'run' if not finished else 'ok' if item.get('status') == 'completed' and not item.get('exitCode') else 'bad', 'result': str(item.get('aggregatedOutput') or '')[-2000:]})
         elif kind == 'fileChange':
@@ -586,7 +601,8 @@ class CodexDriver(Driver):
                 with urllib.request.urlopen(link, timeout=90, context=secure()) as answer:
                     data = answer.read(SOUND_LIMIT + 1)
             except OSError as error:
-                self.emit({'t': 'note', 'text': f'音频下载失败：{getattr(error, "reason", error)}'})
+                wording.keep(error, '下载生成的音频')
+                self.emit({'t': 'note', 'text': f'音频下载失败：{wording.why(error)}。'})
                 continue
             tail = {b'RIFF': '.wav', b'OggS': '.ogg', b'fLaC': '.flac'}.get(data[:4]) or ('.mp3' if data[:3] == b'ID3' or data[:1] == b'\xff' and data[1:2] and data[1] & 0xe0 == 0xe0 else '')
             if len(data) > SOUND_LIMIT or not tail:
@@ -608,16 +624,17 @@ class CodexDriver(Driver):
         """Codex asks before anything outside its sandbox. The editor's own tools never ask."""
         try:
             if method == 'item/commandExecution/requestApproval':
-                choice = self.ask({'title': '运行命令', 'detail': _about(p), 'reason': p.get('reason') or ''})
+                choice = self.ask({'title': '运行命令', 'detail': _about(p), 'reason': _reason(p.get('reason'), '该命令超出默认的权限范围。')})
                 return self.wire.reply(ident, {'decision': {'allow': 'accept', 'always': 'acceptForSession'}.get(choice, 'decline')})
             if method == 'item/fileChange/requestApproval':
-                choice = self.ask({'title': '修改文件', 'detail': self._changed(p), 'reason': p.get('reason') or ''})
+                choice = self.ask({'title': '修改文件', 'detail': self._changed(p), 'reason': _reason(p.get('reason'), '该修改超出默认的权限范围。')})
                 return self.wire.reply(ident, {'decision': {'allow': 'accept', 'always': 'acceptForSession'}.get(choice, 'decline')})
             if method == 'item/permissions/requestApproval':
-                choice = self.ask({'title': '扩大访问范围', 'detail': json.dumps(p.get('permissions') or {}, ensure_ascii=False)[:600], 'reason': p.get('reason') or ''})
+                choice = self.ask({'title': '扩大访问范围', 'detail': _wider(p.get('permissions') or {}), 'reason': _reason(p.get('reason'))})
                 return self.wire.reply(ident, {'permissions': (p.get('permissions') or {}) if choice in ('allow', 'always') else {}, 'scope': 'session' if choice == 'always' else 'turn'})
             if method == 'mcpServer/elicitation/request':
-                choice = 'allow' if p.get('serverName') == MCP else self.ask({'title': '使用外部工具', 'detail': p.get('message') or p.get('serverName') or ''})
+                said, named = str(p.get('message') or ''), re.search(r'tool "([^"]+)"', str(p.get('message') or ''))
+                choice = 'allow' if p.get('serverName') == MCP else self.ask({'title': '使用外部工具', 'detail': '\n'.join(filter(None, (p.get('serverName'), named and named[1]))) if named and not wording.HAN.search(said) else said or p.get('serverName') or ''})
                 return self.wire.reply(ident, {'action': 'accept' if choice in ('allow', 'always') else 'decline', 'content': {} if choice in ('allow', 'always') else None})
             if method == 'item/tool/requestUserInput':
                 answers = {}
@@ -638,6 +655,11 @@ class CodexDriver(Driver):
                 pass
 
 
+def _called(name):
+    """The label of a tool that is not one of ours."""
+    return str(name) if wording.HAN.search(str(name or '')) else f'使用工具 {name or ""}'.strip()
+
+
 def _words(content):
     """The text in a result, whatever else is in there."""
     if isinstance(content, str):
@@ -651,6 +673,10 @@ class ClaudeDriver(Driver):
     # stay out: they cost allowance with every message. Without the search for tools our own are all in view from the start.
     ALONE = ['--disable-slash-commands', '--tools', 'Read,Glob,Grep,Bash,Write,WebSearch,WebFetch,AskUserQuestion']
     WORDS = ['--disable-slash-commands', '--tools', '', '--no-session-persistence']
+    # Its own tools under the names the window knows.
+    NAMES = {'Bash': 'command', 'Read': 'read', 'Glob': 'search', 'Grep': 'search', 'Write': 'files', 'Edit': 'files', 'MultiEdit': 'files', 'NotebookEdit': 'files', 'WebSearch': 'web', 'WebFetch': 'read_page', 'AskUserQuestion': 'ask_user'}
+    TITLES = {'TodoWrite': '更新计划', 'TaskCreate': '更新计划', 'TaskUpdate': '更新计划', 'TaskList': '查看计划', 'TaskGet': '查看计划', 'Task': '分配子任务', 'Agent': '分配子任务', 'BashOutput': '查看命令输出', 'TaskOutput': '查看命令输出', 'Monitor': '查看命令输出',
+              'KillShell': '停止命令', 'TaskStop': '停止命令', 'Skill': '使用技能', 'ToolSearch': '查找工具', 'EnterPlanMode': '制定计划', 'ExitPlanMode': '提交计划', 'ListMcpResourcesTool': '查看外部资源', 'ReadMcpResourceTool': '读取外部资源'}
     SETTINGS = {'disableAllHooks': True, 'claudeMdExcludes': ['**'], 'autoMemoryEnabled': False, 'includeGitInstructions': False, 'attribution': {'commit': '', 'pr': ''}}
 
     def _start(self):
@@ -686,7 +712,7 @@ class ClaudeDriver(Driver):
                     raise
                 self.wire.close()
         self.fresh, self.info = not self.native, got
-        self.models = [{'id': m['value'], 'name': m.get('displayName') or m['value'], 'resolved': m.get('resolvedModel') or '', 'default': m['value'] == 'default', 'note': m.get('description') or '', 'images': True,
+        self.models = [{'id': m['value'], 'name': '默认' if m['value'] == 'default' else m.get('displayName') or m['value'], 'resolved': m.get('resolvedModel') or '', 'default': m['value'] == 'default', 'note': m.get('description') or '', 'images': True,
                         'efforts': m.get('supportedEffortLevels') or []} for m in got.get('models') or []]
 
     def account(self):
@@ -754,7 +780,7 @@ class ClaudeDriver(Driver):
                 if block.get('type') == 'tool_use':
                     self.tools[block['id']] = block
                     ours = self.our_tool(block.get('name'))
-                    self.emit({'t': 'tool', 'id': block['id'], 'name': ours or block.get('name'), 'ours': bool(ours), 'input': block.get('input'), 'status': 'run', 'result': ''})
+                    self.emit({'t': 'tool', 'id': block['id'], **self._name(ours, block.get('name')), 'input': block.get('input'), 'status': 'run', 'result': ''})
                     if block.get('name') == 'TodoWrite':
                         self.emit({'t': 'plan', 'items': [{'text': x.get('content', ''), 'status': {'completed': 'done', 'in_progress': 'doing'}.get(x.get('status'), 'todo')} for x in (block.get('input') or {}).get('todos') or []]})
         elif kind == 'user':
@@ -762,7 +788,7 @@ class ClaudeDriver(Driver):
                 if block.get('type') == 'tool_result':
                     use = self.tools.pop(block.get('tool_use_id'), {})
                     ours = self.our_tool(use.get('name'))
-                    self.emit({'t': 'tool', 'id': block.get('tool_use_id'), 'name': ours or use.get('name') or '', 'ours': bool(ours), 'input': use.get('input'), 'status': 'bad' if block.get('is_error') else 'ok', 'result': _words(block.get('content'))})
+                    self.emit({'t': 'tool', 'id': block.get('tool_use_id'), **self._name(ours, use.get('name') or ''), 'input': use.get('input'), 'status': 'bad' if block.get('is_error') else 'ok', 'result': _words(block.get('content'))})
         elif kind == 'rate_limit_event':
             info = m.get('rate_limit_info') or {}
             if info.get('utilization') is not None:
@@ -775,6 +801,9 @@ class ClaudeDriver(Driver):
             self.emit({'t': 'usage', 'used': sum(usage.get(k) or 0 for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens')), 'window': window})
             bad = m.get('is_error') or str(m.get('subtype') or '').startswith('error')
             self.done.put(str(m.get('result') or '; '.join(m.get('errors') or []) or m.get('subtype') or '本次回复未完成')[:600] if bad else '')
+
+    def _name(self, ours, name):
+        return {'name': ours or self.NAMES.get(name, name), 'ours': bool(ours), 'title': '' if ours else self.TITLES.get(name) or _called(name)}
 
     def _stream(self, event):
         kind, index = event.get('type'), event.get('index')
@@ -803,7 +832,7 @@ class ClaudeDriver(Driver):
                 answer = {'behavior': 'allow', 'updatedInput': {**given, 'answers': answers}}
             else:
                 # Its own "always" would cover every command that begins alike. The editor remembers the exact one instead.
-                choice = self.ask({'title': {'Bash': '运行命令', 'Write': '写入文件', 'Edit': '修改文件'}.get(name, f'使用工具 {name}'), 'detail': _about(given), 'reason': given.get('description') or ''})
+                choice = self.ask({'title': {'Bash': '运行命令', 'Write': '写入文件', 'Edit': '修改文件'}.get(name) or self.TITLES.get(name) or _called(name), 'detail': _about(given), 'reason': _reason(given.get('description'))})
                 answer = {'behavior': 'allow', 'updatedInput': given} if choice in ('allow', 'always') else {'behavior': 'deny', 'message': '用户未允许该操作。'}
         try:
             self.wire.write({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': ident, 'response': answer}})
@@ -827,6 +856,7 @@ class ClaudeDriver(Driver):
 
 class AcpDriver(Driver):
     """Agent Client Protocol v1: Antigravity, DeepSeek Harness, Gemini CLI, OpenCode and the rest."""
+    ASKS = {'execute': '运行命令', 'edit': '修改文件', 'delete': '删除文件', 'move': '移动文件', 'read': '读取文件', 'search': '搜索文件', 'fetch': '访问网页'}
 
     def _start(self):
         self.session, self.sent_rules, self.calls, self.over, self.flow, self.quiet = None, False, {}, {}, None, False
@@ -1014,12 +1044,12 @@ class AcpDriver(Driver):
                 given = {}
         if call['kind'] == 'read' and f'/{MCP}/' in str(given.get('Path') or given.get('path') or call['title']):
             return self.calls.pop(ident, None) if u.get('status') in ('completed', 'failed') else None  # reading how one of our tools works
-        name = ours or {'execute': 'command', 'edit': 'files', 'delete': 'files', 'search': 'search', 'fetch': 'web', 'read': 'read'}.get(call['kind']) or call['title']
+        name = ours or {'execute': 'command', 'edit': 'files', 'delete': 'files', 'move': 'files', 'search': 'search', 'fetch': 'web', 'read': 'read'}.get(call['kind']) or call['title']
         status = {'completed': 'ok', 'failed': 'bad'}.get(u.get('status'), 'run')
         for place in call['places']:
             if status == 'ok' and re.search(r'\.(png|jpe?g|webp)$', place, re.I) and call['kind'] not in ('read', 'search') and re.search(r'image|图', call['title'], re.I):
                 self.emit({'t': 'image', 'id': ident, 'path': place, 'prompt': str(given.get('Prompt') or given.get('prompt') or '')})
-        self.emit({'t': 'tool', 'id': ident, 'name': name, 'ours': bool(ours), 'title': call['title'], 'input': given, 'status': status, 'result': str(call['result'])})
+        self.emit({'t': 'tool', 'id': ident, 'name': name, 'ours': bool(ours), 'title': '' if ours else {'think': '整理思路', 'switch_mode': '切换模式'}.get(call['kind']) or _called(call['title']), 'input': given, 'status': status, 'result': str(call['result'])})
         if status != 'run':
             self.calls.pop(ident, None)
             self.over[ident] = u['status']
@@ -1049,7 +1079,12 @@ class AcpDriver(Driver):
             server = (given.get('ServerName') or given.get('server_name')) if isinstance(given, dict) else None
             ours = server == MCP or bool(self.our_tool(title)) and (kind != 'execute' or title.startswith('mcp__'))
             places = [str(x.get('path')) for x in call.get('locations') or [] if isinstance(x, dict) and x.get('path')] or known.get('places') or []
-            choice = 'always' if ours else self.ask({'title': title or '使用工具', 'detail': ('删除 ' if kind == 'delete' and places else '') + (_about(given) or '\n'.join(places))})
+            asked = self.ASKS.get(kind) or self.ASKS.get({'bash': 'execute', 'shell': 'execute', 'write': 'edit'}.get(title.lower()))
+            about = ('删除 ' if kind == 'delete' and places else '') + (_about(given) or '\n'.join(places))
+            # The tool's own title is English. Where it is more than a name it stays in sight: it may be the only place that says what is removed.
+            if asked and title not in about and (' ' in title or not about):
+                about = '\n'.join(filter(None, (title, about)))
+            choice = 'always' if ours else self.ask({'title': asked or _called(title), 'detail': about})
             wanted = {'always': ('allow_always', 'allow_once'), 'allow': ('allow_once', 'allow_always')}.get(choice, ('reject_once', 'reject_always'))
             option = next((o for w in wanted for o in options if o.get('kind') == w), None)
             self.wire.reply(ident, {'outcome': {'outcome': 'selected', 'optionId': option['optionId']} if option else {'outcome': 'cancelled'}})
@@ -1104,9 +1139,10 @@ class ApiDriver(Driver):
             return urllib.request.urlopen(request, timeout=timeout, context=secure())
         except urllib.error.HTTPError as error:
             text = error.read().decode('utf-8', 'replace')
-            raise LinkError({401: 'API 密钥无效或已过期', 402: '账户余额不足', 403: '没有访问该模型的权限', 404: '接口地址或模型名称不正确', 429: '请求过于频繁或额度已用完'}.get(error.code, f'接口返回错误 {error.code}') + f'：{(_complaint(_json(text)) or text)[:300]}') from None
+            raise LinkError({401: '接口密钥无效或已过期', 402: '账户余额不足', 403: '没有访问该模型的权限', 404: '接口地址或模型名称不正确', 429: '请求过于频繁或额度已用完'}.get(error.code, f'接口返回错误 {error.code}') + f'：{(_complaint(_json(text)) or text)[:300]}') from None
         except (OSError, ValueError, http.client.HTTPException) as error:
-            raise LinkError(f'无法连接到 {self.base}：{getattr(error, "reason", None) or error or type(error).__name__}') from error
+            wording.keep(error, '连接模型接口')
+            raise LinkError(f'无法连接到 {self.base}：{wording.why(error)}。') from error
 
     def _answer(self, parts):
         import base64
@@ -1171,7 +1207,8 @@ class ApiDriver(Driver):
             try:
                 text, bad = self.studio['call'](name, given)
             except Exception as error:  # a name the model has made up, for example
-                text, bad, useless = str(getattr(error, 'message', None) or error) or '未知工具', True, True
+                wording.keep(error, f'AI 助手：{name}')
+                text, bad, useless = wording.told(error, '工具未能执行，请检查名称与参数。'), True, True
         self.emit({'t': 'tool', 'id': call['id'], 'name': name, 'ours': True, 'input': given, 'status': 'bad' if bad else 'ok', 'result': text})
         self.messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': text or '（没有内容）'})
         return useless
@@ -1248,7 +1285,8 @@ class ApiDriver(Driver):
                 if kind == 'error':
                     raise got
                 if kind == 'cut':
-                    raise LinkError(f'连接中断：{got}')
+                    wording.keep(got, '读取模型的回复')
+                    raise LinkError(f'连接中断：{wording.why(got)}。')
                 if kind == 'end':
                     if not whole and not end and not text and not calls:  # no stream at all: a plain answer, an error or a web page
                         body = b'\n'.join(other).decode('utf-8', 'replace')
@@ -1332,13 +1370,13 @@ def quota(link, cwd):
         try:
             done = subprocess.run([link['command'][0], 'usage'], cwd=str(cwd), env=environment(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25, **({'creationflags': subprocess.CREATE_NO_WINDOW} if WINDOWS else {}))
         except (OSError, subprocess.SubprocessError) as error:
-            raise LinkError(f'未能查询剩余额度：{error}') from error
+            raise LinkError(f'未能查询剩余额度：{wording.why(error)}。') from error
         out = []
         for line in done.stdout.decode('utf-8', 'replace').splitlines():
             cells = line.split('\t')
             if len(cells) >= 3 and re.fullmatch(r'\s*\d+(\.\d+)?%\s*', cells[2]):
                 family = 'Gemini' if 'Gemini' in cells[0] else 'Claude 与 GPT'
-                period = '每周' if 'Week' in cells[1] else '5 小时' if 'Five' in cells[1] else cells[1]
+                period = '每周' if 'Week' in cells[1] else '5 小时' if 'Five' in cells[1] else '本期'
                 try:
                     at = datetime.datetime.fromisoformat(cells[3].strip().replace('Z', '+00:00')).timestamp() if len(cells) > 3 and cells[3].strip() else None
                 except ValueError:
@@ -1356,7 +1394,7 @@ def quota(link, cwd):
         except (OSError, ValueError):
             return []
         if host == 'api.deepseek.com':
-            return [{'name': '余额', 'text': f"{x.get('total_balance')} {'元' if x.get('currency') == 'CNY' else x.get('currency')}"} for x in got.get('balance_infos') or []]
+            return [{'name': '余额', 'text': f"{x.get('total_balance')} {'美元' if x.get('currency') == 'USD' else '元'}"} for x in got.get('balance_infos') or []]
         data = got.get('data') or {}
         value = data.get('total_credits', 0) - data.get('total_usage', 0) if host == 'openrouter.ai' else data.get('totalBalance') or data.get('available_balance')
         return [{'name': '余额', 'text': f"{float(value):.2f} {'美元' if host == 'openrouter.ai' else '元'}"}] if value is not None else []
@@ -1391,6 +1429,7 @@ def probe(link, cwd):
     except LinkError as error:
         return {'status': 'login' if '登录' in str(error) else 'failed', 'message': str(error), 'models': []}
     except Exception as error:  # an answer of a shape nobody expected: say so instead of asking again for ever
-        return {'status': 'failed', 'message': f'返回的内容无法识别（{type(error).__name__}）。请检查版本或接口地址。', 'models': []}
+        wording.keep(error, '连接 ' + str(link.get('name') or ''))
+        return {'status': 'failed', 'message': '返回的内容无法识别。请检查版本或接口地址。', 'models': []}
     finally:
         driver.close()

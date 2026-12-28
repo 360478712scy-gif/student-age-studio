@@ -81,7 +81,7 @@ window.StudentAgePreviewUI=(()=>{
    write(paper.name,w-100*factor-366.2523,h-30*factor-60,366.2523,60,'right');
    for(const [colour,g]of layers){g.globalCompositeOperation='source-in';g.fillStyle=colour;g.fillRect(0,0,w,h);ctx.drawImage(g.canvas,0,0,w,h);}
    canvas.setAttribute('aria-label',T.plain(paper.content)+' '+T.plain(paper.name));canvas.dataset.paperReady='true';
-  }catch(error){canvas.dataset.paperError=error.message;console.error(error);}
+  }catch(error){canvas.dataset.paperError=window.STUDIO_TELL(error);console.error(error);}
  }
  return {load,loadCG,scale,drawPaper};
 

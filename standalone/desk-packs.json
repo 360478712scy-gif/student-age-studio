@@ -21,7 +21,8 @@
    "json-editor.css"
   ],
   "js": [
-   "theme.js",
+   "desk-words.js",
+      "theme.js",
    "desk-core.js",
    "desk-cursor.js",
    "desk-map.js",

@@ -11,10 +11,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -56,10 +56,10 @@
         },
         {
           "name": "talkId",
-          "label": "首句对话ID",
+          "label": "首句对话",
           "type": "list<int>",
           "editorType": "Default",
-          "description": "该事件首句对话的ID\n10位数字组成，左边7位为事件ID\n建议设置为1XXXXXX001",
+          "description": "本事件首句对话的编号，\n由 10 位数字组成，左边 7 位为事件编号，\n建议以 001 结尾。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -279,7 +279,7 @@
     },
     "PersonCfg": {
       "name": "PersonCfg",
-      "label": "NPC人物",
+      "label": "人物",
       "filename": "PersonCfg.json",
       "order": 25032700,
       "category": "人物",
@@ -564,7 +564,7 @@
     },
     "InteractCfg": {
       "name": "InteractCfg",
-      "label": "NPC社交进度条文本",
+      "label": "社交进度条文本",
       "filename": "InteractCfg.json",
       "order": 25032701,
       "category": "其他配置",
@@ -573,10 +573,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -586,7 +586,7 @@
         },
         {
           "name": "npc",
-          "label": "人物ID",
+          "label": "人物",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -638,7 +638,7 @@
         },
         {
           "name": "talkId",
-          "label": "触发对话id",
+          "label": "触发对话",
           "type": "int",
           "editorType": "Default",
           "description": "进度条结束后出现的对话",
@@ -680,7 +680,7 @@
     },
     "TraitsCfg": {
       "name": "TraitsCfg",
-      "label": "NPC特质",
+      "label": "人物特质",
       "filename": "TraitsCfg.json",
       "order": 25032702,
       "category": "其他配置",
@@ -689,10 +689,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -731,7 +731,7 @@
     },
     "EndingPartCfg": {
       "name": "EndingPartCfg",
-      "label": "NPC结局段落",
+      "label": "结局段落",
       "filename": "EndingPartCfg.json",
       "order": 25032703,
       "category": "结局",
@@ -740,10 +740,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "段落ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复\n同一段结局故事按编号连续排列：游戏播放完一段后，接着播放编号 +1 的段落。选中一段后点「接续下一段」会自动使用下一个编号。",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。\n同一段结局故事按编号连续排列：游戏播放完一段后，接着播放编号 +1 的段落。选中一段后点「接续下一段」会自动使用下一个编号。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -873,7 +873,7 @@
         },
         {
           "name": "options",
-          "label": "选项ID",
+          "label": "选项",
           "type": "list<int>",
           "editorType": "Default",
           "description": "本段显示的结局选项，选择后播放选项的跳转段落。之后仍按编号继续，跳过条件不满足的段落。",
@@ -889,10 +889,10 @@
         },
         {
           "name": "evt",
-          "label": "触发事件ID",
+          "label": "触发事件",
           "type": "list<int>",
           "editorType": "Default",
-          "description": "填写事件ID",
+          "description": "填写事件编号",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -957,7 +957,7 @@
     },
     "EndingOptionCfg": {
       "name": "EndingOptionCfg",
-      "label": "NPC结局选项",
+      "label": "结局选项",
       "filename": "EndingOptionCfg.json",
       "order": 25032704,
       "category": "结局",
@@ -966,10 +966,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "选项ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -995,7 +995,7 @@
           "label": "跳转段落",
           "type": "int",
           "editorType": "Effect",
-          "description": "填写跳转的NPC结局段落ID\n选择后播放的段落；之后按编号 +1 继续播放。",
+          "description": "选择后播放的结局段落，之后按编号 +1 继续播放。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1040,7 +1040,7 @@
           "label": "触发效果",
           "type": "list<list<float>>",
           "editorType": "Effect",
-          "description": "只在没有跳转段落时执行，原版仅用于打开相亲名单 [[101, 101]]。其他效果写在跳转段落的 effect 中。",
+          "description": "只在没有跳转段落时执行，原版仅用于打开相亲名单。其他效果写在跳转段落的“效果”中。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1062,10 +1062,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1156,7 +1156,7 @@
     },
     "CGCfg": {
       "name": "CGCfg",
-      "label": "CG图",
+      "label": "CG",
       "filename": "CGCfg.json",
       "order": 25041001,
       "category": "素材",
@@ -1165,10 +1165,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1294,10 +1294,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1416,10 +1416,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1562,10 +1562,10 @@
         },
         {
           "name": "talkId",
-          "label": "触发对话id",
+          "label": "触发对话",
           "type": "int",
           "editorType": "Default",
-          "description": "生效时触发的对话id",
+          "description": "生效时触发的对话",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1614,7 +1614,7 @@
         },
         {
           "name": "needDLC",
-          "label": "所需 DLC",
+          "label": "所需扩展内容",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -1692,10 +1692,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "书籍ID\n7位数字组成，左边第一位固定为3\n例如：3XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 3，\n例如：3286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1835,7 +1835,7 @@
           "label": "主题",
           "type": "list<int>",
           "editorType": "Other",
-          "description": "主题id，可填多个，用逗号分隔\n1:益智\n2:现实\n4:励志\n5:少儿\n6:科普\n7:幻想\n9:历史\n11:古典",
+          "description": "主题编号，可填写多个，用逗号分隔\n1：益智\n2：现实\n4：励志\n5：少儿\n6：科普\n7：幻想\n9：历史\n11：古典",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -1910,10 +1910,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -1962,10 +1962,10 @@
         },
         {
           "name": "evtId",
-          "label": "触发事件ID",
+          "label": "触发事件",
           "type": "int",
           "editorType": "Default",
-          "description": "填写后每次执行都播放该事件。按概率播放的事件写在 ActionEvtCfg：evts 为事件，rate 为概率。",
+          "description": "填写后每次执行都播放该事件。按概率播放的事件写在“行动随机触发事件”配置中。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2294,10 +2294,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -2372,7 +2372,7 @@
         },
         {
           "name": "npc",
-          "label": "人物ID",
+          "label": "人物",
           "type": "int",
           "editorType": "Other",
           "description": "影响目标面板显示谁的头像",
@@ -2414,7 +2414,7 @@
           "label": "前置目标",
           "type": "int",
           "editorType": "Default",
-          "description": "抽取组内目标时要求已完成的目标。让目标在另一个目标之后出现，应在前一个目标上填写 next。",
+          "description": "抽取组内目标时要求已完成的目标。让目标在另一个目标之后出现，应在前一个目标上填写“后续目标”。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2427,7 +2427,7 @@
           "label": "出现条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "每回合开始时检查，满足后自动出现。没有出现条件时，须由前一个目标的 next 或效果“添加目标”[70, 1, 目标编号] 带出。",
+          "description": "每回合开始时检查，满足后自动出现。没有出现条件时，须由前一个目标的“后续目标”或效果“添加目标”带出。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2466,7 +2466,7 @@
           "label": "完成后对话",
           "type": "list<int>",
           "editorType": "List",
-          "description": "完成时播放的对话。新写对话用 create_external_dialogue，kind 为 goal-finish。",
+          "description": "完成时播放的对话。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2479,7 +2479,7 @@
           "label": "后续目标",
           "type": "int",
           "editorType": "Default",
-          "description": "本目标完成并领取奖励后立即出现的目标，填写目标的编号、名称或 new:代号，目标组自动设置。",
+          "description": "本目标完成并领取奖励后立即出现的目标组。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2567,10 +2567,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "和物品ID或书籍ID一致",
+          "description": "与物品或书籍的编号相同",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -2606,7 +2606,7 @@
         },
         {
           "name": "next",
-          "label": "下一个商品ID",
+          "label": "下一个商品",
           "type": "int",
           "editorType": "Default",
           "description": "售出后接着上架的商品，填写物品或书籍的编号。",
@@ -2754,10 +2754,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "和行动ID一致",
+          "description": "与行动的编号相同",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -2767,7 +2767,7 @@
         },
         {
           "name": "evts",
-          "label": "触发事件ID",
+          "label": "触发事件",
           "type": "list<int>",
           "editorType": "Default",
           "description": "在满足条件的事件中，随机选择一个事件触发\n已触发的事件不再触发\n可填写多个，用逗号间隔",
@@ -2805,10 +2805,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -2834,7 +2834,7 @@
           "label": "路径",
           "type": "string",
           "editorType": "Audio",
-          "description": "仅支持mp3、wav格式",
+          "description": "仅支持 MP3、WAV 格式",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2873,7 +2873,7 @@
           "label": "组别",
           "type": "list<int>",
           "editorType": "Default",
-          "description": "填以下数字，可填多个，用逗号分隔\n0：默认\n2：社交时BGM\n3：春季BGM\n4：夏季BGM\n5：秋季BGM\n6：冬季BGM\n8：空间BGM",
+          "description": "填写以下数字，可填写多个，用逗号分隔\n0：默认\n2：社交时\n3：春季\n4：夏季\n5：秋季\n6：冬季\n8：企鹅空间",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -2934,10 +2934,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -2947,10 +2947,10 @@
         },
         {
           "name": "role",
-          "label": "人物ID",
+          "label": "人物",
           "type": "int",
           "editorType": "Default",
-          "description": "动态所有者ID",
+          "description": "发布动态的人物",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3060,7 +3060,7 @@
         },
         {
           "name": "options",
-          "label": "玩家评论ID",
+          "label": "玩家评论",
           "type": "list<int>",
           "editorType": "Default",
           "description": "可填多个，用逗号分隔\n评论在【空间动态评论】中配置",
@@ -3141,10 +3141,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "9位数字组成，左边7位为动态ID",
+          "description": "由 9 位数字组成，左边 7 位为动态编号",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3157,7 +3157,7 @@
           "label": "人物",
           "type": "list<int>",
           "editorType": "Default",
-          "description": "①某人评论动态：填『人物ID』\n②某人回复某人评论：填『人物ID,评论ID",
+          "description": "评论动态时填写人物编号；\n回复评论时依次填写人物编号与所回复评论的编号。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3173,7 +3173,7 @@
           "label": "根部评论",
           "type": "int",
           "editorType": "Default",
-          "description": "若此评论是直接回复动态，则此动态为根部评论，请填0\n否则填写最上级评论的ID",
+          "description": "直接评论动态时填写 0，\n否则填写最上级评论的编号。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3236,7 +3236,7 @@
         },
         {
           "name": "options",
-          "label": "玩家回复ID",
+          "label": "玩家回复",
           "type": "list<int>",
           "editorType": "Default",
           "description": "可填多个，用逗号分隔\n玩家只能选择其中一个评论",
@@ -3304,10 +3304,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3320,7 +3320,7 @@
           "label": "图片",
           "type": "string",
           "editorType": "Image",
-          "description": "建议分辨率：250x250px",
+          "description": "建议尺寸为 250 × 250 像素",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -3368,10 +3368,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "和自定义人物ID一致",
+          "description": "与自定义人物的编号相同",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3485,7 +3485,7 @@
         },
         {
           "name": "theme",
-          "label": "空间配色ID",
+          "label": "空间配色",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3504,7 +3504,7 @@
         },
         {
           "name": "bgm",
-          "label": "背景音乐ID",
+          "label": "背景音乐",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3517,7 +3517,7 @@
         },
         {
           "name": "font",
-          "label": "签名字体ID",
+          "label": "签名字体",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3536,7 +3536,7 @@
         },
         {
           "name": "fontColor",
-          "label": "签名颜色ID",
+          "label": "签名颜色",
           "type": "int",
           "editorType": "Default",
           "description": "",
@@ -3596,10 +3596,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复\n\n配合以下前提和效果使用：\n【前提】开关X是否打开：100,10,X\n【前提】开关X是否关闭：100,-10,X\n【效果】打开开关X：100,10,X\n【效果】关闭开关X：100,-10,X\n\n可作为记录某些状态的功能使用\n",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。\n\n配合以下前提和效果使用：\n【前提】开关 X 是否打开：100,10,X\n【前提】开关 X 是否关闭：100,-10,X\n【效果】打开开关 X ：100,10,X\n【效果】关闭开关 X ：100,-10,X\n\n可作为记录某些状态的功能使用\n",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3634,10 +3634,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "短信ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成\n左边第一位固定为1，建议最后三位为序号\n例如：1XXX001\n建议设置一个随机的数字，避免和其他mod重复\n\n注意：首句短信需要以001结尾",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，建议最后三位为序号，\n例如：1286001。\n建议使用随机的数字，避免与其他模组重复。\n\n首句短信的编号须以 001 结尾。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3647,10 +3647,10 @@
         },
         {
           "name": "role",
-          "label": "人物ID",
+          "label": "人物",
           "type": "int",
           "editorType": "Default",
-          "description": "若此句由主角发出，则填0\n若此句由NPC发出，则填对应人物ID\n\n注意：001结尾的短信只能填人物ID",
+          "description": "由主角发出时填写 0，\n由其他人物发出时填写该人物的编号。\n\n编号以 001 结尾的短信只能填写人物编号。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3673,7 +3673,7 @@
         },
         {
           "name": "next",
-          "label": "下一句短信ID",
+          "label": "下一句短信",
           "type": "list<int>",
           "editorType": "Default",
           "description": "若不填，此句为短信结束\n若填一个，下一句短信会正常出现\n若填多个，表现为选项，需选择后才出对应的短信",
@@ -3737,10 +3737,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3805,7 +3805,7 @@
           "label": "数值格式",
           "type": "string",
           "editorType": "Default",
-          "description": "数值的显示格式\nint：整数（向下取整）\n{0:0.#%}：百分比\n若不填则保留一位小数",
+          "description": "数值的显示格式\n“int”：整数（向下取整）\n“{0:0.#%}”：百分比\n不填写时保留一位小数",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -3831,7 +3831,7 @@
           "label": "其他",
           "type": "int",
           "editorType": "Default",
-          "description": "若分类为性格关联属性，需填写性格ID",
+          "description": "分类为性格关联属性时，填写性格编号",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -3931,10 +3931,10 @@
       "fields": [
         {
           "name": "id",
-          "label": "ID",
+          "label": "编号",
           "type": "int",
           "editorType": "Default",
-          "description": "ID由7位数字组成，\n左边第一位固定为1\n例如：1XXXXXX\n建议设置一个随机的数字，避免和其他mod重复",
+          "description": "编号由 7 位数字组成，\n左边第一位固定为 1，\n例如：1286304。\n建议使用随机的数字，避免与其他模组重复。",
           "required": true,
           "nullable": false,
           "hidden": false,
@@ -3970,7 +3970,7 @@
         },
         {
           "name": "attrId",
-          "label": "关联属性ID",
+          "label": "关联属性",
           "type": "int",
           "editorType": "Default",
           "description": "若为性格，此处必填，性格的数值随属性值变化",
@@ -5164,7 +5164,7 @@
     },
     "SeasonTypeCfg": {
       "name": "SeasonTypeCfg",
-      "label": "SeasonTypeCfg",
+      "label": "季节",
       "filename": "SeasonTypeCfg.json",
       "order": 0,
       "category": "其他配置",
@@ -5678,7 +5678,7 @@
           "label": "显示条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
-          "description": "必填，留空时不会显示。固定在某一回合显示时写 [[999, 1000]]。只在 round 所写的回合检查，如某事件已发生 [[3, 1, 事件]]。",
+          "description": "必填，留空时不会显示。只在“显示回合”所填的回合检查；固定在该回合显示时，添加条件“始终满足”。",
           "required": false,
           "nullable": false,
           "hidden": false,
@@ -5940,7 +5940,7 @@
     },
     "EvtTypeCfg": {
       "name": "EvtTypeCfg",
-      "label": "EvtTypeCfg",
+      "label": "触发时机",
       "filename": "EvtTypeCfg.json",
       "order": 0,
       "category": "剧情",
@@ -6004,7 +6004,7 @@
     },
     "RenshengguanTypeCfg": {
       "name": "RenshengguanTypeCfg",
-      "label": "RenshengguanTypeCfg",
+      "label": "人生观",
       "filename": "RenshengguanTypeCfg.json",
       "order": 0,
       "category": "其他配置",
@@ -6120,7 +6120,7 @@
     },
     "ItemTypeCfg": {
       "name": "ItemTypeCfg",
-      "label": "ItemTypeCfg",
+      "label": "物品类型",
       "filename": "ItemTypeCfg.json",
       "order": 0,
       "category": "道具与商店",
@@ -6379,7 +6379,7 @@
     },
     "KZoneColorCfg": {
       "name": "KZoneColorCfg",
-      "label": "KZoneColorCfg",
+      "label": "空间配色",
       "filename": "KZoneColorCfg.json",
       "order": 0,
       "category": "其他配置",
@@ -6690,7 +6690,7 @@
     },
     "KZoneFontCfg": {
       "name": "KZoneFontCfg",
-      "label": "KZoneFontCfg",
+      "label": "签名字体",
       "filename": "KZoneFontCfg.json",
       "order": 0,
       "category": "其他配置",
@@ -6767,6 +6767,7 @@
     },
     "PaperCfg": {
       "name": "PaperCfg",
+      "label": "纸条",
       "title": "纸条",
       "fields": [
         {
@@ -7107,7 +7108,7 @@
           "label": "原版匹配标记",
           "type": "int",
           "advanced": true,
-          "description": "保留原版 fix 字段；当前相亲候选页面不使用此标记。",
+          "description": "原版保留的标记，当前相亲候选页面不使用。",
           "section": "匹配与结局"
         }
       ],
@@ -11104,7 +11105,7 @@
       ],
       "layout": "sections",
       "allowIncomplete": true,
-      "description": "按人物设置表白成功率公式；无专属配置时使用人物 101 的参数。每组五项，计算为 A × log(B × 数值 + D) / log(C + E)。",
+      "description": "按人物设置表白成功率公式；无专属配置时使用人物 101 的参数。每组依次为 A、B、C、D、E 五项，结果为 A 乘以“B × 数值 + D”以“C + E”为底的对数。",
       "identityTable": "PersonCfg"
     },
     "LoveActionCfg": {
@@ -11710,6 +11711,13 @@
           "name": "words",
           "type": "list<string>",
           "label": "歌词",
+          "default": [],
+          "listDepth": 1
+        },
+        {
+          "name": "words_en",
+          "type": "list<string>",
+          "label": "英文歌词",
           "default": [],
           "listDepth": 1
         }

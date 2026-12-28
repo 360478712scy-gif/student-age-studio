@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageOps
 
 import art_kit as kit
+import wording
 
 KEYS = {'绿色 #00B140': (0, 177, 64), '品红 #FF00FF': (255, 0, 255), '蓝色 #0047FF': (0, 71, 255)}
 WORDS = {'绿色 #00B140': r'绿|青|翠|墨绿|薄荷|green|teal|mint|olive|emerald|lime|cyan', '品红 #FF00FF': r'品红|粉|紫|玫|桃|洋红|magenta|pink|purple|violet|rose|fuchsia', '蓝色 #0047FF': r'蓝|靛|藏青|牛仔|blue|navy|indigo|denim|cobalt'}
@@ -97,7 +98,7 @@ def cut_out(h, a, im=None):
         out = kit.cut(im)
         if kit.transparent(out):
             return kit.tidy(out), '单色背景去底'
-        raise _error(f'抠图未完成：{error}背景较复杂时，可在“工坊设置 › AI 助手”中填写 ComfyUI 的位置，或重新生成纯绿色（#00B140）背景的图片。') from None
+        raise _error(f'抠图未完成：{wording.told(error)}背景较复杂时，可在“工坊设置 › AI 助手”中填写 ComfyUI 的位置，或重新生成纯绿色（#00B140）背景的图片。') from None
 
 
 def tool_cut_out(h, a):
@@ -192,7 +193,8 @@ def _stills(store, person, row, grade, outfit, gender=1):
     try:
         files, frame = portraits.stills(store.game, native, grade, outfit, *([gender] if gender != 1 else []))
     except Exception as error:
-        raise _error(f'原版人物的立绘读取失败：{error}。请在人物页打开该人物，等待立绘显示后再试。', 'stills') from None
+        wording.keep(error, '读取原版立绘')
+        raise _error(f'原版人物的立绘读取失败：{wording.why(error)}。请在人物页打开该人物，等待立绘显示后再试。', 'stills') from None
     with Image.open(files[0]) as im:
         size, box = im.size, im.convert('RGBA').getchannel('A').point(lambda v: 255 if v > 10 else 0).getbbox()
     places = row.get('l2dParm2' if grade else 'l2dParm') or [[1, 0, 0, 0]]  # the protagonist has a second one, for a girl
@@ -548,7 +550,8 @@ def _place(author, pid, doc, value):
     try:
         return author.store.asset(pid, str((doc.get('backgrounds') or {})[str(number)]['url']))
     except Exception as error:
-        raise _error(f'背景“{value}”的图片无法读取：{getattr(error, "message", None) or error}。可在 look 中用文字描述地点。') from None
+        wording.keep(error, '读取背景图片')
+        raise _error(f'背景“{value}”的图片无法读取：{wording.why(error)}。可在 look 中用文字描述地点。') from None
 
 
 def _here(job, width):
@@ -742,7 +745,8 @@ def _expressions(h, author, pid, job, results, a):
                     pictures[slot, number] = _over(other, square, done, there), str(r.get('name') or '')
             cells.append((shown(done), name + ('' if seen['ok'] else '（未通过）')))
         except Exception as error:
-            line = {'expression': name or '未写明', 'ok': False, 'problems': [getattr(error, 'message', None) or str(error)]}
+            wording.keep(error, '制作表情')
+            line = {'expression': name or '未写明', 'ok': False, 'problems': [wording.told(error, '图片未能处理。详细原因已写入错误日志。')]}
         report.append(line)
     saved = len(pictures)
     if pictures:
@@ -787,7 +791,8 @@ def _outfit(h, author, pid, job, results, a):
     try:
         done, seen = kit.new_clothes(base, drawn, face, _face(drawn, a['face']) if a.get('face') else None, key)
     except ValueError as error:
-        raise _error(str(error)) from None
+        wording.keep(error, '制作服装')
+        raise _error(wording.told(error, '图片未能处理。详细原因已写入错误日志。')) from None
     box, (px, py) = kit.head_box(base.size, face), seen['grown']
     there, tall = tuple(v + p for v, p in zip(box, (px, py, px, py))), face[1] - face[0]
     close = lambda im, x, y, ground: kit.on(im, ground).crop(tuple(round(v) for v in (x + face[2] * base.width - .75 * tall, y + face[1] - .7 * tall, x + face[2] * base.width + .75 * tall, y + face[1] + .8 * tall)))

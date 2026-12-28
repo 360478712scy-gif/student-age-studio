@@ -15,6 +15,7 @@ import zlib
 from pathlib import Path
 
 import assistant_links as links
+import wording
 
 AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 LIMIT = 60 << 20
@@ -25,9 +26,9 @@ FAKE = ipaddress.ip_network('198.18.0.0/15')  # what local proxy tools answer wi
 DEVICES = re.compile(r'(?:con|prn|aux|nul|com\d|lpt\d)', re.I)  # names Windows keeps for itself
 
 
-def _error(text, code='error'):
+def _error(text, code='error', cause=''):
     import studio_agent
-    return studio_agent.AgentError(text, code=code)
+    return studio_agent.AgentError(text, code=code, cause=cause)
 
 
 def _look_up(host, port):
@@ -120,7 +121,8 @@ def _get(url, limit=LIMIT, accept='*/*', timeout=40, referer=None, agent=AGENT):
     except urllib.error.HTTPError as error:
         raise _error(f'网站拒绝访问（{error.code}）。' + ('可换一个来源。' if error.code in (401, 403, 429) else '')) from None
     except (OSError, ValueError, http.client.HTTPException, zlib.error) as error:
-        raise _error(f'下载失败：{getattr(error, "reason", None) or str(error) or type(error).__name__}') from None
+        wording.keep(error, 'AI 助手：访问网页')
+        raise _error(f'下载失败：{wording.why(error)}。', cause=str(error)) from None
 
 
 def sound_tail(data):
@@ -141,7 +143,7 @@ def download_file(h, a):
     tail = _tail(data)
     if not tail:
         text = re.sub(r'<[^>]+>', ' ', data[:600].decode('utf-8', 'replace'))
-        raise _error('该网址不是图片或音频文件' + ('，而是网页。请从网页中找到图片的直接地址。' if '<' in data[:200].decode('utf-8', 'replace') else f'：{text.strip()[:120]}'))
+        raise _error('该网址不是图片或音频文件' + ('，而是网页。请从网页中找到图片的直接地址。' if '<' in data[:200].decode('utf-8', 'replace') else '。'), cause=text.strip()[:120])
     im = None
     if tail in ('.png', '.jpg', '.gif', '.bmp', '.webp'):  # looked at before anything is kept
         import assistant_art

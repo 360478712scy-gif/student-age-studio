@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
+import wording
 from platform_support import file_fingerprint
 from video_transcode import EXTENSIONS
 
@@ -146,7 +147,8 @@ def _mod_items(store, api, project):
                 normal = _normal_row(api, row)
                 path = _media(api, config.parent, row.get('video'), RUNTIME_EXTENSIONS)
             except (api.ApiError, OSError) as problem:
-                error = str(problem)
+                wording.keep(problem, '读取视频')
+                error = wording.told(problem, '视频文件无法读取。')
             name = normal.get('name') or (Path(row.get('video', '')).stem if isinstance(row.get('video'), str) else '') or '视频 ' + str(row['id'])
             result.append({'assetId': asset_id, 'name': name, 'sourceProjectId': project.id,
                            'sourceRevision': revision, 'assetRevision': _identity(api, path, digest),
@@ -176,7 +178,8 @@ def _custom_items(store, api):
             try:
                 path = _media(api, root, relative, EXTENSIONS)
             except (api.ApiError, OSError) as problem:
-                error, path = str(problem), None
+                wording.keep(problem, '读取视频')
+                error, path = wording.told(problem, '视频文件无法读取。'), None
             result.append({'assetId': hashlib.sha256(relative.encode()).hexdigest(),
                            'name': Path(name).stem, 'assetRevision': _identity(api, path, settings['revision']),
                            'available': path is not None, 'error': error, '_path': path})
@@ -201,7 +204,7 @@ def _library(store, api, query):
             except api.ApiError as error:
                 if source_id != 'all' or selected_project.id == project.id:
                     raise
-                warnings.append({'projectId': selected_project.id, 'message': str(error)})
+                warnings.append({'projectId': selected_project.id, 'message': error.message})
     return project, items, projects, warnings
 
 

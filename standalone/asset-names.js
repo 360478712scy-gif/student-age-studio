@@ -22,6 +22,28 @@ const LABELS = /* ASSET_LABELS_START */ {
     "linbinggan":"林嘉宇与饼干", "junhuamao":"谭梓君与猫", "xiejiaolian":"谢辰晖与教练", "xiezhuazaolian":"谢辰晖插画（999002）",
     "chenchifan":"陈心慈吃饭", "chenbaba":"陈心慈与爸爸"
   },
+  "avatar": {
+    "img_dog":"小狗", "img_xiyi":"蜥蜴", "img_chuangmao":"窗边的猫", "img_bird":"小鸟", "img_yun":"云", "img_gufang":"雾中房屋",
+    "img_hua":"花朵图案", "img_ziran":"自然", "img_lin":"树林", "img_shu":"树", "img_xi":"溪流", "img_shan":"山",
+    "img_ri":"太阳", "img_starsky":"星空", "img_galaxy":"星球", "img_pumpkin":"南瓜", "img_jiazhuang":"家装", "img_bird2":"小鸟（二）",
+    "img_chouxiang":"抽象", "img_congzhongren":"丛中人", "img_sunrise":"日出", "img_xiaohua":"小花", "img_galaxy2":"星球（二）", "img_xuanzhuankazhi":"旋转卡纸",
+    "img_coffee":"咖啡", "img_dongjing":"冬景", "img_dongwuaiqing":"动物爱情", "img_galaxy3":"星球（三）", "img_girl":"女孩", "img_huanxiong":"浣熊",
+    "img_lvgezi":"绿格子", "img_shari":"沙漠落日", "img_shukafei":"书与咖啡", "img_shumao":"书与猫", "img_tuwen":"图纹", "img_zaocan":"早餐",
+    "img_zixingche":"自行车", "img_fengjing":"风景", "img_fengjing2":"风景（二）", "img_fengjing3":"风景（三）", "img_fengjing4":"风景（四）", "img_youleyuan":"游乐园",
+    "img_star":"星星", "img_dreamstar":"梦中的星星", "img_aixinmao":"爱心猫", "img_qiutian":"秋天", "img_fenhua":"粉花", "img_beiying":"背影",
+    "img_xueshan":"雪山", "img_chonglang":"冲浪", "img_lanxingkong":"蓝色星空", "img_jita":"吉他", "img_miao":"小猫", "img_jianbixin":"简笔爱心",
+    "img_nvshengbaoxiong":"抱抱熊", "img_erjimao":"耳机猫", "img_guduhezi":"孤独盒子", "img_heinv":"黑发女孩", "img_hongfa":"红发", "img_laoshu":"老鼠",
+    "img_maoqiu":"毛球", "img_ningmeng":"柠檬", "img_qie":"企鹅", "img_shuiyu":"睡鱼", "img_robot":"机器人", "img_yunv":"雨中女孩",
+    "img_juzi":"橘子", "img_renhegou":"人和狗", "img_suixing":"碎星", "img_tianshi":"天使", "img_tomato":"番茄", "img_wuya":"乌鸦",
+    "img_yipenhua":"盆花", "img_zonggou":"棕狗", "img_baichuju":"白雏菊", "img_beikehaixing":"贝壳与海星", "img_chaiquan":"柴犬", "img_fentaohua":"粉桃花",
+    "img_haian_fenglang":"海岸风浪", "img_haioujiaoshi":"海鸥与礁石", "img_hupan_riluo_feiniao":"湖畔日落", "img_konglong":"恐龙", "img_luobotuzi":"萝卜兔子", "img_maomikafeibei":"猫咪咖啡杯",
+    "img_maoxianmao":"毛线猫", "img_maque":"麻雀", "img_niaoju":"鸟居", "img_qingwa":"青蛙", "img_qingxinningmeng":"清新柠檬", "img_senlinhuli":"森林狐狸",
+    "img_shouhuihuli":"手绘狐狸", "img_shouhuilu":"手绘小鹿", "img_shouhuitaiyang":"手绘太阳", "img_shouhuixiaoxiong":"手绘小熊", "img_siyecaotuzi":"四叶草兔子", "img_sumiao_mao":"素描猫",
+    "img_xiaofanchuan":"小帆船", "img_xueshanrenjia":"雪山人家", "img_youhuaban":"油画板", "img_food_sandwich":"三明治", "img_food_burger":"汉堡", "img_anim_dog":"卡通狗",
+    "img_anim_cat":"卡通猫", "img_ghost":"幽灵", "img_ghost2":"幽灵（二）", "img_huihua":"绘画", "img_huazhongzhuiluo":"画中坠落", "img_gou":"长毛狗",
+    "img_gou2":"黑狗", "img_heimao":"黑猫", "img_heimao2":"黑猫（二）", "img_yunduoguai":"云朵怪", "img_yusan":"雨伞", "img_zhentougou":"枕头狗",
+    "img_zisehua":"紫色花", "img_zongsemao":"棕色猫", "img_baihuaping":"白花瓶", "img_fengyeshu":"枫叶与书", "img_ningmengshui":"柠檬水"
+  },
   "audio": {
     "door/open":"开门声", "door_open":"开门声", "open_door":"开门声", "opendoor":"开门声",
     "door/close":"关门声", "door_close":"关门声", "close_door":"关门声", "closedoor":"关门声",
@@ -37,9 +59,12 @@ const han=value=>/[\u3400-\u9fff]/.test(value);
 function normalize(value){return text(value).replace(/\\/g,'/').replace(/[?#].*$/,'').replace(/^\.?\//,'').replace(/^assets\/(?:resources\/)?/i,'').replace(/\.(?:png|jpe?g|webp|gif|bmp|wav|ogg|mp3|flac|aac|prefab)$/i,'').toLowerCase();}
 function paths(row){const out=[];for(const field of ['url','urls','assetPath','icon','icon_xx','url2']){const value=row?.[field];for(const item of Array.isArray(value)?value:[value]){const path=normalize(item);if(path&&!out.includes(path))out.push(path);}}return out;}
 function explicit(row){const name=text(row?.name)||text(row?.title);if(!name)return '';const normalized=normalize(name),resources=paths(row);if(/[\\/]/.test(name)&&resources.includes(normalized))return '';if(resources.some(path=>path.startsWith('mods/')))return name;return resources.some(path=>normalized===path||normalized===path.split('/').pop())&&!han(name)?'':name;}
+// Whoever lists a whole table looks its authored names up once: Map of path to [place in the table, name].
+function index(records){const out=new Map();Object.values(records||{}).forEach((row,at)=>{const label=explicit(row);if(han(label))for(const path of paths(row))if(!out.has(path))out.set(path,[at,label]);});return out;}
 function name(row,kind,records){
   row=row&&typeof row==='object'?row:{};const given=explicit(row);if(given)return given;
-  const resources=paths(row),values=Array.isArray(records)?records:Object.values(records||{});
+  const resources=paths(row),known=records instanceof Map,values=known?[]:Array.isArray(records)?records:Object.values(records||{});
+  if(known){const first=resources.map(path=>records.get(path)).filter(Boolean).sort((a,b)=>a[0]-b[0])[0];if(first)return first[1];}
   // Reuse actual game names before translating technical filenames. This also
   // resolves older low-ID background rows through their named high-ID peers.
   for(const other of values){const label=explicit(other);if(han(label)&&paths(other).some(path=>resources.includes(path)))return label;}
@@ -52,8 +77,8 @@ function name(row,kind,records){
     }
     if(han(stem))return stem;
   }
-  const type=kind==='audio'?(Number(row.type)===1?'背景音乐':'音效'):({background:'场景',cg:'插画',portrait:'人物立绘'}[kind]||'素材');
+  const type=kind==='audio'?({1:'背景音乐',3:'环境音'}[row.type]||'音效'):({background:'场景',cg:'插画',portrait:'人物立绘',avatar:'头像',item:'物品'}[kind]||'素材');
   return type+(row.id!==undefined&&row.id!==null&&String(row.id)!==''?' '+String(row.id):'（未命名）');
 }
-return {name};
+return {name,index};
 });

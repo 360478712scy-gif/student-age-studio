@@ -214,12 +214,12 @@ class RecordIds:
             notes = []
             for table, ids in candidates.items():
                 conflict = sorted(ids & occupied.get(table, set()))
-                if conflict: notes.append(f'{table} 的 ID {"、".join(map(str, conflict[:5]))}{"…" if len(conflict) > 5 else ""} 已被其他模组使用，同时启用时会互相覆盖。')
+                if conflict: notes.append(f'{table} 的编号 {"、".join(map(str, conflict[:5]))}{"…" if len(conflict) > 5 else ""} 已被其他模组使用，同时启用时会互相覆盖。')
             return notes
 
     def _id(self, value):
         if isinstance(value, bool) or not isinstance(value, (int, str)) or not str(value).isdecimal() or not 0 < int(value) <= 2147483647:
-            raise self.b.ApiError('ID 必须是 1 至 2147483647 之间的整数。')
+            raise self.b.ApiError('编号必须是 1 至 2147483647 之间的整数。')
         return int(value)
 
     @staticmethod
@@ -435,11 +435,11 @@ class RecordIds:
             originals={name[:-5]:self.b.read_json(path,{}) for name,path in files.items()}
             for name,values in originals.items():
                 if not isinstance(values,dict) or any(not str(k).isdecimal() or not isinstance(v,dict) for k,v in values.items()):raise self.b.ApiError('配置表格式异常，不能安全修改编号。')
-            if str(old) not in originals.get(table,{}):raise self.b.ApiError('只能修改当前模组内已有内容的 ID，请先保存。')
+            if str(old) not in originals.get(table,{}):raise self.b.ApiError('只能修改当前模组内已有内容的编号，请先保存。')
             r=rule(table,old)
             if old==new:return {'ok':True,'revision':revision,'mappings':{},'updatedTables':[]}
-            if not 1<=new<=2147483647:raise self.b.ApiError('ID 应为 1 到 2147483647 之间的整数。')
-            if table=='PhoneMsgCfg' and old%1000==1 and new%1000!=1:raise self.b.ApiError('短信首句 ID 必须以 001 结尾。')
+            if not 1<=new<=2147483647:raise self.b.ApiError('编号应为 1 到 2147483647 之间的整数。')
+            if table=='PhoneMsgCfg' and old%1000==1 and new%1000!=1:raise self.b.ApiError('短信首句的编号必须以 001 结尾。')
             rows=clone(originals);mappings={table:{str(old):new}}
             # A number already used inside this mod is never refused: the two records swap
             # places (their derived children move with them) instead of blocking the change.

@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import save_review
+import wording
 from platform_support import lock_file, patience, unlock_file
 
 ROWS = re.compile(r'[A-Za-z][A-Za-z0-9_]*Cfg')
@@ -306,10 +307,11 @@ def _spoken(store, project, text):
 
 
 def _why(store, name, error):
+    wording.keep(error, '保存：' + name)
     if isinstance(error, OSError):
         label = _label(store, name)
         return f'“{label}”的文件正被其他程序占用，或所在磁盘无法写入。'
-    return str(getattr(error, 'message', error))
+    return wording.told(error, f'“{_label(store, name)}”未能保存。详细原因已写入错误日志。')
 
 
 # ── 配置表 ──
@@ -376,7 +378,6 @@ def _tables(store, project_id, patches, api, lost=None):
             result = _steady(lambda: _one(store, project_id, part, wanted, notes, api, lost=lost))
             done.update(result)
         except Exception as error:
-            store.log_save_failure(error, list(wanted)) if hasattr(store, 'log_save_failure') else None
             failed += [{'table': n, 'message': _why(store, n, error)} for n in wanted]
     return done, failed, notes
 
@@ -757,7 +758,6 @@ def run(store, payload, api):
                     return {**out, 'ok': False, 'notes': [], 'revision': out['story']['revision']}
                 out['failed'] += [{'table': api.TABLES.get(k, k)[:-5], 'story': True, 'key': k, 'message': '文件无法读取，这部分修改暂未写入。'} for k in out['story'].get('unwritten') or []]
             except Exception as error:
-                store.log_save_failure(error, ['EvtCfg']) if hasattr(store, 'log_save_failure') else None
                 out['failed'].append({'table': 'EvtCfg', 'story': True, 'message': _why(store, 'EvtCfg', error)})
         if payload.get('tables'):
             if not isinstance(payload['tables'], dict):
@@ -775,6 +775,8 @@ def run(store, payload, api):
     for note in notes:
         note['message'] = _spoken(store, project, note['message'])
     out['notes'] = [n for n in notes if not (n['message'] in seen or seen.add(n['message']))][:60]
+    for entry in out['failed']:
+        entry['message'] = _spoken(store, project, entry['message'])
     out['ok'] = not out['failed']
     replaced = _replaced(store, project, payload, out, lost, api)
     if replaced:
@@ -1018,7 +1020,7 @@ def keep_draft(store, payload, api):
                 except OSError as error:
                     problem = error
             if kept is None:
-                raise api.ApiError('草稿写入失败：' + str(problem), 507, 'draft_failed')
+                raise api.ApiError(f'草稿写入失败：{wording.why(problem)}。', 507, 'draft_failed') from problem
         for folder, path in _draft_files(project):
             mine = path.name == name
             if mine and data is not None and folder == kept:

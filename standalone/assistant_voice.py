@@ -33,6 +33,8 @@ import zipfile
 from functools import lru_cache
 from pathlib import Path
 
+import wording
+
 RATE = 16000
 SPOKEN = 'a0d10'  # recordings waiting for their message are told apart from uploaded files by this
 TERMS = ['拾光工坊', '立绘', '好感度', '触发条件', '出现条件', '触发时机', '剧情线', '背景音乐', '音效', '选项', '分支', '成功判定', '登场', '退场', '表情', '企鹅空间', '短信', '回合', '模组', '旁白']
@@ -58,9 +60,10 @@ WHEELS = {
 
 
 def _plain(error, other='语音识别未能完成。'):
-    """In the author's language, whatever the recogniser or the system calls it."""
+    """In the author's language, whatever the recogniser or the system calls it. The original goes into the error log."""
     import assistant
-    return assistant._plainly(str(error)[:200], other) or other
+    wording.keep(error, '语音识别')
+    return assistant._plainly(str(error)[:200], '') or wording.told(error, other)
 
 
 class VoiceError(Exception):
@@ -104,7 +107,8 @@ def _fetch(urls, size, digest, target, report):
         except (OSError, http.client.HTTPException) as problem:  # keep what arrived
             error = problem
     else:
-        raise VoiceError(f'下载未完成：{getattr(error, "reason", error)}')
+        wording.keep(error, '下载语音识别组件')
+        raise VoiceError(f'下载未完成：{wording.why(error, "文件校验未通过")}。')
     os.replace(part, target)
     return target
 
@@ -633,7 +637,8 @@ class Voice:
             with self.lock:
                 self.far, self.far_link = far, turn['link']['id']
         except Exception as error:  # the tool's own fault: say so once and use this computer from now on
-            self.refused[turn['link']['id']] = str(error)[:200]
+            wording.keep(error, '语音识别：' + turn['link']['name'])
+            self.refused[turn['link']['id']] = True
 
     def _clip(self, pcm):
         folder = self.assistant.root / 'work' / 'speech'
@@ -661,7 +666,7 @@ class Voice:
                     time.sleep(.25)
                 box.put((self.far.hear(clip, turn['words']) if self.far else '', ''))
             except Exception as error:
-                box.put(('', f'语音识别失败：{error}'))
+                box.put(('', '语音识别失败：' + _plain(error, wording.UNKNOWN + '。')))
             finally:
                 clip.unlink(missing_ok=True)
         threading.Thread(target=ask, daemon=True).start()

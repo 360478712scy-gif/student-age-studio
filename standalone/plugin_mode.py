@@ -1,6 +1,7 @@
 """UP owns social stage registration; CampusMinigames only supplies implementations."""
 import copy
 import math
+import re
 from pathlib import Path
 
 UP='sa.EC2B.UnofficialPatch'
@@ -55,7 +56,7 @@ def hydrate(cfg,project,store,api,data,entries=None):
         if (reg.get('type')!='template' or type(template)!=int or str(template) not in data['games']
             or not isinstance(parameters,dict) or not isinstance(parameters.get('tuning',{}),dict)):
             raise api.ApiError('关卡组 '+str(ident)+' 的外部配置已改变，当前编辑界面无法安全编辑。')
-        if str(ident) not in games:raise api.ApiError('关卡组 '+str(ident)+' 的 MinigameCfg 记录缺失。')
+        if str(ident) not in games:raise api.ApiError('关卡组 '+str(ident)+' 的小游戏配置缺失。')
         group['template']=template;group['name']=games[str(ident)].get('name',group.get('name',''))
         group['levels']=[v for k,v in sorted(stages.items(),key=lambda kv:int(kv[0])) if int(k)//100==ident]
         group['tuning']=copy.deepcopy(parameters.get('tuning',{}))
@@ -162,7 +163,7 @@ def save(store,payload,api):
                 basis=copy.deepcopy(native['MinigameActionCfg'].get(str(rid),data['stages'][str(template*100+i)]))
                 for key in ('needRelation','cost','startTalk','winTalk','loseTalk'):
                     value=row.get(key,basis.get(key,0))
-                    if type(value) not in (int,float) or not math.isfinite(value) or value<0 or (key!='cost' and (type(value)!=int or value>2147483647)):raise api.ApiError('关卡数值无效：'+key)
+                    if type(value) not in (int,float) or not math.isfinite(value) or value<0 or (key!='cost' and (type(value)!=int or value>2147483647)):raise api.ApiError('关卡数值无效：'+{'needRelation':'所需关系','cost':'消耗信任','startTalk':'开场对话','winTalk':'胜利对话','loseTalk':'失败对话'}[key])
                     if key.endswith('Talk') and value and str(value) not in runtime_rows(store,project,'TalkCfg') and str(value) not in store.catalog_rows('TalkCfg'):raise api.ApiError('对话编号不存在：'+str(value))
                     basis[key]=value
                 basis['id']=rid
@@ -172,7 +173,7 @@ def save(store,payload,api):
             if not isinstance(tuning,dict):raise api.ApiError('玩法参数格式无效。')
             for key,value in tuning.items():
                 rule=settings.get(key)
-                if not rule or type(value) not in (int,float) or not math.isfinite(value) or not rule['min']<=value<=rule['max'] or rule['integer'] and value!=int(value):raise api.ApiError('玩法参数超出允许范围：'+key)
+                if not rule or type(value) not in (int,float) or not math.isfinite(value) or not rule['min']<=value<=rule['max'] or rule['integer'] and value!=int(value):raise api.ApiError('玩法参数超出允许范围'+('：'+re.split('[；。]',rule['desc'])[0] if rule else '')+'。')
             accepted.append({'id':ident,'name':name,'template':template,'levels':checked,'tuning':copy.deepcopy(tuning)})
         removed=oldids-seen
         growth={**store.catalog_rows('PersonGrowCfg'),**runtime_rows(store,project,'PersonGrowCfg')}

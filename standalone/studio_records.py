@@ -1023,7 +1023,11 @@ def _flat(value):
 # What a field takes besides the number the game keeps. Said in its description: nobody tries words where a number is asked for.
 IN_WORDS = {('IntentCfg', 'round'): '须在某个日期前完成时直接写日期，如“高二结束”“2012年夏”，会记到截止回合。', ('IntentCfg', 'targetRound'): '可写日期，如“高二结束”“2012年夏”。',
             ('EndingPartCfg', 'cond'): '选择后按条件分成两段时，条件写在选项（EndingOptionCfg）的 cond 上，part 与 part2 各写一段，两段自身不写条件。',
-            ('ActionCfg', 'beginTime'): '可写日期，如“2010年秋”。', ('ActionCfg', 'endTime'): '可写日期，如“2010年秋”。'}
+            ('ActionCfg', 'beginTime'): '可写日期，如“2010年秋”。', ('ActionCfg', 'endTime'): '可写日期，如“2010年秋”。',
+            # With the names of tables, fields and tools: the author reads the description without them.
+            ('ActionCfg', 'evtId'): 'ActionEvtCfg 中 evts 为事件，rate 为概率。', ('IntentCfg', 'before'): '“后续目标”为 next。', ('IntentCfg', 'condition'): '“添加目标”写 [70, 1, 目标编号]，“后续目标”为 next。',
+            ('IntentCfg', 'finishTalk'): '新写对话用 create_external_dialogue，kind 为 goal-finish。', ('IntentCfg', 'next'): '可写目标的编号、名称或 new:代号，目标组自动设置。', ('EndingOptionCfg', 'effect'): '打开相亲名单写 [[101, 101]]，跳转段落的“效果”为 EndingPartCfg 的 effect。',
+            ('KZoneMessageBoardCfg', 'cond'): '“显示回合”为 round，“始终满足”写 [[999, 1000]]，某事件已发生写 [[3, 1, 事件]]。'}
 
 
 def describe(author, mod, table):

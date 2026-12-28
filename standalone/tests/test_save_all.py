@@ -305,6 +305,13 @@ class SaveAll(Workspace):
         self.assertFalse(result['ok'])
         self.assertIn('future', result['failed'][0]['message'])
 
+    def test_a_fault_of_the_editor_itself_is_told_in_chinese_and_kept_for_the_log(self):
+        fault = TypeError("'NoneType' object is not subscriptable")
+        with patch.object(save_all, '_one', side_effect=fault), patch.object(save_all.wording, 'keep') as kept:
+            result = self.save(tables={'ItemCfg': {'set': {'5001': {'id': 5001, 'name': '伞'}}}})
+        self.assertEqual([(f['table'], f['message']) for f in result['failed']], [('ItemCfg', '“物品”未能保存。详细原因已写入错误日志。')])
+        kept.assert_called_with(fault, '保存：ItemCfg')
+
     def test_numbers_used_elsewhere_meanwhile_get_free_ones(self):
         self.write('TalkCfg', {901001001: LINE, 901001002: NEXT, 901001003: {'id': 901001003, 'content': '别处新增'}})
         answer = save_all.taken(self.store, {'projectId': self.project.id, 'rows': {'TalkCfg': {'901001003': {'id': 901001003, 'content': '窗口新增'}, '901001004': {'id': 901001004}}}}, api)

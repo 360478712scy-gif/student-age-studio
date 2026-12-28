@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from PIL import Image
 from platform_support import replace_file,worker_command,process_options,quiet_command
+import wording
 import native_core
 import portrait_motion
 
@@ -85,7 +86,9 @@ def stills(game,role,grade,cloth,gender=1,tall=2048,timeout=600):
     finally:
         with _guard:_processes.discard(process)
     found=read(f'-{tall}') or read('')
-    if not found:raise RuntimeError((error or '').strip().splitlines()[-1][-200:] if (error or '').strip() else '未生成图片')
+    if not found:
+        wording.keep((error or '').strip()[-2000:],'读取原版立绘：'+name)
+        raise RuntimeError(wording.output(error,'未生成图片'))
     return found
 
 
@@ -127,8 +130,9 @@ def expression_status(game,role,grade,cloth,face=0,request=False,gender=1,backgr
                         raise RuntimeError('人物表情绘制长时间没有进展，已中断；稍后会自动继续。')
             if key in _interrupted:return
             if process.returncode and not _stopping.is_set():
-                said=error.strip().splitlines()[-1].split(': ',1)[-1].strip() if error.strip() else ''
-                raise RuntimeError('原版模型读取失败'+('：'+said[-200:].rstrip('。') if any('\u4e00'<=c<='\u9fff' for c in said) else ''))
+                said=wording.output(error,'')
+                wording.keep(error.strip()[-2000:],'读取原版模型：'+name)
+                raise RuntimeError('原版模型读取失败'+('：'+said[-200:] if said else ''))
         finally:
             if process.poll() is None:process.kill();process.wait()
             with _guard:_processes.discard(process);_interrupted.discard(key);_drawing=None
@@ -148,7 +152,7 @@ def expression_status(game,role,grade,cloth,face=0,request=False,gender=1,backgr
         for done_key, done_job in list(_jobs.items()):
             if not done_job.done():continue
             error=RuntimeError('已取消人物读取') if done_job.cancelled() else done_job.exception()
-            if error:_failures[done_key]=(time.monotonic(),str(error)[-600:])
+            if error:wording.keep(error,'读取原版模型：'+done_key[1]);_failures[done_key]=(time.monotonic(),wording.told(error,'原版模型读取失败。详细原因已写入错误日志。')[-600:])
             else:_failures.pop(done_key,None)
             _jobs.pop(done_key,None);_background.discard(done_key)
         while len(_failures)>128:_failures.pop(next(iter(_failures)))

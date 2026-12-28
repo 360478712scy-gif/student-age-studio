@@ -87,7 +87,7 @@ class Reader:
     for child in transform.m_Children:
      item=child.read().m_GameObject;childname=item.read().m_Name;visit(item,prefix+'/'+childname if prefix else childname)
   visit(root)
-  if not moc:raise ValueError('人物缺少 MOC3 数据')
+  if not moc:raise ValueError('人物缺少 Live2D 模型数据')
   mocpath=folder/'model.moc3';mocpath.write_bytes(bytes(moc.deref().read_typetree()['_bytes']))
   native=Model(mocpath.read_bytes(),self.game);rows=native.evaluate({});texture_paths={}
   for row in rows:

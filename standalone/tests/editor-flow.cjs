@@ -29,6 +29,13 @@ const save=page=>page.evaluate(async()=>[await Desk.save.run(),Desk.save.dirty()
   for(const tab of await one.evaluate(()=>DeskHost.page?.def0?.tabs?.map(t=>t.id)||[])){await one.evaluate(tab=>DeskHost.page.showTab?.(tab),tab);await one.waitForTimeout(PACE*40);}
   assert.deepEqual(errors,[],'page '+id);
  }
+ // What goes wrong is said in Chinese, and the original is kept in the error log: a fault of the code, an English answer, one that is no answer.
+ const logs=async()=>(await server.api('game-locations')).errorLogs.count,had=await logs(),plain='操作未完成，请重试。详细原因已写入错误日志。';
+ await one.evaluate(()=>STUDIO_NAV.openStory(1));assert.equal(await one.locator('#toast-region').innerText(),plain);
+ for(const [answer,said] of [[{status:500,json:{error:'x is not defined'}},plain],[{contentType:'text/html',body:'<!doctype html>'},'本地服务返回了无法读取的结果。']]){await one.route('**/api/updates',route=>route.fulfill(answer));await one.evaluate(()=>STUDIO_OPEN_SETTINGS('about'));await one.waitForFunction(said=>document.querySelector('.st-b .empty p')?.innerText===said,said);await one.unroute('**/api/updates');}
+ await one.locator('dialog.st [data-x]').click();for(let i=0;await logs()<had+3;i++){assert(i<PACE*50,'the originals are in the log');await one.waitForTimeout(100);}
+ // A file that falls beside the places for files does not take the window away from the editor.
+ assert.equal(await one.evaluate(()=>{const files=new DataTransfer();files.items.add(new File(['x'],'x.txt'));return document.body.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:files}));}),false);
  // Write the next line at the bottom of the script and save. Fields the editor does not know stay.
  await enter(one);await one.click('#talk-list .talk-card[data-id="901001002"]');await one.fill('#write-text','写在最后的一句。');await one.press('#write-text','Enter');await one.waitForFunction(()=>document.querySelectorAll('#talk-list .talk-card').length===3);
  assert.deepEqual(await save(one),[true,false,[]]);let talks=read('TalkCfg');const added=Object.values(talks).find(t=>t.content==='写在最后的一句。');assert(added);assert.deepEqual(talks[901001002].nextTalk,[added.id]);assert.deepEqual(talks[901001001].future,{keep:true});

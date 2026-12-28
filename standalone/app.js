@@ -33,7 +33,7 @@ window.fetch=async function(input,options){
 
 async function api(path, body) {
   const response = await fetch(path, {method:body === undefined ? 'GET' : 'POST',headers:{'X-Studio-Token':token,...(body === undefined ? {} : {'Content-Type':'application/json'})},body:body === undefined ? undefined : JSON.stringify(body)});
-  let data; try {data = await response.json();} catch (_) {throw new Error('本地服务返回了无法读取的结果。');}
+  const data = await window.STUDIO_ANSWER(response);
 if(data.code==='save_warnings'&&window.STUDIO_SAVE_REVIEW)return STUDIO_SAVE_REVIEW.retry(data,path,body,api);  if (!response.ok || data.error) {const error=new Error(typeof data.error === 'string' ? data.error : data.message || '操作未完成，请重试。');error.code=data.code;error.status=response.status;throw error;}
   return data;
 }
@@ -50,6 +50,7 @@ function assetUrl(path, projectId = S.project && S.project.id) {
   return '/api/assets?projectId='+encodeURIComponent(projectId || '')+'&path='+encodeURIComponent(path || '')+'&token='+encodeURIComponent(token);
 }
 function toast(message, type = '') {
+  message=window.STUDIO_TELL(message);
   window.DeskSound?.note(message,type);
   const region=$('#toast-region'),last=region.firstElementChild,same=last&&last.className==='toast '+type&&last.textContent===String(message);
   const node = same ? last : document.createElement('div');clearTimeout(toast.timer);if(!same){node.className='toast '+type;node.textContent=message;region.replaceChildren(node);}
@@ -57,7 +58,7 @@ function toast(message, type = '') {
   if(!same&&region.showPopover){try{if(region.matches(':popover-open'))region.hidePopover();region.showPopover();}catch{}}
   toast.timer=setTimeout(()=>{const gone=()=>{if(node.isConnected&&region.firstElementChild===node&&node.classList.contains('out')){node.remove();if(region.matches?.(':popover-open'))try{region.hidePopover();}catch{}}};node.classList.add('out');setTimeout(gone,240);}, type === 'error' ? 6500 : 2600);
 }
-function fail(error) {console.error(error); toast(error.message || String(error),'error');}
+function fail(error) {console.error(error); window.STUDIO_KEEP(error); toast(error,'error');}
 window.STUDIO_REPORT_ERROR=error=>{(window.Desk.troubles||=[]).push({at:Date.now(),text:String(error?.message||error).slice(0,300)});window.Desk.troubles.splice(0,Math.max(0,window.Desk.troubles.length-20));return fail(error);};window.STUDIO_TOAST=(message,type='note')=>toast(message,type);
 window.STUDIO_NOTIFY=(message,error=false)=>toast(message,error?'error':'');
 let projectLoadSequence=0;
@@ -800,7 +801,7 @@ async function exportAllStories(eventIds){
  const result=await api('/api/export',{projectId:project.id,format:'txt',filename:project.name+'-全部剧情.txt',content});
  await exported(result,`已将 ${eventIds.length} 个事件导出为一个 TXT 文件。`);
 }
-async function exported(result,text){toast(text);await api('/api/open-export',{name:result.name}).catch(()=>toast('文件已保存至：'+result.path));}
+async function exported(result,text){toast(text);await api('/api/open-export',{name:result.name}).catch(()=>toast('文件已保存至“'+result.path+'”。'));}
 async function showHistoryExport(){
  if(!S.project)return;await Remote.ensure(S.doc.talks);stopLinePlayback();scenePlayer?.pause();
  const rows=exportDialogueRows();if(!rows.length){toast('当前事件暂无对话。','note');return;}let content=StudentAgeDialogueText.serialize(rows);
@@ -874,7 +875,7 @@ function showDialogueImport(){
  const area=w.body.querySelector('textarea'),match=w.body.querySelector('#dialogue-import-match'),go=w.d.querySelector('.w-ft .primary'),where=anchor?'导入至当前所选对话之后':'导入至事件开头',options=new Map();
  function refresh(){parsed=StudentAgeDialogueText.parse(area.value,S.doc.persons,bindings);const speakers=[...new Set(parsed.rows.map(row=>row.speaker))];options.clear();
   window.Desk.morph(match,speakers.filter(name=>name&&name!=='旁白').map(name=>{const row=parsed.rows.find(row=>row.speaker===name),known=row.roleIds!==null,who=known&&row.roleIds.length?row.roleIds[0]:null;return `<div class="im-who" data-key="${h(name)}"><span>${h(name)}</span><button type="button" class="dp${known?'':' miss'}" data-who="${h(name)}">${who===null?'':window.Desk.pic(window.Desk.docStore(S.project),'PersonCfg',who,'pk-pic')}<span>${h(known?who===null?'旁白':personName(who):row.candidates.length>1?'存在同名人物':'未匹配')}</span>${window.Desk.ico('down')}</button></div>`;}).join('')||'<p class="note">输入文本后显示其中的人物。</p>');
-  const bad=parsed.errors.length>0;w.say(bad?parsed.errors.slice(0,3).map(error=>(error.line?'第 '+error.line+' 行：':'')+error.message).join('；'):parsed.rows.length?`${where}，共 ${parsed.rows.length} 句`+(parsed.unmatched.length?`，${parsed.unmatched.length} 个人物待匹配`:''):where,bad);go.disabled=!parsed.rows.length||bad||!!parsed.unmatched.length;
+  const bad=parsed.errors.length>0;w.say(bad?parsed.errors.slice(0,3).map(error=>(error.line?'第 '+error.line+' 行：':'')+window.STUDIO_WORDS(error)).join('；'):parsed.rows.length?`${where}，共 ${parsed.rows.length} 句`+(parsed.unmatched.length?`，${parsed.unmatched.length} 个人物待匹配`:''):where,bad);go.disabled=!parsed.rows.length||bad||!!parsed.unmatched.length;
  }
  match.onclick=async e=>{const b=e.target.closest('[data-who]');if(!b)return;const name=b.dataset.who,v=await window.Desk.pickRecord(window.Desk.docStore(S.project),'PersonCfg',{title:'匹配“'+name+'”',value:bindings[name]&&bindings[name]!=='narrator'?Number(bindings[name]):undefined,allowZero:true,none:'作为旁白',off:'narrator',filter:r=>!S.goalImageIds?.includes(String(r.id))});if(v===null||!w.d.isConnected)return;bindings[name]=String(v);refresh();};
  area.oninput=refresh;w.d.querySelector('[data-file]').onclick=()=>w.d.querySelector('input[type=file]').click();w.d.querySelector('input[type=file]').onchange=async event=>{const file=event.target.files[0];event.target.value='';if(!file)return;try{if(file.size>2*1024*1024)throw Error('对话文件不能超过 2 MB。');const bytes=await file.arrayBuffer();let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{text=new TextDecoder('gb18030').decode(bytes);}if(!area.isConnected)return;area.value=text;refresh();}catch(error){fail(error);}};refresh();area.focus();
@@ -967,7 +968,7 @@ async function loadProject(id,preserve=false,quiet=false) {
   if(!id)return false;if(S.project?.id!==id)window.STUDIO_ORIGINAL_SOURCE.set(null);if(!availableProject(id))throw Error('该模组已不在列表中，请刷新模组列表。');const request=++projectLoadSequence,oldSelection=S.selected,oldEvent=S.event;let previous=null;
   projectBusy(true);if(!quiet)projectFeedback('正在打开模组：'+availableProject(id).name+'…');
   try{
-  if(window.STUDIO_AUTO_BACKUP===true&&!preserve&&(S.deferredProject||String(S.project?.id)!==String(id))&&isLocalProject(availableProject(id))&&!availableProject(id).originalMode){projectFeedback('正在备份模组：'+availableProject(id).name+'…');let backup;try{backup=await api('/api/backup',{projectId:id,kind:'automatic',requestId:crypto.randomUUID()});}catch(error){error.message='自动备份未完成：'+error.message;throw error;}if(backup.warning)toast(backup.warning,'note');if(request!==projectLoadSequence)return false;}
+  if(window.STUDIO_AUTO_BACKUP===true&&!preserve&&(S.deferredProject||String(S.project?.id)!==String(id))&&isLocalProject(availableProject(id))&&!availableProject(id).originalMode){projectFeedback('正在备份模组：'+availableProject(id).name+'…');let backup;try{backup=await api('/api/backup',{projectId:id,kind:'automatic',requestId:crypto.randomUUID()});}catch(error){error.message='自动备份未完成：'+window.STUDIO_TELL(error);throw error;}if(backup.warning)toast(backup.warning,'note');if(request!==projectLoadSequence)return false;}
   const data=await projectData(id);await STUDIO_IDS.refresh(id);if(request!==projectLoadSequence)return false;await readAhead(id,data);if(request!==projectLoadSequence)return false;previous={...S};
   if(!isReadableProject(data.project)||String(data.project.id)!==String(id))throw Error('读取的项目与当前选择不符，请重新打开。');
   if(S.project&&String(S.project.id)!==String(data.project.id)){scenePlayer?.dispose();scenePlayer=null;StudentAgeScene.portraitSizes.clear();portraitSizeRequests.clear();portraitSizePending.clear();portraitSizeAttempts.clear();reconcileStoryClaims();}installProject(id,data,preserve,oldSelection,oldEvent);S.search='';$('#talk-search').value='';S.bgmDraft=null;S.audios=[];stageAudio?.stop();S.selected=preserve&&S.doc.talks[oldSelection]?oldSelection:(visibleIds()[0]||null);
@@ -975,8 +976,8 @@ async function loadProject(id,preserve=false,quiet=false) {
   await Remote.ensure(S.doc.talks,S.selected==null?[]:[S.selected],{pin:true});if(request!==projectLoadSequence)return false;const t=talk();if(t&&ids(t.roleIds).length)S.previewRole=ids(t.roleIds)[0];syncFaceFromTalk();
   localStorage.setItem('studentAgeStudio.project',String(id));renderProjects();render();if(data.warnings?.length||data.project?.warnings?.length)toast((data.warnings||data.project.warnings)[0],'note');
   projectBusy(false);await window.Desk?.save?.land?.(id);if(request!==projectLoadSequence)return false;projectFeedback(null);
-  loadAudioCatalog().catch(error=>{if(request===projectLoadSequence)toast(error.message,'note')});IndexedTalks.retain(S.doc.talks,MAPS.map(k=>S.doc[k]));window.dispatchEvent(new CustomEvent('studio-project-ready'));return true;
-  }catch(error){error.projectId=id;if(request!==projectLoadSequence)return false;if(previous){Object.assign(S,previous);renderProjects();render();}projectBusy(false);projectFeedback('无法打开“'+(availableProject(id)?.name||id)+'”：'+(error.message||error),true,id);throw error;}
+  loadAudioCatalog().catch(error=>{if(request===projectLoadSequence)toast(error,'note')});IndexedTalks.retain(S.doc.talks,MAPS.map(k=>S.doc[k]));window.dispatchEvent(new CustomEvent('studio-project-ready'));return true;
+  }catch(error){error.projectId=id;if(request!==projectLoadSequence)return false;if(previous){Object.assign(S,previous);renderProjects();render();}projectBusy(false);projectFeedback('无法打开“'+(availableProject(id)?.name||id)+'”：'+window.STUDIO_TELL(error),true,id);throw error;}
 }
 async function newProject(copy=false,sourceId=null) {
   const source=availableProject(sourceId||S.project?.id);if(copy&&(!source||S.projectOpening))return;
@@ -985,7 +986,7 @@ async function newProject(copy=false,sourceId=null) {
     try{
       if(copy&&S.project?.id===source.id&&S.dirty&&!(await save()))return;
       const data=await api(copy?'/api/copy':'/api/create',copy?{projectId:source.id,name:name.trim()||'未命名模组'}:{name:name.trim()||'未命名模组'}),id=data.project?.id||data.id||data.projectId;
-      await refreshProjects(id);if(id)await selectProjectHome(id);window.dispatchEvent(new CustomEvent('studio-project-created'));toast(copy?'已创建副本。':'已创建模组。');if(data.warnings?.length)projectFeedback(data.warnings.join('；'),true);return;
+      await refreshProjects(id);if(id)await selectProjectHome(id);window.dispatchEvent(new CustomEvent('studio-project-created'));toast(copy?'已创建副本。':'已创建模组。');if(data.warnings?.length)projectFeedback(window.STUDIO_WORDS(data.warnings.join('；'),'部分内容需要检查。'),true);return;
     }catch(error){fail(error);}
   }
 }
@@ -1495,7 +1496,7 @@ function deleteEvents(eventIds,{before=null}={}) {
  StudentAgeEventOwnership.sync(S.doc,S.branchFolders);
  const local=Object.keys(S.doc.talks).map(Number).filter(id=>!(S.catalogTalkIds||new Set()).has(id));
  const {talks:owned,options:ownOptions}=StudentAgeEventOwnership.plan(S.doc,S.branchFolders,selected,local);
- const references=[];for(const o of values(S.doc.options))if(!ownOptions.has(Number(o.id))&&selected.includes(Number(o.nextEvtId)))references.push(o.content||'选项');
+ const references=[];for(const o of values(S.doc.options))if(!ownOptions.has(Number(o.id))&&selected.includes(Number(o.nextEvtId)))references.push(o.content?'“'+o.content+'”':'选项');
  for(const f of values(S.branchFolders))if(!owned.has(Number(f.parentTalkId))&&f.continuation?.kind==='event'&&selected.includes(Number(f.continuation.eventId)))references.push('对话夹');
   // Deleting is never refused: dangling jumps are reported so they can be adjusted afterwards.
  if(references.length&&!before)toast('已删除的事件仍被引用：'+[...new Set(references)].join('、')+'。这些跳转已指向不存在的事件，请手动调整。','note');
@@ -2001,7 +2002,7 @@ function commitSceneDrag(roleId,dx,dy,context=null) {
   try{
     const commands=StudentAgeScene.planSceneDrag(selected,state,Number(roleId),target,roles=>currentStage(false,{...S.doc,talks:{...S.doc.talks,[S.selected]:{...selected,roles}}}));
     mutate('拖动人物位置',()=>{selected.roles=commands;});
-  }catch(error){toast(error.message,'note');render();}
+  }catch(error){toast(error,'note');render();}
 
 }
 function enterSceneRole(id,appearance={}) {
@@ -2150,7 +2151,7 @@ function applyBgmDraft() {
 async function previewAudio(id) {
   const url=audioUrl(id);if(!url){toast('该声音尚未读取到本地，请刷新声音资源。','note');return;}
   const player=$('#audio-audition');player.pause();player.src=url;player.controls=true;player.hidden=false;player.loop=false;player.volume=1;
-  try{await player.play();}catch(_){toast('声音未能播放，请检查素材。','note');}
+  try{await player.play();}catch(error){window.STUDIO_KEEP(error);toast('声音未能播放，请检查素材。','note');}
 }
 function stopAudition(){const player=$('#audio-audition');player.pause();player.hidden=true;}
 let silentBgmPending=false;
@@ -2231,7 +2232,7 @@ function prepareSceneExpressions(state,doc=S.doc){if(!doc)return;
     const stamp=JSON.stringify([result.available,result.faces,result.sameAsDefault,result.frame,result.status]);portraitAvailability.set(metadataKey,result);
     if(result.frame)StudentAgeScene.portraitFrames.set(`${portraitIdentity(role.id)}-${role.grade}-${role.cloth}`,result.frame);
     if(stamp!==scenePortraitStamps.get(metadataKey)){scenePortraitStamps.set(metadataKey,stamp);refreshSceneAssets();}
-    if(result.status==='error'&&largeScene){largeScene.assetWarnings.set(role.id,personName(role.id)+'：'+result.message+'；稍后自动重试。');renderSceneWarnings([...largeScene.assetWarnings.values()]);}
+    if(result.status==='error'&&largeScene){largeScene.assetWarnings.set(role.id,personName(role.id)+'：'+window.STUDIO_WORDS(result.message,'立绘读取失败').replace(/。$/,'')+'；稍后自动重试。');renderSceneWarnings([...largeScene.assetWarnings.values()]);}
     if(result.active||result.status==='error'){attempts++;setTimeout(check,result.status==='error'?Math.max(3,result.retryAfter||15)*1000:Math.min(4000,1000+250*attempts));}
     else scenePortraitRequests.delete(key);
    }catch{attempts++;if(current())setTimeout(check,Math.min(15000,1000*Math.pow(2,Math.min(attempts,4))));else scenePortraitRequests.delete(key);}
@@ -2349,7 +2350,9 @@ document.addEventListener('keydown',event=>{
   if(command&&key==='y'&&(!editing||untouched)){event.preventDefault();window.Desk.save.step(false).catch(fail);return;}
   if(!editing&&!document.querySelector('dialog[open]')&&(key==='delete'||key==='backspace')&&talk()){if(event.target.closest('#large-scene')&&S.previewRole!==null){event.preventDefault();removeStageRole(S.previewRole);}else if(storySelection.active){event.preventDefault();storySelection.remove();}else if(event.target.closest('#talk-list .talk-card')){event.preventDefault();deleteTalk();$('#talk-list .talk-card.selected')?.focus({preventScroll:true});toast('已删除本句，可以撤销。');}}
 });
-window.addEventListener('beforeunload',event=>{if(S.dirty){event.preventDefault();event.returnValue='当前模组存在未保存的修改。';}});
+// 离开网页时的提示由浏览器按系统的语言显示，编辑器改不了它的文字。自行重新载入之前先写好草稿，不触发这个提示
+let reloading=false;window.STUDIO_RELOAD=async()=>{await window.Desk.save?.flush().catch(()=>{});reloading=!window.Desk.save?.draftBad;location.reload();};
+window.addEventListener('beforeunload',event=>{if(S.dirty&&!reloading){event.preventDefault();event.returnValue='当前模组存在未保存的修改。';}});
 // 剧情文档的内部入口：事件页和右侧设置用同一套“表|编号|字段”读写，撤销、归属、改号都仍走这里。
 /* 去向可以按主角性别分成两条：[男, 女]。只改其中一条，另一条保留 */
 function aimed(old,value,sex=0){const list=ids(old),v=Number(value)||0;if(list.length<2)return v?[v]:[];const next=list.slice();next[sex]=v;return next.some(x=>x>0)?next[0]===next[1]?[next[0]]:next:[];}
@@ -2483,7 +2486,7 @@ async function selectBackgroundDialogues(previous=[]){
  const D=window.Desk,scope=externalSession?externalScope():(shown=>S.order.filter(id=>shown.has(id)))(shownWith(S.event)),hidden=Timeline.internals(S.branchFolders),all=scope.filter(id=>!hidden.has(id)&&S.doc.talks[id]),chosen=new Set(previous.filter(id=>all.includes(id)));if(!all.length)return null;
  let shown=0,busy=false,last=0;const w=D.win({title:'选择更换背景的对话',cls:'dlg-lines',tools:'<button type="button" class="quiet" data-all>全选</button><button type="button" class="quiet" data-none>清空</button>',note:' ',buttons:[{label:'取消'},{label:'选择背景',primary:true,run:()=>[...chosen]}]}),go=w.d.querySelector('.w-ft .primary');
  const draw=()=>{D.morph(w.body,all.slice(0,shown).map((id,i)=>{const t=S.doc.talks[id];return `<button type="button" class="dl-r${chosen.has(id)?' on':''}" data-id="${id}" data-key="${id}" aria-pressed="${chosen.has(id)}"><i>${chosen.has(id)?D.ico('check'):''}</i><small class="num">${i+1}</small><b>${h(speaker(t))}</b><span>${h(talkText(t)||'空白对话')}</span></button>`;}).join('')+(shown<all.length?'<div class="dl-end" data-key="end"><i class="spinner"></i></div>':''));w.say(chosen.size?`已选 ${chosen.size} 句，共 ${all.length} 句`:`共 ${all.length} 句，按住 Shift 可连续选择。`);go.disabled=!chosen.size;const end=w.body.querySelector('.dl-end');if(end)watch.observe(end);};
- const more=async()=>{if(busy||shown>=all.length)return;busy=true;const next=all.slice(shown,shown+120);try{await Remote.ensure(S.doc.talks,next);if(w.d.isConnected){shown+=next.length;draw();}}catch(error){w.say(error.message,true);}finally{busy=false;}},watch=new IntersectionObserver(hits=>{if(hits.some(x=>x.isIntersecting))void more();},{root:w.body,rootMargin:'300px'});
+ const more=async()=>{if(busy||shown>=all.length)return;busy=true;const next=all.slice(shown,shown+120);try{await Remote.ensure(S.doc.talks,next);if(w.d.isConnected){shown+=next.length;draw();}}catch(error){w.say(window.STUDIO_TELL(error),true);}finally{busy=false;}},watch=new IntersectionObserver(hits=>{if(hits.some(x=>x.isIntersecting))void more();},{root:w.body,rootMargin:'300px'});
  w.body.onclick=e=>{const id=Number(e.target.closest('[data-id]')?.dataset.id);if(!id)return;const on=!chosen.has(id),i=all.indexOf(id),from=e.shiftKey?last:i;for(const x of all.slice(Math.min(i,from),Math.max(i,from)+1))on?chosen.add(x):chosen.delete(x);last=i;draw();};
  w.d.querySelector('[data-all]').onclick=()=>{for(const id of all)chosen.add(id);draw();};w.d.querySelector('[data-none]').onclick=()=>{chosen.clear();draw();};
  await more();const picked=await w.done;watch.disconnect();return Array.isArray(picked)?picked:null;

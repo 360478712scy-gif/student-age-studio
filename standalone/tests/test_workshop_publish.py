@@ -13,7 +13,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server as b
@@ -317,6 +317,14 @@ class PublishHarness(unittest.TestCase):
         self.assertIn('网络', result['error']['message'])
         self.assertEqual(pub.read_sidecar(self.project)['publishedFileId'], 7654321)
 
+    def test_failures_nobody_foresaw_are_told_in_chinese(self):
+        for error, said in ((ConnectionResetError(54, 'Connection reset by peer'), '发布失败：连接中断。'), (TypeError("'NoneType' object is not callable"), '发布失败：原因未能识别，详见错误日志。')):
+            fake = FakeBridge()
+            fake.start_update = Mock(side_effect=error)
+            with patch.object(pub.wording, 'keep') as kept:
+                self.assertEqual(self.run_job(fake, self.payload())['error'], {'message': said, 'code': 'internal_error'})
+            kept.assert_called_once_with(error, '发布到创意工坊')
+
     def test_timeout_blocks_second_create(self):
         class TimeoutBridge(FakeBridge):
             def create_item(self, timeout=120):
@@ -533,6 +541,9 @@ class PublishHarness(unittest.TestCase):
     def test_result_vocabulary(self):
         self.assertEqual(SteamBridge.describe_result(9), '物品不存在（可能已被删除）')
         self.assertTrue(SteamBridge.describe_result(999).startswith('Steam 返回码'))
+        self.assertEqual((SteamBridge.describe_result(16), SteamBridge.describe_result(21)), ('Steam 超时', 'Steam 账号未登录'))
+        for code in range(130):
+            self.assertRegex(SteamBridge.describe_result(code), '[\u4e00-\u9fff]{2}')
 
 
 if __name__ == '__main__':

@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 
+import wording
 from platform_support import process_options, replace_file
 
 EXTENSIONS = {'.mp4', '.webm', '.mov', '.mkv', '.avi', '.m4v', '.mpeg', '.mpg'}
@@ -50,6 +51,7 @@ def _run(command, deadline, output=None):
             errors.seek(0)
             log = errors.read(1024 * 1024).decode('utf-8', errors='replace')
             if process.returncode or _CORRUPTION.search(log):
+                wording.keep(log[-3000:], '视频转换')
                 if 'Unknown encoder' in log or 'Encoder not found' in log:
                     raise ValueError('视频转换组件不支持 H.264 或 AAC，请重新安装完整客户端。')
                 raise ValueError('无法解码这个视频，请使用包含视频画面的完整、未损坏文件。')

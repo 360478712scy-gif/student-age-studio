@@ -68,7 +68,7 @@ ${ro ? '' : `<div class="hub-new"><span>新建</span>${NEW.map(([k, l]) => `<but
   /* 游戏数据的状况、上次保存时的提示，排在检查结果前面 */
   function noticeHTML() {
     const t = window.STUDIO_GAME?.trouble, said = (D.save.notes || []).slice(0, 8), row = (title, text, act = '') => `<div class="hub-note"><i></i><span><strong>${title}</strong><small>${text}</small></span>${act}</div>`;
-    return (t ? row(t.kind === 'missing' ? '未找到游戏' : '游戏配置读取失败', '原版人物、素材与效果列表暂不可用，本模组的内容可正常编辑。', t.kind === 'missing' ? '<button type="button" data-game-location>选择文件夹</button>' : '<button type="button" data-reread>重新读取</button>') : '') + said.map(x => row('保存提示', esc(x.message || x))).join('');
+    return (t ? row(t.kind === 'missing' ? '未找到游戏' : '游戏配置读取失败', '原版人物、素材与效果列表暂不可用，本模组的内容可正常编辑。', t.kind === 'missing' ? '<button type="button" data-game-location>选择文件夹</button>' : '<button type="button" data-reread>重新读取</button>') : '') + said.map(x => row('保存提示', esc(window.STUDIO_WORDS(x.message || x, '内容需要检查。')))).join('');
   }
   function checkHTML() {
     if (!check) return `<p class="home-ok"><i class="spinner"></i>正在检查本模组…</p>`; if (check.error) return `<p class="note">${esc(check.error)}</p>`; if (!check.issues.length) return `<p class="home-ok good">${ico('check')}未发现问题</p><p class="note">对话衔接、内容引用及配置文件格式均正常。</p>`;
@@ -80,7 +80,7 @@ ${ro ? '' : `<div class="hub-new"><span>新建</span>${NEW.map(([k, l]) => `<but
   }
   /* 时间线第一次出现时逐条展开，之后只更新变了的部分 */
   function times() { api('bench-timeline?projectId=' + encodeURIComponent(id)).then(r => { const first = !map; map = { rows: schedule(r.rows), people: r.people }; if (first) { node.classList.add('tl-in'); setTimeout(() => node.classList.remove('tl-in'), 1100); } paint(); }).catch(fail); }
-  async function inspect() { checking = true; try { check = await api('bench-check?projectId=' + encodeURIComponent(id)); } catch (e) { check = { error: e.message }; } checking = false; paint(); }
+  async function inspect() { checking = true; try { check = await api('bench-check?projectId=' + encodeURIComponent(id)); } catch (e) { check = { error: window.STUDIO_TELL(e) }; } checking = false; paint(); }
   const onIndex = e => { index = e.detail; paint(); };
   /* 光标下的回合：一条竖线和顶上的年份 */
   const roundAt = e => { const t = node.querySelector('.tl'); if (!t) return 0; const r = t.getBoundingClientRect(), cw = (Math.max(640, width) - GUTTER - LOOSE - 14) / ROUNDS, k = Math.floor((e.clientX - r.left + t.scrollLeft - GUTTER - LOOSE) / cw) + 1; return k >= 1 && k <= ROUNDS ? k : 0; };

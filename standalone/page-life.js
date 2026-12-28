@@ -145,7 +145,7 @@ D.page('jobs', {
 const WANT = [[1, '智力'], [2, '情商'], [4, '体魄'], [9000, '职业竞争力']];
 D.page('dating', {
   tables: ['EndingDatingCfg', PART, OPT, 'JobCfg'], refs: ['KZoneAvatarCfg'], table: 'EndingDatingCfg', nameKey: null, about: '主角三十岁仍单身并接受相亲时，最多显示 10 张符合条件的异性名片。',
-  list: { unit: '相亲对象', add: '新建对象', glyph: 'love', name: r => r.name, note: r => `${r.age} 岁 · ${r.job || '无职业'}`, group: r => num(r.gender) === 1 ? '男性' : '女性', pic: (r, P) => D.pic(P.s, 'KZoneAvatarCfg', r.icon, 'li-pic round'), make: P => { const id = newStory(P.s, 0, { date: [2033, 5] }); return { name: '新对象', gender: 2, age: 30, job: '', personal: '无车无房', motto: '', icon: 9, cond: [], attrs: [[2, 1000]], jump: id, momTalk: '', fix: 1 }; }, added: P => caret(P, '.dt-n input'), removed(P, ids, gone) { for (const id of gone.map(r => num(r?.jump)).filter(Boolean)) freeStory(P.s, id); } },
+  list: { unit: '相亲对象', add: '新建对象', glyph: 'love', name: r => r.name, note: r => `${num(r.age)} 岁 · ${r.job || '无职业'}`, group: r => num(r.gender) === 1 ? '男性' : '女性', pic: (r, P) => D.pic(P.s, 'KZoneAvatarCfg', r.icon, 'li-pic round'), make: P => { const id = newStory(P.s, 0, { date: [2033, 5] }); return { name: '新对象', gender: 2, age: 30, job: '', personal: '无车无房', motto: '', icon: 9, cond: [], attrs: [[2, 1000]], jump: id, momTalk: '', fix: 1 }; }, added: P => caret(P, '.dt-n input'), removed(P, ids, gone) { for (const id of gone.map(r => num(r?.jump)).filter(Boolean)) freeStory(P.s, id); } },
   /* 名片上有的直接在名片上写，名片不显示的（出现条件、成功后的故事、妈妈的评价）放在右侧 */
   edit(P, r, F) {
     const want = arr(r.attrs)[0], at = esc(F.at('icon')), dis = F.ro ? 'disabled' : ''; P.drops.set(F.at('icon'), { spec: 'KZoneAvatarCfg', title: '选择头像' });

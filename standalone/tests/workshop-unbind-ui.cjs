@@ -4,8 +4,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 (async()=>{const browser=await chromium.launch({headless:true,...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:{})});try{
  const page=await browser.newPage();let bound='555',unlinks=0,publishes=0;const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('http://workshop.test/**',async route=>{const url=new URL(route.request().url());
- if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<html><body><script src="/workshop-publish-ui.js"></script></body></html>'});
- if(url.pathname==='/workshop-publish-ui.js')return route.fulfill({contentType:'text/javascript; charset=utf-8',body:fs.readFileSync(path.join(__dirname,'../workshop-publish-ui.js'),'utf8')});
+ if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:'<html><body><script src="/desk-words.js"></script><script src="/workshop-publish-ui.js"></script></body></html>'});
+ if(url.pathname.endsWith('.js'))return route.fulfill({contentType:'text/javascript; charset=utf-8',body:fs.readFileSync(path.join(__dirname,'..',url.pathname),'utf8')});
  if(url.pathname==='/api/publish-prereq')return route.fulfill({json:{ready:true,steam:{available:true},manifest:{ok:true},preview:{ok:true},binding:{ok:true,publishedFileId:bound},revision:'fixture',defaults:{title:'合成测试',tags:['剧情']}}});
  if(url.pathname==='/api/publish-unbind'){unlinks++;bound='0';return route.fulfill({json:{publishedFileId:'0',revision:'fixture'}});}
  if(url.pathname==='/api/publish'){publishes++;assert.equal(bound,'0');return route.fulfill({json:{jobId:'new',state:'done',phase:'上传完成',publishedFileId:'777',percent:100}});}

@@ -2,6 +2,7 @@
 from plain import clone
 import json
 import save_review
+import wording
 from pathlib import Path
 
 META = 'externalDialogueFolders'
@@ -94,6 +95,11 @@ def entry_values(groups, all_maps):
     return values
 
 
+def _unfinished(error):
+    wording.keep(error, '绑定对话用途')
+    return '用途参数尚未完成' + ('：' + cause if (cause := wording.why(error, '')) else '') + '。'
+
+
 def apply_draft(store, project, groups, previous, all_maps, touched, api, normalized_entries=None):
     """Keep raw drafts and retain existing CFGs if their new bindings are incomplete."""
     from external_dialogues import folders
@@ -115,7 +121,7 @@ def apply_draft(store, project, groups, previous, all_maps, touched, api, normal
         if not semantic: raise
         notes.append(error.message)
     except (TypeError, KeyError, IndexError, AttributeError, ValueError) as error:
-        notes.append('用途参数尚未完成：' + str(error))
+        notes.append(_unfinished(error))
     else:
         all_maps.update(working); touched.update(changed)
         return result, []
@@ -180,7 +186,7 @@ def _apart(store, project, draft, previous, all_maps, touched, api, normalized_e
         elif isinstance(uses, list) and uses and (f != previous.get(fid) or any(not isinstance(u, dict) or not u.get('_target') for u in uses)):
             try: apply(store, project, {fid: f}, {fid: previous[fid]} if fid in previous else {}, maps(), set(), api, normalized_entries)
             except api.ApiError as error: bad[fid] = error.message
-            except (TypeError, KeyError, IndexError, AttributeError, ValueError) as error: bad[fid] = '用途参数尚未完成：' + str(error)
+            except (TypeError, KeyError, IndexError, AttributeError, ValueError) as error: bad[fid] = _unfinished(error)
     if not bad and not lost and not followed: return None
     working, changed = maps(), set()
     groups = {fid: f for fid, f in draft.items() if fid not in bad}
@@ -276,7 +282,7 @@ def apply(store,project,groups,previous,all_maps,touched,api,normalized_entries=
             if not isinstance(base,dict):raise api.ApiError('用途参数基线无效。')
             allowed={f['name']:f for f in SCHEMAS[name]['fields'] if f['name'] in d['fields']}
             for key,value in params.items():
-                if key not in allowed:raise api.ApiError('不支持的用途参数：'+key)
+                if key not in allowed:raise api.ApiError('不支持的用途参数'+next(('：'+f['label'] for f in SCHEMAS[name]['fields'] if f['name']==key),'')+'。')
                 f=allowed[key];kind=f.get('type','')
                 valid=(isinstance(value,list) if kind.startswith('list') else isinstance(value,str) if kind=='string' else type(value) in (int,float))
                 if not valid:raise api.ApiError(f.get('label',key)+'的格式无效。')

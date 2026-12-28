@@ -342,8 +342,9 @@ class WhatArrives(Case):
         self.assertEqual(self.ask(driver), '')
         self.assertEqual(shown(driver.events), [
             ('native', {'id': 's-7'}), ('think', '先看'), ('text', '好的，开始。'),
-            ('tool', ('studio:get_event', 'run ok', '午后')), ('tool', ('Bash', 'run bad', '没有这个文件夹')), ('tool', ('TodoWrite', 'run', '')),
+            ('tool', ('studio:get_event', 'run ok', '午后')), ('tool', ('command', 'run bad', '没有这个文件夹')), ('tool', ('TodoWrite', 'run', '')),
             ('plan', {'items': [{'text': '写台词', 'status': 'done'}, {'text': '配音乐', 'status': 'doing'}]}), ('quota', {'rows': [{'name': '5 小时', 'left': 58, 'resets': 1800000000}]}), ('usage', {'used': 1200, 'window': 200000})])
+        self.assertEqual({e['name']: e['title'] for e in driver.events if e['t'] == 'tool'}, {'get_event': '', 'command': '使用工具 Bash', 'TodoWrite': '更新计划'}, 'what the window has no name for')
 
     def test_acp_thoughts_words_tools_and_results_in_order(self):
         driver = self.talk('acp', '''
@@ -459,7 +460,17 @@ class Permission(Case):
         self.ask(self.talk('acp', '''
             note("tool_call", toolCallId="c7", title="bash", status="in_progress", rawInput={"command": "rm 剧本.txt"})
             request("session/request_permission", toolCall={"toolCallId": "c7"}, options=OPTIONS); hear(); done()''', author=author))
-        self.assertEqual([(q['title'], q['detail']) for q in author.asked], [('写入文件', '/作者/剧本.txt'), ('bash', 'rm 剧本.txt')])
+        self.assertEqual([(q['title'], q['detail']) for q in author.asked], [('写入文件', '/作者/剧本.txt'), ('运行命令', 'rm 剧本.txt')])
+
+    def test_the_set_phrases_of_a_tool_are_not_shown_in_english(self):
+        author = Author()
+        self.ask(self.talk('codex', '''
+            request("item/commandExecution/requestApproval", command="npm install", reason="command failed; retry without sandbox?"); hear()
+            request("item/commandExecution/requestApproval", command="ls", reason="需要查看素材"); hear()
+            request("item/permissions/requestApproval", permissions={"network": {"enabled": True}, "fileSystem": {"write": ["/作者/图"], "read": None}}, reason="needs it"); hear()
+            request("mcpServer/elicitation/request", serverName="browser", message='Allow the browser MCP server to run tool "click"?'); hear(); done()''', author=author))
+        self.ask(self.talk('claude', 'request(subtype="can_use_tool", tool_name="Bash", input={"command": "ls", "description": "List files in the folder"}); hear(); done()', author=author))
+        self.assertEqual([(q['title'], q['detail'], q.get('reason', '')) for q in author.asked], [('运行命令', 'npm install', '该命令超出默认的权限范围。'), ('运行命令', 'ls', '需要查看素材'), ('扩大访问范围', '访问网络\n写入 /作者/图', ''), ('使用外部工具', 'browser\nclick', ''), ('运行命令', 'ls', '')])
 
     def test_the_author_is_told_which_file_would_change(self):
         for kind, asks in (('codex', '''
@@ -818,7 +829,7 @@ class ModelsAndSessions(Case):
             found[name] = [(m['id'], m['name'], m['default'], m['efforts'], m.get('effort')) for m in got['models']]
         self.assertEqual(found, {
             'codex': [('gpt-5.2', 'GPT-5.2', True, ['low', 'high'], 'high'), ('gpt-5.2-mini', 'gpt-5.2-mini', False, [], None)],
-            'claude': [('default', 'Default', True, ['low', 'high'], None), ('haiku', 'haiku', False, [], None)],
+            'claude': [('default', '默认', True, ['low', 'high'], None), ('haiku', 'haiku', False, [], None)],
             'new': [('ds/v3.2', 'DeepSeek/V3.2', True, ['off', 'on'], 'off'), ('kimi/k2', 'kimi/k2', False, ['off', 'on'], 'off')],
             'old': [('a', 'Google/Gemini 3', False, [], None), ('b', 'b', True, [], None)]})
         self.assertFalse((self.work / 'asked').exists(), 'looking for models asks no model')
@@ -1116,7 +1127,7 @@ class ModelServices(Case):
 
     def test_a_service_that_refuses_or_breaks_says_why_and_the_next_message_works(self):
         before = [{'role': 'user', 'content': '以前'}, {'role': 'assistant', 'content': '以前的回答'}]
-        for reply, why in (((401, {'error': {'message': 'bad key'}}), 'API 密钥无效或已过期：bad key'), ((402, {'error': {'message': 'Insufficient Balance'}}), '账户余额不足'), ((404, b'<html>'), '接口地址或模型名称不正确'), ((429, {'error': '太快了'}), '太快了'),
+        for reply, why in (((401, {'error': {'message': 'bad key'}}), '接口密钥无效或已过期：bad key'), ((402, {'error': {'message': 'Insufficient Balance'}}), '账户余额不足'), ((404, b'<html>'), '接口地址或模型名称不正确'), ((429, {'error': '太快了'}), '太快了'),
                            ((503, b'overloaded'), '接口返回错误 503：overloaded'), ([word('写到一半'), {'error': {'message': '模型过载'}}], '模型过载')):
             with self.subTest(why):
                 driver = self.talk(self.service(reply, [word('好了')]), history=before)

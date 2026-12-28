@@ -25,6 +25,7 @@ from pathlib import Path
 import assistant_changes as changes
 import assistant_links as links
 import assistant_memory
+import wording
 
 WINDOWS = os.name == 'nt'
 MODES = ('auto', 'ask', 'read')
@@ -217,12 +218,17 @@ class Assistant:
     def _probe(self, waiting):
         folder = self.root / 'work' / 'probe'
         folder.mkdir(parents=True, exist_ok=True)
+        before = _load(self.root / 'models.json', {})
 
         def one(link):
             got = links.probe(self._keyed(link), folder)
             if link['kind'] == 'api' and link.get('models') and all(isinstance(m, str) for m in link['models']):
                 got = {'status': 'ready', 'models': [{'id': m, 'name': m, 'images': True, 'efforts': []} for m in link['models']]}
-            link.update(status=got['status'], models=got['models'] or link.get('models') or [], message=_plainly(got.get('message', '')), version=got.get('version', ''))
+            said = got.get('message', '')
+            told, mark = _plainly(said), uuid.uuid5(uuid.NAMESPACE_OID, said).hex  # only a mark of it is kept there: some services repeat the key
+            if told != said and mark != (before.get(link['id']) or {}).get('said'):  # a tool that stays broken is reported once, not at every start
+                wording.keep(said, 'AI 助手：连接 ' + link['name'])
+            link.update(status=got['status'], models=got['models'] or link.get('models') or [], message=told, said=mark, version=got.get('version', ''))
             self.publish({'t': 'links'})
         for start in range(0, len(waiting), 3):  # a slow computer should not start eight tools at once
             batch = [threading.Thread(target=one, args=(x,), daemon=True) for x in waiting[start:start + 3]]
@@ -233,7 +239,7 @@ class Assistant:
         with self.lock:
             known = _load(self.root / 'models.json', {})
             for link in waiting:
-                known[link['id']] = {'v': 2, 'command': link['command'], 'time': _now(), 'status': link['status'], 'models': link['models'], 'version': link.get('version', '')}
+                known[link['id']] = {'v': 2, 'command': link['command'], 'time': _now(), 'status': link['status'], 'models': link['models'], 'version': link.get('version', ''), 'said': link.get('said', '')}
             _write(self.root / 'models.json', json.dumps(known, ensure_ascii=False).encode('utf-8'))
 
     def _keyed(self, link):
@@ -609,6 +615,11 @@ class Assistant:
             if kind == 'tool':
                 index = next((i for i in range(len(items) - 1, max(-1, len(items) - 60), -1) if items[i]['k'] == 'tool' and items[i]['id'] == event['id']), None)
                 row = {'k': 'tool', 'id': event['id'], 'name': event.get('name') or '', 'ours': bool(event.get('ours')), 'title': event.get('title') or '', 'input': _slim(event.get('input')), 'status': event['status'], 'result': _short(event.get('result')), 'time': _now()}
+                if row['ours'] and not row['title']:  # the window has names of its own for most of them
+                    import studio_mcp
+                    row['title'] = next((t['title'] for t in studio_mcp.TOOLS if t['name'] == row['name']), '')
+                if row['status'] == 'bad' and not row['ours'] and row['name'] not in ('command', 'read', 'search') and row['result']:  # what a command has printed stays as it is
+                    row['result'] = self.said(row['result'], f"AI 助手：{row['title'] or row['name']}", '该操作未能完成。详细原因已写入错误日志。')
                 late = next((p for p in s.pending if p[0] == row['name']), None)
                 if late:
                     s.pending.remove(late)
@@ -635,7 +646,7 @@ class Assistant:
             if kind == 'audio':
                 self._put(s, {'k': 'audio', 'path': event['path'], 'prompt': event.get('prompt', '')})
                 return
-            self._put(s, {'k': kind, 'text': event.get('text', '')})
+            self._put(s, {'k': kind, 'text': self.said(event.get('text') or '')})  # notes: a driver hands on what a tool or a service has said
 
     def ask(self, s, given):
         """Put a question to the author and wait. Returns the chosen option's id or, for free answers, the text."""
@@ -751,13 +762,13 @@ class Assistant:
             self.memory.missed(item)
         self._finish(s, failed)
 
-    def said(self, failed, where='AI 助手'):
+    def said(self, failed, where='AI 助手', *other):
         """What went wrong, as the author can read it. The rest of it goes to the error log, without any key."""
         for key in self.secrets.all().values():  # some services repeat the key in their complaint
             failed = failed.replace(key, '……') if len(key) > 5 else failed
-        told = _plainly(failed)
+        told = _plainly(failed, *other)
         if told != failed:
-            self.server.error_logs.write(detail=failed, operation=where)
+            wording.keep(failed, where)
         return told
 
     def _finish(self, s, failed):
@@ -914,7 +925,7 @@ class Assistant:
                 if one.get('part') in ('bgm', 'sfx'):
                     out.append(f"{one.get('count', 1)} 句对话的{'背景音乐' if one['part'] == 'bgm' else '音效'}")
                 else:
-                    out.append(f"{'事件外对话' if one.get('part') == 'externalDialogueFolders' else side.get(Path(file).name, stem)}：{name or key}")
+                    out.append(f"{'事件外对话' if one.get('part') == 'externalDialogueFolders' else side.get(Path(file).name, '编辑记录')}：{name or key}")
             else:
                 schema = self._schema(stem)
                 label = schema['label'] + ('' if '/zh-cn/' in file or not file.startswith('Cfgs/') else f"（{file.split('/')[1]}）")
@@ -1080,9 +1091,17 @@ def _title(row):
     return ''
 
 
-FOREIGN = ((r'disk|no space|enospc', '磁盘空间不足。'), (r'api.?key', 'API 密钥无效或已过期，请在工坊设置中重新填写。'), (r'usage limit|quota|rate.?limit|too many requests|insufficient|credit|billing|exhausted|\b429\b', '额度已用完或请求过于频繁，请稍后重试或更换模型。'), (r'context|too long|maximum.*token|token.*limit', '对话长度超过模型上限，请新建对话后继续。'),
+# What AI services and tools complain about. Everything else is known to wording.py.
+FOREIGN = ((r'disk|no space|enospc', '磁盘空间不足。'), (r'api.?key', '接口密钥无效或已过期，请在工坊设置中重新填写。'), (r'usage limit|(?:hit|reached) your|limit reached|quota|rate.?limit|too many requests|insufficient|credit|billing|exhausted|\b429\b', '额度已用完或请求过于频繁，请稍后重试或更换模型。'), (r'context|too long|maximum.*token|token.*limit', '对话长度超过模型上限，请新建对话后继续。'),
+           (r'content.?(?:policy|filter)|moderation|safety|flagged', '内容未通过服务的审核，请调整后重试。'),
            (r'log ?in|logged|sign ?in|unauthori[sz]ed|authenticat|oauth|credential|\b401\b', '尚未登录或登录已过期，请重新登录。'), (r'overloaded|capacity|unavailable|\b50[234]\b|\b529\b', '模型服务繁忙，请稍后重试。'),
            (r'image|vision|multimodal', '当前模型不支持图片，请移除图片附件或更换模型。'), (r'model', '所选模型不可用，请更换模型。'), (r'network|connect|timed? ?out|econn|enotfound|socket|dns|certificate|ssl|tls|proxy', '网络连接失败，请检查网络后重试。'))
+
+
+def _cause(text, talk=True):
+    """What a complaint in another language is about, or nothing. talk: whether it can be about a conversation, its model and pictures in it."""
+    found = next((said for pattern, said in FOREIGN if re.search(pattern, text, re.I) and (talk or not said.startswith(('对话长度', '当前模型', '所选模型')))), None) or wording.known(text) or ''
+    return '' if found.startswith('文件格式') and not re.search(r'file|format|decod|codec', text, re.I) else found  # “unsupported” is mostly said of a parameter here
 
 
 def _plainly(text, other='工具返回错误，未能完成回复。详细内容已写入错误日志。'):
@@ -1090,14 +1109,17 @@ def _plainly(text, other='工具返回错误，未能完成回复。详细内容
     text = str(text or '').strip()
     if not re.search(r'[A-Za-z]{2}', text):
         return text
-    if re.search(r'[\u4e00-\u9fff]', text):
-        told = re.sub(r'(?<=[。：])[^\u4e00-\u9fff]*[A-Za-z]{2}[^\u4e00-\u9fff]*$', '', text)
-        told = re.sub(r'服务返回：$', '', told) or '服务返回错误，未能完成。'
-        told = told[:-1] + '。' if told != text and told.endswith('：') else told
-        if code := re.fullmatch(r'接口返回错误 (\d+)。', told):  # a number says nothing: the reason stands in the foreign part
-            told = next((said for pattern, said in FOREIGN if re.search(pattern, text[len(told) - 1:], re.I)), '模型服务出错，请稍后重试。' if code[1][0] == '5' else f'接口拒绝了请求（错误 {code[1]}），请检查模型名称与接口地址。')
-        return told
-    return next((said for pattern, said in FOREIGN if re.search(pattern, text, re.I)), other)
+    if not wording.HAN.search(text):
+        return _cause(text) or other
+    head = re.sub(r'(?<=[。：])[^\u4e00-\u9fff]*[A-Za-z]{2}[^\u4e00-\u9fff]*$', '', text)
+    if head == text:
+        return wording.words(text, other)
+    told, cause = re.sub(r'服务返回：$', '', head) or '服务返回错误，未能完成。', _cause(text[len(head):])
+    told = wording.words(told[:-1] + '。' if told.endswith('：') else told, other)
+    if code := re.fullmatch(r'接口返回错误 (\d+)。', told):  # a number says nothing: the reason stands in the foreign part
+        return cause or ('模型服务出错，请稍后重试。' if code[1][0] == '5' else f'接口拒绝了请求（错误 {code[1]}），请检查模型名称与接口地址。')
+    # The others say themselves what it is, or name what was not done: then the cause follows.
+    return told + cause if re.search(r'^(?:无法|未能|工具没有响应|连接|下载|音频)|失败。$|未完成。$|没有响应。$', told) and cause[:5] not in told else told
 
 
 def _short(text, limit=4000):
@@ -1191,7 +1213,7 @@ def handle(h, method, route):
             try:
                 return h.send_json(a.voice().audio(raw) if op == 'audio' else {'start': lambda: a.voice().start(json.loads(raw or b'{}')), 'stop': a.voice().stop, 'cancel': a.voice().cancel, 'install': lambda: a.voice().install() or {'ok': True}}[op]())
             except assistant_voice.VoiceError as error:
-                raise api.ApiError(_plainly(str(error), '语音识别未能完成。')) from None
+                raise api.ApiError(assistant_voice._plain(error)) from None
         try:
             given = json.loads(body() or b'{}')
         except ValueError:
@@ -1202,7 +1224,7 @@ def handle(h, method, route):
             try:
                 return h.send_json(assistant_media.check(a, 'audio' if given.get('what') == 'audio' else 'image'))
             except studio_agent.AgentError as error:
-                return h.send_json({'ok': False, 'message': _plainly(error.message, '服务返回错误，未能完成。')})
+                return h.send_json({'ok': False, 'message': a.said(error.message, 'AI 助手：检查接口', '服务返回错误，未能完成。')})
         run = {'polish': lambda g: a.polish().stop(g['stop']) if g.get('stop') else a.polish().start(g), 'send': a.send, 'session': a.manage, 'answer': a.answer, 'undo': a.undo, 'settings': a.configure, 'memory': a.memory.change, 'stop': lambda g: a.stop(g.get('id')), 'login': lambda g: a.login(g.get('id'))}.get(name)
         if run:
             return h.send_json(run(given))

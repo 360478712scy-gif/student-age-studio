@@ -132,7 +132,7 @@ async function start(v, only = null) {
     const ahead = new Map(chosen(v).map(r => [r.key, r.text]));   // 前后文按将要采用的文字给出，单独重做的一句才能与其余结果一致
     const got = await call({ link: w.link.id, model: w.model?.id || null, degree: v.degree, wish: v.wish.trim(), scene: v.o.scene || '', about: v.o.about || {}, rows: rows.map(x => ({ key: x.key, who: x.who, text: job.sent.has(x.key) ? x.text : ahead.get(x.key) ?? x.text, ask: job.sent.has(x.key) })) });
     job.id = got.id; if (v.job !== job) return void call({ stop: got.id }).catch(() => {}); await listen(v, job);
-  } catch (e) { if (v.job === job) over(v, { error: e.message }); }
+  } catch (e) { if (v.job === job) over(v, { error: e }); }
 }
 /* 一条长连接收到底；断开后从上次的位置接上 */
 async function listen(v, job) {
@@ -151,7 +151,7 @@ function hear(v, job, e) {
 }
 function over(v, { error = '', stopped = false } = {}) {
   v.job = null; let left = 0; for (const r of [...v.rows.values()]) { if (r.busy) left++; r.busy = false; if (r.state === 'wait') v.rows.delete(r.key); } const made = [...v.rows.values()].filter(r => r.state === 'new').length;
-  v.error = error && error + (left && v.rows.size ? `已完成的 ${v.rows.size} ${v.u}保留。` : ''); v.note = error ? '' : stopped ? left ? `已停止，其余 ${left} ${v.u}未处理。` : '已停止。' : made ? `已完成，${made} ${v.u}有修改。` : '已完成，无需修改。'; paint(v);
+  v.error = error && window.STUDIO_TELL(error) + (left && v.rows.size ? `已完成的 ${v.rows.size} ${v.u}保留。` : ''); v.note = error ? '' : stopped ? left ? `已停止，其余 ${left} ${v.u}未处理。` : '已停止。' : made ? `已完成，${made} ${v.u}有修改。` : '已完成，无需修改。'; paint(v);
 }
 function stop(v) { const job = v.job; if (!job) return; if (job.id) call({ stop: job.id }).catch(() => {}); over(v, { stopped: true }); job.cut.abort(); }
 
@@ -175,7 +175,7 @@ function open(o) {
   };
   d.oninput = e => { const n = e.target; if ('wish' in n.dataset) wish(v, n.value); else if ('new' in n.dataset) { const r = row(n); Object.assign(r, { text: n.value, typed: true, take: true }); again(r); } };
   d.addEventListener('close', () => end(v)); d.oncancel = e => { e.preventDefault(); leave(v).catch(fail); }; d.addEventListener('keydown', e => e.stopPropagation()); document.body.append(d); d.showModal(); const h = d.querySelector('.deck-r>.w-hd h2'); if (h) { h.className = 'now'; h.textContent = o.name; }
-  v.off = o.watch?.(D.debounce(() => { if (V === v) load(v).then(() => { if (V === v) paint(v); }).catch(fail); }, 160)); paint(v); recall(v).catch(() => {}); find(v).catch(e => { if (V === v) { v.links = []; v.error = e.message; paint(v); } });
+  v.off = o.watch?.(D.debounce(() => { if (V === v) load(v).then(() => { if (V === v) paint(v); }).catch(fail); }, 160)); paint(v); recall(v).catch(() => {}); find(v).catch(e => { if (V === v) { v.links = []; v.error = window.STUDIO_TELL(e); paint(v); } });
 }
 
 /* ── 剧本 ── at：line 本句、option 一个选项、some 多选的几句连同所带的选项、all 整个事件；picked 为所选的编号 */

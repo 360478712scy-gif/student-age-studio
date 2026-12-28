@@ -2,13 +2,13 @@
 // New numbers in the window. The server names the numbers in use as runs (first, how many, first, how many …). Whatever the
 // game, another mod or another window uses is never handed out, and a draft gives back only what was its own.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{spawnSync}=require('node:child_process');
-const source=fs.readFileSync(path.join(__dirname,'../record-ids.js'),'utf8');
+const source=['desk-words.js','record-ids.js'].map(name=>fs.readFileSync(path.join(__dirname,'..',name),'utf8')).join('\n');
 const range=(from,to)=>Array.from({length:to-from},(_,i)=>from+i);
 
 // The script in a page of its own: `answer` replies to its requests, `random` decides where it starts looking for a free number.
 function page(answer,random=()=>0){
  const asked=[],now={project:'mod',revision:'r1',saved:true};
- const window={STUDIO_TOKEN:'token',STUDIO_CURRENT_PROJECT:()=>now.project,STUDIO_CURRENT_REVISION:()=>now.revision,Desk:{save:{run:async()=>now.saved,sync:async()=>{}}}};
+ const window={STUDIO_TOKEN:'token',addEventListener(){},STUDIO_CURRENT_PROJECT:()=>now.project,STUDIO_CURRENT_REVISION:()=>now.revision,Desk:{save:{run:async()=>now.saved,sync:async()=>{}}}};
  const fetch=async(url,{body})=>{asked.push([url,body&&JSON.parse(body)]);const value=await answer(url);return {ok:!value.error,json:async()=>value};};
  vm.runInNewContext(source,{window,fetch,location:{hash:''},document:{},crypto:{getRandomValues(list){list[0]=random();return list;}}});
  return {ids:window.STUDIO_IDS,asked,now};

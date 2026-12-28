@@ -8,8 +8,8 @@ from pathlib import Path
 import sys
 import traceback
 
-NETFX_URL = 'https://dotnet.microsoft.com/download/dotnet-framework/net48'
-WEBVIEW_URL = 'https://developer.microsoft.com/microsoft-edge/webview2/'
+NETFX_URL = 'https://dotnet.microsoft.com/zh-cn/download/dotnet-framework/net48'
+WEBVIEW_URL = 'https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/'
 WEBVIEW_KEYS = (
     '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
     '{2CD8A007-E189-409D-A2C8-9AF4EF3C72AA}',
@@ -77,12 +77,25 @@ def probe_dependencies(registry=None, environment=None):
     return result
 
 
+def cause(error):
+    """Why it failed, as part of a Chinese sentence, or nothing when that cannot be told. The original goes into the log."""
+    if 'WEBVIEW_REQUIREMENT' in str(error):
+        return 'WebView2 Runtime 无法使用'
+    try:
+        from wording import why
+        said, place = why(error, ''), getattr(error, 'filename', None)
+    except Exception:  # the report matters more
+        return ''
+    return f'{said}（{place}）' if said and isinstance(place, (str, Path)) else said
+
+
 def classify_failure(error, install_root, *, dependencies=None, environment=None):
     root = Path(install_root)
     env = os.environ if environment is None else environment
     dependencies = probe_dependencies(environment=env) if dependencies is None else dependencies
     detail = ''.join(traceback.format_exception(type(error), error, error.__traceback__))
-    report = {'code': 'startup_unknown', 'summary': '编辑器启动失败，请查看详细日志。',
+    why = cause(error)
+    report = {'code': 'startup_unknown', 'summary': f'编辑器启动失败：{why}。' if why else '编辑器启动失败，请查看详细日志。',
               'details': detail, 'dependencies': dependencies, 'installRoot': str(root)}
     dll = root / 'runtime/_internal/pythonnet/runtime/Python.Runtime.dll'
     packaged = (root / 'runtime').is_dir()

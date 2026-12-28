@@ -155,7 +155,7 @@ const usual = D.usual = (rows, { who = 0, need = false } = {}) => {
   rows = Array.isArray(rows) ? rows : []; const has = (a, b) => rows.some(r => Number(r[0]) === a && (b === undefined || Number(r[1]) === b)), g = D.bench.gradesOf(rows), from = C.ofGrade(g?.length && g[0] ? g[0] : 7)[0];
   return [need && !rows.length && ['始终满足', [999, 1000]], !has(1, 12) && ['指定年级', [1, 12, 101, 7, 9]], !has(2) && ['指定回合', [2, 0, from]], !has(2) && ['从指定回合起', [2, 100, from]], !has(2, 4) && ['指定季节', [2, 4, 1]], who > 0 && !has(7, 1) && ['人物好感', [7, 1, Number(who), 50]], !has(4, 1) && ['主角属性', [4, 1, 101, 50]]].filter(Boolean);
 };
-D.events = Object.assign(D.events || {}, { WHEN, release, kindOf, find, say, trouble, create, duplicate, enter: (P, id) => enter(P, id), linesOf, actionsOf });
+D.events = Object.assign(D.events || {}, { WHEN, release, kindOf, find, say, trouble, passive, create, duplicate, enter: (P, id) => enter(P, id), linesOf, actionsOf });
 const Flow = () => D.events;
 D.page('story', {
   store: async ctx => { await window.STUDIO_REFRESH_CURRENT_PROJECT?.(true); const s = D.docStore(ctx.project); await s.need('EvtCfg', 'MapCfg', 'ItemCfg', 'BookCfg', 'PersonStateCfg', 'ActionCfg', 'PersonAttrCfg'); return s; },

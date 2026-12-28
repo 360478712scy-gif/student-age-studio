@@ -17,6 +17,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+import wording
 from update_bootstrap import RUNTIME_ABI, updates_root, read_state, write_json, version_dir, version_key, state_lock
 
 MAX_ARCHIVE=64*1024*1024
@@ -218,9 +219,10 @@ class AppUpdates:
         if isinstance(error,urllib.error.HTTPError):
             return {404:'GitHub 仓库尚未公开或尚无发布版本。',403:'GitHub 暂时限制访问，请稍后重试。',429:'检查过于频繁，请稍后重试。'}.get(error.code,'GitHub 暂时无法访问，请稍后重试。')
         if isinstance(error,(TimeoutError,urllib.error.URLError,ConnectionError,http.client.IncompleteRead)):return '无法完整连接或下载 GitHub 更新。已重试；请确认代理覆盖本应用及 raw.githubusercontent.com、api.github.com，然后重试。'
+        wording.keep(error,'在线更新')  # not the ones above: without a way to GitHub each start would write one
         if isinstance(error,PermissionError):return '更新目录不可写，请检查用户数据目录权限。'
         if isinstance(error,OSError):return '更新文件读写失败，请检查磁盘空间和目录权限。'
-        return str(error)
+        return wording.told(error) if wording.HAN.search(str(error)) else '更新未完成：'+wording.why(error)+'。'
 
     def download(self):
         with self.lock:

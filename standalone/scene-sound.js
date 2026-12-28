@@ -47,9 +47,9 @@ class AudioPlayer {
   cancel() { if (this.waiting) { this.waiting.dead = true; this.waiting.audio.pause(); } return null; }
   /* 旧的一直放到新的真正开始；新的打不开就不动旧的 */
   change(url, { level, loop, key }, ended) {
-    this.waiting = this.cancel(); let v; const fail = () => { if (v?.dead || this.waiting !== v && v) return; this.waiting = null; this.failed = key + url; if (key === 'group') return; this.warn(this.bgm ? '本句背景音乐未能读取，继续播放上一首音乐。' : '本句背景音乐未能读取，请检查对应素材。'); }; try { v = this.open(url, { level, loop, rise: 1, key }); } catch { return fail(); } this.waiting = v;
+    this.waiting = this.cancel(); let v; const fail = e => { if (v?.dead || this.waiting !== v && v) return; this.waiting = null; this.failed = key + url; if (key === 'group') return; window.STUDIO_KEEP?.(v?.audio?.error || e); this.warn(this.bgm ? '本句背景音乐未能读取，继续播放上一首音乐。' : '本句背景音乐未能读取，请检查对应素材。'); }; try { v = this.open(url, { level, loop, rise: 1, key }); } catch (e) { return fail(e); } this.waiting = v;
     const start = () => { if (v.dead || this.waiting !== v) return v.audio.pause(); this.waiting = null; this.halt(this.bgm); this.bgm = v; this.failed = null; v.rise(); if (ended) v.audio.onended = () => { if (this.bgm === v) ended(); }; }; v.audio.addEventListener?.('error', fail, { once: true });
-    try { const p = v.audio.play(); p?.then ? p.then(start, fail) : start(); } catch { fail(); }
+    try { const p = v.audio.play(); p?.then ? p.then(start, fail) : start(); } catch (e) { fail(e); }
   }
   shuffle(list = this.options.getGroup?.() || [], order = null) { const pool = list.filter(id => this.options.getUrl(id, true)); if (!pool.length) return this.music(null); const at = order === null ? Math.floor(Math.random() * pool.length) : order % pool.length, id = pool[at]; this.change(this.options.getUrl(id, true), { level: this.level(id), loop: false, key: 'group' }, () => this.shuffle(list, order === null ? null : at + 1)); }
 

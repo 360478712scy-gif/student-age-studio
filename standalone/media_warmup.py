@@ -6,6 +6,7 @@ from pathlib import Path
 import threading
 import time
 
+import wording
 from storage_paths import auxiliary_cache, game_cache
 from headshots import preview_image
 
@@ -29,6 +30,7 @@ class MediaWarmup:
         self.process = None
         self.state = {'status': 'idle', 'percent': 0, 'done': 0, 'total': 0, 'warnings': [], 'abandoned': []}
         self.attempts = None
+        self.originals = {}  # what the failures of this pass said themselves, for one report in the error log at its end
         self._scan_active = False
         self._scan_not_before = 0.0
 
@@ -78,6 +80,17 @@ class MediaWarmup:
         try: self._index_write(store.asset_catalog.api, self.attempts_path(), store.asset_catalog.api.json_bytes(self.load_attempts()))
         except OSError: pass
 
+    def missed(self, what, error, printed=''):
+        """What is shown of a failure. `printed`: what a helper process had to say about it."""
+        said=wording.output(printed,'缓存失败') if printed else wording.why(error,'缓存失败')
+        if printed or not wording.HAN.search(str(error)): self.originals[what]=str(printed or f'{type(error).__name__}: {error}')[-600:]
+        return said
+
+    @staticmethod
+    def said(record):
+        # Earlier versions wrote down the original itself.
+        return wording.words(record.get('message') or '缓存失败','缓存失败')
+
     def abandoned(self, key, signature):
         record=self.load_attempts().get(key)
         return record if isinstance(record, dict) and record.get('gaveUp') and record.get('signature')==signature else None
@@ -94,7 +107,7 @@ class MediaWarmup:
                 if key in attempts: attempts.pop(key, None); self.save_attempts(store)
                 return True, ''
             except Exception as error:
-                message=str(error) or '缓存失败'
+                message=self.missed(key.removeprefix('file:'),error)
                 record['count']=record.get('count', 0)+1; record['message']=message
                 attempts[key]=record; self.save_attempts(store)
                 # A stalled worker already waited a long time: defer it right away instead of stalling five times.
@@ -123,8 +136,10 @@ class MediaWarmup:
             self._scan_active = True
             try: self.scan()
             except Exception as error:
-                self.update(status='error', phase='部分素材缓存未完成', warnings=[str(error)])
+                self.update(status='error', phase='部分素材缓存未完成', warnings=['素材缓存未完成：'+self.missed('全部素材',error)+'。'])
             finally:
+                if self.originals: wording.keep('\n'.join(f'{what}：{said}' for what,said in list(self.originals.items())[:60]),'素材缓存')
+                self.originals={}
                 self._scan_not_before = time.monotonic() + 30
                 self._scan_active = False
             # Nothing to do until a picker opens, new pictures were extracted, or something failed and is due again.
@@ -184,7 +199,7 @@ class MediaWarmup:
         # Items given up earlier stay given up while the game files are unchanged; they are listed, not retried.
         source_signature=[[str(p),p.stat().st_size,p.stat().st_mtime_ns] for p in sorted(sources)]
         known={key[3:]:record for key,record in self.load_attempts().items() if key.startswith('ui:') and isinstance(record,dict) and record.get('gaveUp') and record.get('signature')==source_signature}
-        if known: self.update(abandoned=list(dict.fromkeys(self.get().get('abandoned',[])+[f'界面配图 {name}：{record.get("message","缓存失败")}' for name,record in known.items()])))
+        if known: self.update(abandoned=list(dict.fromkeys(self.get().get('abandoned',[])+[f'界面配图 {name}：{self.said(record)}' for name,record in known.items()])))
         signature=snapshot()
         saved=self.checkpoint(store,'ui',signature)
         if saved is not None:return saved
@@ -209,12 +224,13 @@ class MediaWarmup:
                 phase='重试未缓存的界面配图' if value.get('retrying') else '缓存原版界面与小游戏配图'
                 self.update(status='running',phase=phase+(f' · {done}/{total}' if total else ''),percent=30+int(5*done/max(1,total)),done=done,total=total)
             process.wait()
-            if process.returncode and not self.stop.is_set():raise RuntimeError('\n'.join(tail)[-500:] or '原版界面缓存未完成')
+            if process.returncode and not self.stop.is_set():raise RuntimeError('原版界面缓存未完成：'+self.missed('原版界面',None,'\n'.join(tail) or f'退出码 {process.returncode}'))
             if self.stop.is_set(): return []
             # The worker already tried each failing item MAX_TRIES times and once more at the end:
             # what is still missing is given up (until the game files change or a manual retry).
             abandoned=[]
             for name,message in failed:
+                message=self.missed('界面配图 '+name,None,message)
                 self.give_up(store,'ui:'+name,source_signature,message); abandoned.append(f'界面配图 {name}：{message}')
             if abandoned: self.update(abandoned=list(dict.fromkeys(self.get().get('abandoned',[])+abandoned)))
             self.checkpoint(store,'ui',snapshot(),[])
@@ -274,11 +290,11 @@ class MediaWarmup:
         key='stage:'+name;signature=[str(store.game)]
         given=self.abandoned(key,signature)
         if given:
-            self.update(abandoned=list(dict.fromkeys(self.get().get('abandoned',[])+[f'{label}：{given.get("message","缓存失败")}'])));return
+            self.update(abandoned=list(dict.fromkeys(self.get().get('abandoned',[])+[f'{label}：{self.said(given)}'])));return
         try: warnings.extend(stage(store))
         except Exception as error:
             if self.stop.is_set(): return
-            message=str(error) or '缓存失败';attempts=self.load_attempts()
+            message=self.missed(label,error);attempts=self.load_attempts()
             record=attempts.get(key) if isinstance(attempts.get(key),dict) and attempts.get(key,{}).get('signature')==signature else {'signature':signature,'count':0}
             record['count']=record.get('count',0)+1;record['message']=message;attempts[key]=record;self.save_attempts(store)
             if record['count']>=MAX_TRIES+RETRY_TRIES:
@@ -333,7 +349,7 @@ class MediaWarmup:
             if self.stop.is_set(): return
             key='file:'+path;signature=json.dumps(stamp)
             given=self.abandoned(key,signature)
-            if given: abandoned.append(Path(path).name+'：'+str(given.get('message','缓存失败')))
+            if given: abandoned.append(Path(path).name+'：'+self.said(given))
             else:
                 ok,message=self.attempt(store,key,signature,lambda:cache_file(path,stamp))
                 if not ok and not self.stop.is_set(): deferred.append((path,stamp,message))

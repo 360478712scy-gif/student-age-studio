@@ -152,12 +152,12 @@ const roll = {
 /* ── 与本机服务通信 ── */
 async function api(path, data) {
   const r = await fetch('/api/' + path.replace(/^\/?(api\/)?/, ''), { method: data === undefined ? 'GET' : 'POST', headers: { 'X-Studio-Token': token(), ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: data === undefined ? undefined : JSON.stringify(data) });
-  let v; try { v = await r.json(); } catch { throw Error('本地服务返回了无法读取的结果。'); }
+  const v = await window.STUDIO_ANSWER(r);
   if (v.code === 'save_warnings' && window.STUDIO_SAVE_REVIEW) return window.STUDIO_SAVE_REVIEW.retry(v, path, data, (p, d) => api(p, d));
   if (!r.ok || v.error) throw Object.assign(Error(v.error || '操作未完成'), { code: v.code, status: r.status });
   return v;
 }
-const fail = e => (window.STUDIO_REPORT_ERROR || (x => { console.error(x); toast(x.message || String(x), 'error'); }))(e);
+const fail = e => (window.STUDIO_REPORT_ERROR || (x => { console.error(x); window.STUDIO_KEEP(x); toast(window.STUDIO_WORDS(x), 'error'); }))(e);
 const toast = (text, kind = '') => window.STUDIO_TOAST ? window.STUDIO_TOAST(text, kind) : undefined;
 const asset = (path, small = true) => '/api/assets?' + new URLSearchParams({ projectId: window.STUDIO_CURRENT_PROJECT?.() || '', path: path || '', ...(small ? { thumbnail: small === 'face' ? 'face' : '1' } : {}), token: token() });
 
@@ -261,7 +261,7 @@ const watched = new WeakSet();
 function dress(d) {
   if (!d.classList.contains('fw')) return; const box = d.querySelector(':scope>form>.w-hd') ? d.querySelector(':scope>form') : d, hd = box.querySelector(':scope>.w-hd'); if (!hd) return; const nav = box.querySelector(':scope>.pick-groups,:scope>[data-events],:scope>.pb-side,:scope>.mg-l'), rest = [...box.children].filter(n => n !== nav), right = document.createElement('div'); right.className = 'pane deck-r';
   for (const n of [...rest, nav]) n?.classList.remove('pane'); const mid = rest.filter(n => n !== hd && !n.matches('.w-ft')); if (mid.length > 1) { const m = document.createElement('div'); m.className = 'deck-m'; mid[0].before(m); m.append(...mid); rest.splice(rest.indexOf(mid[0]), mid.length, m); }
-  right.append(...rest); if (!right.querySelector(':scope>.w-ft')) right.insertAdjacentHTML('beforeend', `<footer class="w-ft deck-f"><span class="sp"></span>${d.querySelector('.pick-find') ? '<span class="desk-key"><kbd>Enter</kbd>选择首项</span>' : ''}<span class="desk-key"><kbd>Esc</kbd>关闭</span></footer>`);
+  right.append(...rest); if (!right.querySelector(':scope>.w-ft')) right.insertAdjacentHTML('beforeend', `<footer class="w-ft deck-f"><span class="sp"></span>${d.querySelector('.pick-find') ? '<span class="desk-key"><kbd>回车</kbd>选择首项</span>' : ''}<span class="desk-key"><kbd>Esc</kbd>关闭</span></footer>`);
   if (nav) { const left = document.createElement('div'), h = hd.querySelector('h2'); left.className = 'pane deck-l'; left.innerHTML = '<header class="w-hd"></header>'; if (h) left.firstElementChild.append(h.cloneNode(true)); left.append(nav); box.append(left); if (nav.matches('.pick-groups')) glide(left, 'button', { hover: false, list: nav }); }
   box.append(right); d.dataset.deck = nav ? 'two' : 'one'; if (d.open) lean();
   // 内容整窗重写时（素材库换来源就是这样）在画出来之前重新装配
@@ -293,7 +293,7 @@ function win({ title, html = '', cls = '', tools = '', buttons = [], note = '', 
   d.innerHTML = `<header class="pane w-hd"><h2>${esc(title)}</h2><span class="sp"></span>${tools}${shut ? `<button type="button" class="icon-button bare" data-x aria-label="关闭">${ico('x')}</button>` : ''}</header><div class="pane w-bd">${html}</div>${buttons.length || note ? `<footer class="pane w-ft"><span class="note" role="status">${esc(note)}</span><span class="sp"></span>${buttons.map((b, i) => `<button type="button" data-b="${i}" class="${b.danger ? 'danger-button' : b.primary ? 'primary' : ''}">${b.icon ? ico(b.icon) : ''}${esc(b.label)}</button>`).join('')}</footer>` : ''}`;
   const say = (text, bad = false) => { const n = d.querySelector('.w-ft>.note'); if (n) { n.textContent = text || ''; n.classList.toggle('error', bad); } }, lock = on => { busy = on; for (const b of d.querySelectorAll('.w-ft button,.w-hd [data-x]')) b.disabled = on; };
   const end = v => { if (!d.isConnected) return; d.close(); d.remove(); finish(v); };
-  d.addEventListener('click', async e => { if (busy) return; if (e.target.closest('[data-x]')) return end(null); const b = e.target.closest('.w-ft>[data-b]'), it = b && buttons[+b.dataset.b]; if (!it) return; if (!it.run) return end(null); lock(true); try { const v = await it.run(); if (v !== false && d.isConnected) { busy = false; end(v ?? true); } } catch (error) { say(error.message, true); } finally { if (d.isConnected) lock(false); } });
+  d.addEventListener('click', async e => { if (busy) return; if (e.target.closest('[data-x]')) return end(null); const b = e.target.closest('.w-ft>[data-b]'), it = b && buttons[+b.dataset.b]; if (!it) return; if (!it.run) return end(null); lock(true); try { const v = await it.run(); if (v !== false && d.isConnected) { busy = false; end(v ?? true); } } catch (error) { say(window.STUDIO_TELL(error), true); } finally { if (d.isConnected) lock(false); } });
   d.oncancel = e => { e.preventDefault(); if (!busy) end(null); }; d.addEventListener('keydown', e => e.stopPropagation());
   document.body.append(d); d.showModal(); return { d, body: d.querySelector('.w-bd'), end, say, lock, done };
 }

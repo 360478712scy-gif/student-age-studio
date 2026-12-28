@@ -415,7 +415,8 @@ class AssetCatalog:
                 for index, resource in enumerate(resources):
                     try: variants.append({'resource': resource, 'index': index, **self._resource(project, resource, kind)})
                     except self.api.ApiError: pass
-                name = (row.get('name') or Path(resources[0].replace('\\','/')).stem if resources else '头像 '+key) if kind in {'avatar','item'} else asset_name(row, kind, name_index=name_index)
+                own = resources and kind in {'avatar','item'} and str(resources[0]).lower().startswith('mods')  # the author's own file carries a name of the author's
+                name = row.get('name') or Path(resources[0].replace('\\','/')).stem if own else asset_name(row, kind, name_index=name_index)
                 item = {'assetId': kind + ':' + key, 'sourceId': int(key), 'kind': kind, 'name': name,
                         'variantCount': len(resources), 'available': bool(variants), 'canImport': source == 'original' or bool(variants),
                         'personIds': [], 'personNames': [], '_row': row, '_variants': variants, '_sourceProject': project,

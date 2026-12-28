@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import craft  # noqa: E402
 import studio_script  # noqa: E402
+import wording  # noqa: E402
 
 SERVER_INFO = {'name': 'student-age-studio', 'title': '拾光工坊 2.0 · 学生时代模组编辑器', 'version': '2.0.1'}
 PROTOCOLS = ('2025-06-18', '2025-03-26', '2024-11-05')
@@ -275,13 +276,14 @@ class Handler:
             told = re.sub('；另有 \\d+ 处缺少逗号可在「JSON 编码」窗口一键修复', '', error.message).replace('请先修复该文件：', '')
             return {'error': told + '。文件中的内容还在，只是暂时无法读取。请先用 json_file 写 repair=true 自动修复。', 'code': 'damaged_file'}
         if isinstance(error, studio_agent.AgentError):
-            return {'error': error.message, 'code': error.code, **({'warnings': error.warnings} if error.warnings else {})}
+            return {'error': error.message, 'code': error.code, **({'cause': error.cause} if error.cause else {}), **({'warnings': error.warnings} if error.warnings else {})}
         if getattr(error, 'message', None) and getattr(error, 'status', None):  # the editor's own refusals
             return {'error': error.message, 'code': getattr(error, 'code', 'error')}
+        wording.keep(error, 'AI 工具')
         if isinstance(error, OSError):
-            return {'error': f'文件正被其他程序占用，或所在磁盘无法读写：{Path(str(error.filename or "")).name or error.strerror}。请稍后再试。', 'code': 'file_busy'}
+            return {'error': f'文件正被其他程序占用，或所在磁盘无法读写：{Path(str(error.filename or "")).name or wording.why(error)}。请稍后再试。', 'code': 'file_busy'}
         traceback.print_exc(file=sys.stderr)
-        return {'error': f'操作未完成：{type(error).__name__}: {error}', 'code': 'internal'}
+        return {'error': f'操作未完成：{wording.why(error)}。', 'code': 'internal', 'cause': f'{type(error).__name__}: {error}'}  # the window shows the first only, the AI needs the last
 
     def handle(self, message):
         method, ident, params = message.get('method'), message.get('id'), message.get('params') or {}
@@ -308,7 +310,7 @@ class Handler:
                 try:
                     arguments = retried(self.held.get(name), arguments.pop('retry'), arguments)
                 except ValueError as error:
-                    return {'content': [{'type': 'text', 'text': str(error)}], 'isError': True}
+                    return {'content': [{'type': 'text', 'text': wording.told(error)}], 'isError': True}
             if 'mod' not in schema['properties']:  # almost every other tool asks for it
                 arguments.pop('mod', None)
             for meant, written in (('event_id', 'event'), ('event', 'event_id'), ('condition', 'cond')):  # two tools call it event_id, all others event; the tables of the game say cond
@@ -519,7 +521,8 @@ def respond(handler, message):
         return {'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': error.code, 'message': error.message}}
     except Exception as error:
         traceback.print_exc(file=sys.stderr)
-        return {'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': -32603, 'message': str(error)}}
+        wording.keep(error, 'AI 工具')
+        return {'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': -32603, 'message': f'操作未完成：{wording.why(error)}。', 'data': f'{type(error).__name__}: {error}'}}
 
 
 def check(options):
@@ -532,8 +535,8 @@ def check(options):
         report = {'ok': True, 'server': init['serverInfo']['version'], 'tools': len(TOOLS), 'mods': len(mods),
                   'message': '服务正常。把启动命令写进 AI 客户端的 MCP 配置后重启客户端即可。'}
     except Exception as error:
-        message = getattr(error, 'message', None) or f'{type(error).__name__}: {error}'
-        report = {'ok': False, 'error': message, 'message': '服务未能读取模组。请先打开一次编辑器完成设置，或用 --game/--mods 指定目录。'}
+        wording.keep(error, 'AI 工具：自检')
+        report = {'ok': False, 'error': wording.told(error), 'message': '服务未能读取模组。请先打开一次编辑器完成设置，或用 --game/--mods 指定目录。', 'cause': f'{type(error).__name__}: {error}'}
     finally:
         sys.stdout = real_stdout
     for stream in (sys.stdout,):
@@ -563,13 +566,21 @@ def bridge(address):
                 ident = json.loads(raw).get('id')
             except (ValueError, AttributeError):
                 ident = None
-            body = json.dumps({'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32000, 'message': f'编辑器没有响应：{error}'}}, ensure_ascii=False) if ident is not None else ''
+            body = json.dumps({'jsonrpc': '2.0', 'id': ident, 'error': {'code': -32000, 'message': f'编辑器没有响应：{wording.why(error)}。'}}, ensure_ascii=False) if ident is not None else ''
         if body:
             sys.stdout.write(json.dumps(json.loads(body), ensure_ascii=False) + '\n')
             sys.stdout.flush()
 
 
+def alone():
+    """Started by itself, not by the editor: the command line speaks Chinese, and originals go into the editor's error log from here as well."""
+    from error_logs import ErrorLogs
+    wording.arguments()
+    wording.keeper = wording.keeper or ErrorLogs().write
+
+
 def main(argv=None):
+    alone()
     p = argparse.ArgumentParser(description='拾光工坊 MCP 服务（stdio）')
     p.add_argument('--mods'); p.add_argument('--game'); p.add_argument('--workshop')
     p.add_argument('--check', action='store_true', help='自检：像客户端一样启动并列出模组，输出结果后退出')

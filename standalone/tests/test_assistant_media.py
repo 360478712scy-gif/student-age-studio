@@ -27,6 +27,7 @@ from PIL import Image
 import assistant_media as media
 import assistant_voice as voice
 import search_text
+import studio_mcp
 from studio_agent import AgentError
 
 KEY, MP3 = 'sk-test-4f9a27c1', b'ID3\4' + bytes(range(200))
@@ -256,11 +257,14 @@ class Pictures(Service):
             self.assertEqual((caught.exception.code, len(str(caught.exception)) < 500), ('media_failed', True))
         self.assertEqual((self.made(), self.shown), ([], []))
 
-    def test_complaints_written_as_text_or_as_a_list_are_passed_on_too(self):
-        for said in ('Invalid API key', [{'loc': ['body', 'size'], 'msg': 'Invalid size'}]):
+    def test_complaints_in_another_language_are_put_into_chinese_and_reach_the_ai_as_they_are(self):
+        for said, shown in (('Invalid API key', '接口密钥无效'), ([{'loc': ['body', 'size'], 'msg': 'Invalid size'}], '错误 422'), ('Unsupported parameter: background', '错误 422'), ('Request was flagged by the safety system', '审核'), ('This model does not support images', '错误 422')):
             self.answer({'detail': said}, 422)
-            with self.subTest(said), self.assertRaisesRegex(AgentError, 'Invalid'):
+            with self.subTest(said), self.assertRaisesRegex(AgentError, shown) as caught:
                 self.draw()
+            self.assertNotRegex(str(caught.exception).replace('API', ''), '[A-Za-z]{2}')
+            told = studio_mcp.Handler.explain(caught.exception)
+            self.assertEqual((told['error'], told['cause']), (str(caught.exception), said if isinstance(said, str) else 'Invalid size'))
 
     def test_an_answer_of_another_kind_is_an_error_in_words(self):
         for said in ('<!doctype html><title>Sign in</title>', '', '[]', 'null', {'data': ['https://cdn.example/out']}):
@@ -675,7 +679,7 @@ class Talking(Service):
         self.tool(gone)
         v = self.listen(None)
         self.say(v, tone(.5, 33), tone(1))
-        self.assertRaisesRegex(voice.VoiceError, 'gone', v.stop)
+        self.assertRaisesRegex(voice.VoiceError, '^语音识别失败：连接中断。$', v.stop)
         self.assertFalse([f for f in self.files() if f.endswith('.wav')])
 
     def test_a_sentence_nobody_understood_is_mentioned_hands_free_as_well(self):
@@ -685,7 +689,7 @@ class Talking(Service):
             heard = [*self.say(v, *sentence(), handsFree=True), v.stop()]
         except voice.VoiceError as error:
             heard = error
-        self.assertRegex(str(heard), 'gone|语音识别失败')
+        self.assertRegex(str(heard), '语音识别失败')
 
     def test_sentences_arrive_in_the_order_they_were_said(self):
         later = threading.Event()

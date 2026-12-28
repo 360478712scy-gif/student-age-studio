@@ -877,7 +877,7 @@ class Player {
   constructor(options){this.options=options;this.trace=[];this.playing=false;this.timer=null;this.scene=null;this.ended=false;this.historyStarted=false;}
   get doc(){return this.options.getDoc();}
   select(id,trace=null,routeInfo=null){
-    if(this.options.loadTalk&&globalThis.StudentAgeRemoteTalks?.info(this.doc.talks)&&!StudentAgeRemoteTalks.ready(this.doc.talks,id)){this.pause();const sequence=this.loadSequence=(this.loadSequence||0)+1,doc=this.doc.talks;this.options.loadTalk(id).then(()=>{if(sequence===this.loadSequence&&doc===this.doc.talks)this.select(id,trace,routeInfo);}).catch(error=>this.options.onWarning?.(error.message));return;}
+    if(this.options.loadTalk&&globalThis.StudentAgeRemoteTalks?.info(this.doc.talks)&&!StudentAgeRemoteTalks.ready(this.doc.talks,id)){this.pause();const sequence=this.loadSequence=(this.loadSequence||0)+1,doc=this.doc.talks;this.options.loadTalk(id).then(()=>{if(sequence===this.loadSequence&&doc===this.doc.talks)this.select(id,trace,routeInfo);}).catch(error=>this.options.onWarning?.(error));return;}
     this.loadSequence=(this.loadSequence||0)+1;this.pause();this.ended=false;this.historyStarted=false;this.routeInfo=routeInfo;this.scene=reconstruct(this.doc,id,{...this.options.getContext(),trace:trace||undefined,routeInfo});this.trace=this.scene.trace.slice();this.render(false);}
   refresh(){if(this.trace.length){this.scene=reconstruct(this.doc,this.trace[this.trace.length-1],{...this.options.getContext(),trace:this.trace,routeInfo:this.routeInfo});this.render(false);}}
   choices(){return this.options.getChoices?.(this.scene)??this.scene.routeChoices??[];}
@@ -898,7 +898,7 @@ class Player {
     this.choose(choices[0]);
   }
   async choose(route){if(!route.available)return;
-    if(this.options.loadTalk&&!route.end){const sequence=this.loadSequence=(this.loadSequence||0)+1,scene=this.scene;try{await this.options.loadTalk(route.id);}catch(error){this.pause();this.options.onWarning?.(error.message);return;}if(sequence!==this.loadSequence||scene!==this.scene)return;}
+    if(this.options.loadTalk&&!route.end){const sequence=this.loadSequence=(this.loadSequence||0)+1,scene=this.scene;try{await this.options.loadTalk(route.id);}catch(error){this.pause();this.options.onWarning?.(error);return;}if(sequence!==this.loadSequence||scene!==this.scene)return;}
 this.recordStart('choice');if(route.optionId!==undefined||route.conditional||route.type==='alternate')this.options.onHistory?.({kind:'choice',route:copy(route)});if(route.end){this.ended=true;this.pause();this.options.onHistory?.({kind:'end'});this.render(false);return;}
     if(this.trace.length>=2000){this.pause();this.options.onWarning?.('这次预览已经经过很多句，请重置后继续。');return;}
     if(route.reset){this.trace=[];this.routeInfo=null;}if(this.resumeAfterChoice){this.playing=true;this.resumeAfterChoice=false;}this.trace.push(route.id);this.scene=reconstruct(this.doc,route.id,{...this.options.getContext(),trace:this.trace,routeInfo:this.routeInfo});

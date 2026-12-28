@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import asset_package_repair
+import wording
 
 
 def inspect(store, project_id, api):
@@ -47,7 +48,8 @@ def inspect(store, project_id, api):
                         issues.append({'path':relative, 'message':'发现 %s 处素材引用仍使用旧包标识，但对应文件就在当前模组内。' % count,
                             'fixable':True, 'action':'备份后将素材路径的包标识改为当前模组的“%s”；不移动或删除资源。' % project.package})
                 except (ValueError, api.ApiError) as error:
-                    issues.append({'path':relative, 'message':'无法安全检查素材路径：'+str(error), 'fixable':False})
+                    wording.keep(error, '检查配置文件：'+relative)
+                    issues.append({'path':relative, 'message':'无法安全检查素材路径：'+wording.why(error)+'。', 'fixable':False})
             # Known table naming is separate from auxiliary mappings such as CustomKeyMap.
             if relative.startswith('Cfgs/') and path.name.endswith('Cfg.json'):
                 rows=kept[0] if kept else json.loads(api.compatible_json(text),strict=False)
@@ -55,7 +57,8 @@ def inspect(store, project_id, api):
                 except api.ApiError as error:
                     issues.append({'path':relative,'message':error.message,'fixable':False,'action':'键与行编号不一致，无法自动判断，已保留原文，请在 JSON 中修改。'})
         except (OSError, UnicodeError, ValueError, RecursionError) as error:
-            issues.append({'path':relative,'message':'无法读取：'+str(error),'fixable':False})
+            wording.keep(error, '检查配置文件：'+relative)
+            issues.append({'path':relative,'message':'无法读取：'+wording.why(error)+'。','fixable':False})
     if revision != store.revision(project):
         raise api.ApiError('检查期间模组发生变化，请重新检查。',409,'conflict')
     return {'revision':revision,'scanToken':digest.hexdigest(),'filesChecked':len(files),'issues':issues,'repairable':len(changes),'readOnly':project.readonly}, changes

@@ -178,7 +178,7 @@ function find() { const q = $('#desk-q', bar); if (drop) return drop.end(); if (
 function dropDown(input) {
   if (drop || !now?.project) return; window.Desk.closePop();
   const d = document.createElement('div'), box = input.closest('.desk-find'); d.id = 'desk-drop'; d.className = 'desk-pop desk-drop';
-  d.innerHTML = `<div class="desk-find-list" role="listbox" aria-label="搜索结果"></div><footer><span class="desk-key"><kbd>↑</kbd><kbd>↓</kbd>选择</span><span class="desk-key"><kbd>Enter</kbd>打开</span><span class="sp"></span><span class="desk-key"><kbd>Esc</kbd>关闭</span></footer>`;
+  d.innerHTML = `<div class="desk-find-list" role="listbox" aria-label="搜索结果"></div><footer><span class="desk-key"><kbd>↑</kbd><kbd>↓</kbd>选择</span><span class="desk-key"><kbd>回车</kbd>打开</span><span class="sp"></span><span class="desk-key"><kbd>Esc</kbd>关闭</span></footer>`;
   const list = d.querySelector('.desk-find-list'); let shown = [], more = 0, at = 0;
   const pid = window.STUDIO_CURRENT_PROJECT?.(), pages = Object.keys(Map_.pages).filter(usable).map(id => ({ kind: '页面', label: Map_.label(id), note: Map_.sectionOf(id)?.label, words: Map_.pages[id].words + ' ' + called(id), icon: Map_.sectionOf(id)?.icon, run: () => nav().openPage(id) })).concat(Object.entries(Map_.alias).filter(([id, a]) => a[2] && usable(a[0])).map(([id, a]) => ({ kind: '页面', label: a[2], note: Map_.sectionOf(id)?.label + ' · ' + Map_.label(a[0]), words: called(id), icon: Map_.sectionOf(id)?.icon, run: () => nav().openPage(id) }))), ops = commands();
   const rec = r => ({ kind: '内容', label: r[2] || '未命名', note: Map_.label(pageOfTable(r[0]) || '') + '　' + r[1], id: r[1], words: r[1], icon: Map_.sectionOf(pageOfTable(r[0]) || 'home')?.icon, run: () => openRecord(r[0], r[1], r[2]) });

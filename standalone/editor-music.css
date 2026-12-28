@@ -21,6 +21,5 @@
 .music-list header{display:flex;align-items:center;justify-content:space-between;padding:4px 14px}
 .music-list>button{display:grid;justify-items:start;width:100%;min-height:38px;padding:4px 14px;background-color:transparent;box-shadow:none;text-align:left;font-weight:400}
 .music-list>button[aria-pressed=true]{color:var(--brass);font-weight:600}
-.music-import,.music-special-import,.music-import-local{display:block;padding:8px 14px;font-size:12.5px;color:var(--ink3)}
-.music-import input{max-width:100%}
+.music-special-import{display:block;padding:8px 14px;font-size:12.5px;color:var(--ink3)}
 .music-notice{padding:8px 14px 12px;font-size:12.5px;color:var(--ink2)}

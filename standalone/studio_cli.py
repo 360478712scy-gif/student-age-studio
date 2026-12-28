@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import studio_mcp
+import wording
 
 
 def parser():
@@ -40,6 +41,7 @@ def _value(text):
 
 
 def main(argv=None):
+    studio_mcp.alone()
     options = parser().parse_args(argv)
     # Library code may print diagnostics; keep stdout for the JSON result only.
     real_stdout, sys.stdout = sys.stdout, sys.stderr
@@ -51,8 +53,8 @@ def main(argv=None):
         result = answer.get('structuredContent', {'error': answer['content'][0]['text']})
         if set(result) == {'items'} and isinstance(result['items'], list) and options.tool.replace('-', '_') == 'list_mods':
             result = result['items']
-    except OSError as error:
-        answer, result = {'isError': True}, {'error': f'无法读取 {error.filename}：{error.strerror}'}
+    except (OSError, UnicodeError) as error:
+        answer, result = {'isError': True}, {'error': f'无法读取{" " + str(error.filename) if getattr(error, "filename", None) else "文件"}：{wording.why(error)}。'}
     finally:
         sys.stdout = real_stdout
     if hasattr(sys.stdout, 'reconfigure'):

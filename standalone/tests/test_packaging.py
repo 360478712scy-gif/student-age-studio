@@ -1,14 +1,22 @@
 """What the packagers and their checks agree on. Building a client takes a Mac or a Windows computer; these parts do not."""
 import isolate  # noqa: F401  first of all
+import ast
+import ctypes
+import errno
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import app_updates
+import wording
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -62,6 +70,129 @@ class Packaging(unittest.TestCase):
         (self.folder / names[1]).write_text('changed', encoding='utf-8')
         with self.assertRaisesRegex(ValueError, 'changed'):
             check(self.folder)
+
+
+@unittest.skipUnless((ROOT / 'desktop').is_dir(), 'the desktop hosts are not part of this copy')
+class Chinese(unittest.TestCase):
+    """Nobody reads English in the windows around the editor either, on a computer of whatever language. What the system says goes into a log."""
+    read = staticmethod(lambda name: (ROOT / 'desktop' / name).read_text(encoding='utf-8-sig'))
+
+    def said(self, where, texts, least=1):
+        self.assertGreaterEqual(len(texts), least, where)
+        for text in texts:
+            with self.subTest(where + ': ' + text):
+                self.assertTrue(wording.HAN.search(text) and not wording.foreign(text))
+
+    def host(self):
+        """windows/main.py with stand-ins for pywebview, which only Windows has."""
+        class Properties:
+            Language = None
+
+        class OpenFolderDialog:
+            @classmethod
+            def show(cls, parent=None, initialDirectory=None, allow_multiple=False, title=None):
+                return parent, initialDirectory, allow_multiple, title
+
+        class EdgeChrome:
+            def on_webview_ready(self, sender, args):
+                self.ready = args
+        parts = {'webview': {}, 'webview.platforms': {}, 'webview.platforms.edgechromium': {'CoreWebView2CreationProperties': Properties, 'EdgeChrome': EdgeChrome}, 'webview.platforms.winforms': {'OpenFolderDialog': OpenFolderDialog}}
+        modules = {name: types.ModuleType(name) for name in parts}
+        for name, inside in parts.items():
+            vars(modules[name]).update(inside)
+        vars(modules['webview.platforms']).update(edgechromium=modules['webview.platforms.edgechromium'], winforms=modules['webview.platforms.winforms'])
+        for patch in (mock.patch.dict(sys.modules, modules), mock.patch.dict(os.environ), mock.patch.object(sys, 'path', list(sys.path))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return load(ROOT / 'desktop/windows/main.py'), modules
+
+    def test_the_mac_hosts_declare_chinese_and_nothing_else(self):
+        # Open panels, menus, hints on fields and prompts for permissions follow these keys. Without them they are English.
+        for name in ('package.py', 'run-source.py'):
+            found = [d for d in ast.walk(ast.parse(self.read(name))) if isinstance(d, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == 'CFBundleDevelopmentRegion' for k in d.keys)]
+            self.assertEqual(len(found), 1, name)
+            info = {k.value: ast.literal_eval(v) for k, v in zip(found[0].keys, found[0].values) if not isinstance(v, ast.Name)}
+            self.assertEqual((info['CFBundleDevelopmentRegion'], info['CFBundleLocalizations']), ('zh-Hans', ['zh-Hans']), name)
+            self.assertNotIn('CFBundleAllowMixedLocalizations', info)
+            self.said(name, [v for k, v in info.items() if k.endswith('UsageDescription')])
+
+    def test_the_mac_host_tells_causes_and_never_what_the_system_says(self):
+        app, ear = self.read('StudioApp.swift'), self.read('Ear.swift')
+        self.assertNotIn('localizedDescription', app + ear)
+        self.said('StudioApp.swift', re.findall(r'(?:withTitle: |NSMenu\(title: |window\.title = |panel\.(?:title|prompt)=|\bfail\(|, error:|message=)"([^"]*)"', app) + re.findall(r"STUDIO_NOTIFY\?\.\('([^']*)'", app), 12)
+        causes = dict(re.findall(r'(E\w+):"([^"]*)"', re.search(r'let causes: [^=]*= (.*)', app)[1]))
+        self.assertGreater(len(causes), 10)
+        self.assertEqual({name: said for name, said in causes.items() if wording.SYSTEM.get(getattr(errno, name, None), said) != said}, {})  # the words of wording.py
+        self.said('Ear.swift', re.findall(r'return "([^"]*)"', ear[ear.index('func told('):ear.index('func keep(')]) + re.findall(r'"error": "([^"]*)"', ear), 12)
+
+    def test_the_windows_launcher_tells_causes_and_never_what_the_system_says(self):
+        text = self.read('windows/Launcher.cs')
+        self.assertNotIn('MessageBox', text)  # its button is in the language of Windows
+        self.assertEqual([line.strip() for line in text.splitlines() if 'error.Message' in line and 'error is Told' not in line], [])
+        self.said('Launcher.cs', re.findall(r'(?:\bText=|Summary=|new Told\(|\badd\(|Items\.Add\()"([^"]*)"', text), 20)
+        self.said('Launcher.cs', re.findall(r'return "([^"]*)"', text[text.index('static string Why('):text.index('static string QuoteArg(')]), 20)
+        causes = {int(n): said for cases, said in re.findall(r'((?:case \d+:)+)return "([^"]*)"', text) for n in re.findall(r'\d+', cases)}
+        self.assertGreater(len(causes), 10)
+        self.assertEqual({n: said for n, said in causes.items() if wording.WINDOWS.get(n, said) != said}, {})
+        kinds = set(re.findall(r'case "(\w+)":return', text))
+        codes = set(re.findall(r"code='(\w+)'", self.read('windows/startup_diagnostics.py'))) | set(re.findall(r'[Cc]ode="(\w+)"', text))
+        self.assertEqual(codes - kinds, {'package_ok'})  # every kind of fault has a name; “其他启动错误” is for what is left
+
+    def test_webview2_pywebview_and_folder_panels_are_told_the_language(self):
+        host, modules = self.host()
+        system = mock.Mock()
+        with mock.patch.object(ctypes, 'WinDLL', lambda name: system, create=True):
+            host.speak_chinese()
+        by_name, languages, count = system.SetProcessPreferredUILanguages.call_args[0]
+        self.assertEqual((by_name, languages[:], count), (8, 'zh-CN\0\0', None))
+        self.assertIn('--lang=zh-CN', os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'].split())
+        self.assertEqual(modules['webview.platforms.edgechromium'].CoreWebView2CreationProperties().Language, 'zh-CN')
+        host.panel['title'] = '选择备份文件夹'
+        self.assertEqual(modules['webview.platforms.winforms'].OpenFolderDialog.show('window', 'C:/', False), ('window', 'C:/', False, '选择备份文件夹'))
+        self.said('pywebview', list(host.WORDS.values()), 7)
+        self.assertIn('localization=WORDS', self.read('windows/main.py'))
+        mac = re.search(r'\[("portrait":.*?)\]\[kind\]', self.read('StudioApp.swift'))[1]
+        self.assertEqual(host.FOLDERS, json.loads('{' + mac + '}'))
+
+    def test_a_window_that_webview2_refuses_is_explained_and_closed(self):
+        host, modules = self.host()
+        host.explain_empty_window()
+        clash, other = 'The group or resource is not in the correct state. (0x8007139F)', 'Something else'
+        for detail, hidden, said in ((clash, False, '请关闭该窗口后重新打开'), (other, False, '重新安装 WebView2 Runtime'), (None, False, None), (other, True, None)):
+            view, args = modules['webview.platforms.edgechromium'].EdgeChrome(), mock.Mock(IsSuccess=detail is None, InitializationException=detail)
+            view.form = mock.Mock(IsDisposed=False, Visible=not hidden)
+            with mock.patch.object(host, 'notice') as notice:
+                view.on_webview_ready('sender', args)
+            self.assertIs(view.ready, args)  # pywebview goes on as before
+            self.assertEqual((notice.call_count, view.form.Close.call_count), (1, 1) if said else (0, 0))
+            if said:
+                text, title = notice.call_args[0]
+                self.said('main.py', [text.split('\n')[0], title])
+                self.assertIn(said, text)
+                self.assertIn(detail, Path(text.split('\n')[-1]).read_text(encoding='utf-8'))  # the original is where the message says
+
+    def test_a_message_of_windows_has_a_chinese_button_and_appears_whatever_happens(self):
+        host, _ = self.host()
+        for fault in (None, OSError('no hook')):
+            user, named = mock.Mock(), []
+            user.SetWindowsHookExW.side_effect = fault or (lambda kind, watcher, module, thread: user.watcher.append(watcher) or 7)
+            user.watcher = []
+            user.MessageBoxW.side_effect = lambda *a: [watcher(code, 77, 0) for watcher in user.watcher for code in (3, 5)]
+            user.SetDlgItemTextW.side_effect = lambda window, button, text: named.append((window, button, text))
+            with mock.patch.object(ctypes, 'WinDLL', lambda name: user, create=True), mock.patch.object(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE, create=True):
+                host.notice('编辑器意外停止。', '拾光工坊 2.0')
+            user.MessageBoxW.assert_called_once_with(None, '编辑器意外停止。', '拾光工坊 2.0', 16)
+            self.assertEqual(named, [] if fault else [(77, 1, '确定'), (77, 2, '确定')])
+            self.assertEqual(user.UnhookWindowsHookEx.call_count, 0 if fault else 1)
+        self.assertEqual(self.read('windows/main.py').count('MessageBoxW('), 1)  # nowhere else
+
+    def test_the_repair_tool_speaks_chinese(self):
+        raw, batch = (ROOT / 'desktop/windows/RepairUpdateEntry.ps1').read_bytes(), self.read('windows/RepairUpdateEntry.cmd')
+        self.assertTrue(raw.startswith(b'\xef\xbb\xbf'))  # without it Windows PowerShell reads the file in the code page of the system
+        self.said('RepairUpdateEntry.ps1', re.findall(r"(?:Write-Host \(?|Read-Host |throw |\.Title = |\$why = )'([^']*)'", raw.decode('utf-8-sig')), 25)
+        self.assertNotIn('Write-Error', raw.decode('utf-8-sig'))
+        self.assertTrue(batch.isascii())
+        self.assertEqual([line for line in batch.splitlines() if re.match(r'(?i)echo\b|pause\s*$', line)], [])
 
 
 if __name__ == '__main__':

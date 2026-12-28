@@ -714,10 +714,26 @@ class Conversations(Assisted):
         self.assertEqual((first, len(first)), (second, 1))
 
     def test_complaints_of_a_service_are_put_into_words(self):
-        for said, shown in (('API 密钥无效或已过期：bad key', 'API 密钥无效或已过期。'), ("You've hit your usage limit.", '额度已用完'), ('This model\'s maximum context length is 8192 tokens', '长度超过'), ('Not logged in', '重新登录'), ('fetch failed: ECONNREFUSED', '网络连接失败'), ('weird', '错误日志'), ('额度已用完', '额度已用完'), ('无法连接到 http://a.b/v1：[Errno 61] refused', '无法连接到 http://a.b/v1。'),
+        for said, shown in (('接口密钥无效或已过期：bad key', '接口密钥无效或已过期。'), ("You've hit your usage limit.", '额度已用完'), ('This model\'s maximum context length is 8192 tokens', '长度超过'), ('Not logged in', '重新登录'), ('fetch failed: ECONNREFUSED', '网络连接失败'), ('weird', '错误日志'), ('额度已用完', '额度已用完'), ('无法连接到 http://a.b/v1：[Errno 61] refused', '无法连接到 http://a.b/v1。'),
                             ("接口返回错误 400：This model's maximum context length is 65536 tokens", '长度超过'), ('接口返回错误 500：upstream', '稍后重试'), ('接口返回错误 422：Unprocessable', '错误 422')):
             self.assertIn(shown, assistant._plainly(said))
             self.assertNotRegex(assistant._plainly(said).replace('API', '').replace('http://a.b/v1', ''), '[A-Za-z]{3}')
+
+    def test_nothing_in_a_conversation_complains_in_english(self):
+        """What a tool has to say about its troubles is told in Chinese, the original goes into the error log; what a command has printed stays."""
+        kept = []
+        for change in (patch.object(assistant.wording, 'keeper', lambda error=None, **more: kept.append(more['detail'])), patch.dict(assistant.wording._kept, clear=True)):
+            change.start()
+            self.addCleanup(change.stop)
+        self.answer(lambda: [self.tool.emit(e) for e in (
+            {'t': 'note', 'text': '未能切换到所选的模型：Model not found'}, {'t': 'note', 'text': 'Something odd has happened'}, {'t': 'note', 'text': '已压缩较早的对话。'},
+            {'t': 'tool', 'id': 'a', 'name': 'image', 'status': 'bad', 'result': 'Your request was flagged by the safety system.'}, {'t': 'tool', 'id': 'b', 'name': 'look', 'title': '使用工具 look', 'status': 'bad', 'result': 'boom happened'},
+            {'t': 'tool', 'id': 'c', 'name': 'command', 'status': 'bad', 'result': 'ls: no such file'}, {'t': 'tool', 'id': 'd', 'name': 'batch_edit', 'ours': True, 'status': 'ok', 'result': '{}'})])
+        items = [i for i in self.session.data['items'] if i['k'] in ('note', 'tool')]
+        self.assertEqual([i.get('text', i.get('result')) for i in items], ['未能切换到所选的模型。所选模型不可用，请更换模型。', '工具返回错误，未能完成回复。详细内容已写入错误日志。', '已压缩较早的对话。', '内容未通过服务的审核，请调整后重试。',
+                                                                            '该操作未能完成。详细原因已写入错误日志。', 'ls: no such file', '{}'])
+        self.assertEqual([i['title'] for i in items if i['k'] == 'tool'], ['', '使用工具 look', '', '批量修改'])
+        self.assertEqual(kept, ['未能切换到所选的模型：Model not found', 'Something odd has happened', 'Your request was flagged by the safety system.', 'boom happened'])
 
     def test_deleting_a_conversation_leaves_the_mod_as_it_is(self):
         record, given = self.answer(lambda: self.call('save_records', set={'ItemCfg': {'5001': {'price': 9}}})), self.session.id

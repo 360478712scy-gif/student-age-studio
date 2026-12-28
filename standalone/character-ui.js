@@ -2,7 +2,7 @@
 (() => {
 'use strict';
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const api = async (path, data) => { const r = await fetch('/api/' + path, { method: data === undefined ? 'GET' : 'POST', headers: { 'X-Studio-Token': STUDIO_TOKEN, 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data) }), v = await r.json(); if (!r.ok) { const error = Error(v.error || '读取失败'); error.status = r.status; throw error; } return v; };
+const api = async (path, data) => { const r = await fetch('/api/' + path, { method: data === undefined ? 'GET' : 'POST', headers: { 'X-Studio-Token': STUDIO_TOKEN, 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data) }), v = await window.STUDIO_ANSWER(r); if (!r.ok) { const error = Error(v.error || '读取失败'); error.status = r.status; throw error; } return v; };
 const SOURCES = [['original', '原版'], ['mod', '其他模组'], ['custom', '素材文件夹']], PEOPLE = [['', '全部人物'], ['yes', '有好感'], ['no', '无好感']], CLOTHES = [['', '全部服装'], ['夏季校服', '夏季校服'], ['冬季校服', '冬季校服'], ['日常服', '日常服'], ['其他', '其他']], wait = ms => new Promise(r => setTimeout(r, ms));
 function media({ mode = 'expression', title = '', projectId, revision }) {
   const D = window.Desk, { ico, morph } = D;
@@ -30,10 +30,10 @@ function media({ mode = 'expression', title = '', projectId, revision }) {
     }
     async function read(more = false) {
       const at = ++turn; busy = true; note = ''; if (!more) { page = 0; items = []; total = 0; list.scrollTop = 0; } draw(); say('');
-      try { const r = await api('asset-catalog?' + new URLSearchParams({ projectId, revision: revision(), kind: 'portrait', variantMode: mode, page, pageSize: 60, ...q })); if (at !== turn) return; items = more ? items.concat(r.items) : r.items; total = r.total; say(r.warnings?.join('；') || (total ? `共 ${total} 张，单击即可使用。` : '')); } catch (error) { if (at !== turn) return; note = error.message; } finally { if (at === turn) { busy = false; draw(); } }
+      try { const r = await api('asset-catalog?' + new URLSearchParams({ projectId, revision: revision(), kind: 'portrait', variantMode: mode, page, pageSize: 60, ...q })); if (at !== turn) return; items = more ? items.concat(r.items) : r.items; total = r.total; say(r.warnings?.length ? window.STUDIO_WORDS(r.warnings.join('；'), '部分素材未能读取。') : (total ? `共 ${total} 张，单击即可使用。` : '')); } catch (error) { if (at !== turn) return; note = window.STUDIO_TELL(error); } finally { if (at === turn) { busy = false; draw(); } }
     }
     async function use(it) {
-      const at = turn; list.inert = true; say('正在导入图片…'); try { const url = new URL(it.previewUrl, location.href); for (let i = 0; i < 60 && d.open; i++) { try { const r = await api('character-image', { ...Object.fromEntries(url.searchParams), projectId, revision: revision() }); if (at === turn) end({ ...r, item: it }); return; } catch (error) { if (error.status !== 425 || i === 59) throw error; await wait(1000); } } } catch (error) { say(error.message, true); } finally { list.inert = false; }
+      const at = turn; list.inert = true; say('正在导入图片…'); try { const url = new URL(it.previewUrl, location.href); for (let i = 0; i < 60 && d.open; i++) { try { const r = await api('character-image', { ...Object.fromEntries(url.searchParams), projectId, revision: revision() }); if (at === turn) end({ ...r, item: it }); return; } catch (error) { if (error.status !== 425 || i === 59) throw error; await wait(1000); } } } catch (error) { say(window.STUDIO_TELL(error), true); } finally { list.inert = false; }
     }
     d.onclick = async e => {
       if (e.target === d || e.target.closest('[data-x]')) return end(null); const b = e.target.closest('button'); if (!b) return;

@@ -166,7 +166,7 @@ def problems(local_ids, rows, targets=(), originals=(), places=None, options=Non
         if _int(option.get('part2')) or option.get('cond') or not (rest or asks):
             return f'只在选了{name}后出现，而该选项跳到“{_row(rows, other).get("title") or other}”，不会轮到这一段。', f'接着那一段播放时，新建时写 after={other}；按条件二选一时，在选项 {chosen} 上写 cond 与 part2={key}。'
         put = {'cond': asks, 'part': other, 'part2': key} if asks else {'cond': rest, 'part': key, 'part2': other}
-        return f'只在选了{name}后出现，而该选项跳到“{_row(rows, other).get("title") or other}”，不会轮到这一段。选择后按条件分成两段时，条件写在选项上：满足时播放 part，不满足时播放 part2，两段自身不写条件。', call(
+        return f'只在选了{name}后出现，而该选项跳到“{_row(rows, other).get("title") or other}”，不会轮到这一段。选择后按条件分成两段时，条件写在选项上：满足时播放“跳转段落”，不满足时播放“不满足时的段落”，两段自身不写条件。', call(
             EndingOptionCfg={str(chosen): put}, EndingPartCfg={str(other): {'cond': []}, str(key): {'cond': []}})
 
     found = []

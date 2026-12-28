@@ -4,6 +4,7 @@ import threading
 import time
 import json
 from storage_paths import game_cache
+import wording
 
 
 class StartupPreparation:
@@ -62,7 +63,8 @@ class StartupPreparation:
                 try:
                     app.prepare_game()
                 except Exception as error:
-                    notices.append(str(error))
+                    wording.keep(error, '首次读取原版游戏配置')
+                    notices.append(wording.told(error, '原版游戏配置未能读取。详细原因已写入错误日志。'))
             schemas = bool(store.catalog().get('schemas'))
             # Only table definitions are needed to initialize the editor. Media
             # extraction continues independently after this readiness signal.
@@ -109,4 +111,4 @@ class StartupPreparation:
         except Exception as error:
             log = app.error_logs.write(error, operation='启动素材预加载')
             self.update(status='error', editorReady=True, phase='部分内容未能准备完成',
-                        warnings=[*notices,str(error)], errorLog=log)
+                        warnings=[*notices, wording.told(error, '部分素材未能准备。详细原因已写入错误日志。')], errorLog=log)

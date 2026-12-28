@@ -50,12 +50,13 @@ def love_issues(name, row):
     """Native assumptions surfaced as acknowledgeable save warnings, not a gate."""
     if name == 'LoveVindicateRateCfg':
         import math
+        called = {f['name']: f['label'] for f in PACKED[name]['fields']}
         for key in ('favorParms', 'attrParms'):
             values = row.get(key)
             if not isinstance(values, list) or len(values) != 5 or any(isinstance(v, bool) or not isinstance(v, (float, int)) or not math.isfinite(v) for v in values):
-                yield key + ' 需要五个有限数值，否则原版可能无法计算表白成功率。'
+                yield called[key] + '需要五个有限数值，否则原版可能无法计算表白成功率。'
             elif values[1] < 0 or values[3] <= 0 or values[2] + values[4] <= 0 or values[2] + values[4] == 1:
-                yield key + ' 的对数参数可能无效，请检查系数、偏移和底数。'
+                yield called[key] + '的对数参数可能无效，请检查系数、偏移和底数。'
     elif name == 'GiftEvtCfg':
         npc, talks, types = row.get('npc', []), row.get('talkId', []), row.get('type', [])
         if not all(isinstance(v, list) for v in (npc, talks, types)):

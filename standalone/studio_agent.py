@@ -47,9 +47,11 @@ SEVERAL = '、'.join
 
 
 class AgentError(Exception):
-    def __init__(self, message, *, warnings=None, code='error'):
+    """message: what the author reads as well. cause: what a service or a library has said in its own language, for the AI alone."""
+
+    def __init__(self, message, *, warnings=None, code='error', cause=''):
         super().__init__(message)
-        self.message, self.warnings, self.code = message, warnings or [], code
+        self.message, self.warnings, self.code, self.cause = message, warnings or [], code, cause
 
 
 class Unknown(AgentError):
@@ -324,7 +326,7 @@ class Studio:
         before = self._faults(pid)
         result = save_all.run(self.store, {'projectId': pid, 'tables': tables}, server)
         if result['failed']:
-            raise AgentError('未能写入：' + '；'.join(f"{f['table']}：{f['message']}" for f in result['failed'][:4]), code='not_saved')
+            raise AgentError('未能写入：' + '；'.join(f"{save_all._label(self.store, f['table'])}：{f['message']}" for f in result['failed'][:4]), code='not_saved')
         problems = [*notes, *[n['message'] for n in result['notes']], *self._caused(pid, before, {(t, str(k)) for t, v in tables.items() for k in v.get('set') or ()})]
         return {'saved': True, **summary, **({'problems': problems[:12]} if problems else {})}
 

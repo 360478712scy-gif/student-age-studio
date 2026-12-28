@@ -5,6 +5,8 @@ import io
 import re
 from pathlib import Path
 
+import wording
+
 
 def _tool(name, title, description, properties, required=(), read_only=True):
     return {'name': name, 'title': title, 'description': description, 'inputSchema': {'type': 'object', 'properties': properties, **({'required': list(required)} if required else {})},
@@ -153,7 +155,8 @@ def view_picture(h, a):
             picture, size = _picture(target)
             content += [{'type': 'text', 'text': f'{name}：{size[0]}×{size[1]}'}, picture]
         except (server.ApiError, OSError, ValueError) as error:
-            content.append({'type': 'text', 'text': f'{name}：无法读取（{getattr(error, "message", error)}）'})
+            wording.keep(error, '查看图片')
+            content.append({'type': 'text', 'text': f'{name}：无法读取（{wording.why(error)}）'})
     return {'_content': content or [{'type': 'text', 'text': '请在 path 中写明图片。'}]}
 
 

@@ -40,18 +40,18 @@ async function go(id, { quiet = false }) {
   tell(); const taken = quiet ? [] : D.commit(true); story()?.flush?.();
   if (away(id)) { const rest = leftover.get(id); if (!rest.landing) { rest.held ||= rest.story; rest.story = null; } try { await window.STUDIO_REFRESH_CURRENT_PROJECT?.(true, true); await land(id); } catch { /* 剧情读不到时，其他内容照常写入 */ } }
   const bad = away(id) ? [{ table: 'EvtCfg', message: '上次未保存的剧情修改暂时无法读入，仍保留在草稿中。', story: true }] : [], said = [], more = [], w = work(id); if (w.doubt) await settle(id, w).catch(() => {});
-  for (const [key, c] of [...chores]) { if (c.project !== id) { chores.delete(key); continue; } try { await c.fn(); } catch (e) { said.push({ message: e.message }); } }
-  for (const h of loose.values()) if (h.write && h.get()) try { await h.write(); } catch (e) { said.push({ message: e.message }); }
+  for (const [key, c] of [...chores]) { if (c.project !== id) { chores.delete(key); continue; } try { await c.fn(); } catch (e) { said.push({ message: window.STUDIO_TELL(e) }); } }
+  for (const h of loose.values()) if (h.write && h.get()) try { await h.write(); } catch (e) { said.push({ message: window.STUDIO_TELL(e) }); }
   for (let k = 0; pid() === id; k++) {
-    link(); let job = null; try { job = await story()?.begin?.(); } catch (e) { bad.push({ table: 'EvtCfg', message: e.message, story: true }); }
+    link(); let job = null; try { job = await story()?.begin?.(); } catch (e) { bad.push({ table: 'EvtCfg', message: window.STUDIO_TELL(e), story: true }); }
     const sent = w.now, tables = w.patch(), some = Object.keys(tables).length; if (!job && !some) break; const over = [...job?.replaced || [], ...w.replaced().map(({ key, ...x }) => x)];
     // 新写的内容先留草稿：写入成功却没收到回复时，重开后能认出哪些已经写好
     if (job?.patch.id) await keep(true).catch(() => {});
-    let r; try { r = await api('save-all', { projectId: id, window: alone, open: story()?.window?.() || null, ...(job ? { story: { ...job.patch, seen: job.seen || 0, force: k > 2 && !!job.plain } } : {}), ...(some ? { tables } : {}), ...(over.length ? { replaced: over } : {}), ...(k ? { again: k } : {}) }); } catch (e) { await job?.back(false); if (some) w.doubt = sent; bad.push({ table: '', message: e.message }); break; }
+    let r; try { r = await api('save-all', { projectId: id, window: alone, open: story()?.window?.() || null, ...(job ? { story: { ...job.patch, seen: job.seen || 0, force: k > 2 && !!job.plain } } : {}), ...(some ? { tables } : {}), ...(over.length ? { replaced: over } : {}), ...(k ? { again: k } : {}) }); } catch (e) { await job?.back(false); if (some) w.doubt = sent; bad.push({ table: '', message: window.STUDIO_TELL(e) }); break; }
     // 文件在此期间被别处改过：先读入新内容，把修改接在上面再写。一直有人在写时，只改过原有内容的改由后端直接合并；
     // 有新写的内容、动过先后或整理过编号的不能这样合并：会盖掉那边的内容或接错。重接过一次仍没赶上时，后端让其他窗口和助手稍等，
     // 这里先写完（save_all.py 的“轮流”）；错开片刻再接一次。别处整理过编号时后端同样要求重接
-    if (r.story?.rebase) { try { await job.back(true); if (k > 2 && !job.plain) await wait(Math.random() * 100 * Math.min(k, 6)); if (k > 24) throw Error('剧情正在被其他窗口或程序持续修改，稍后自动重试。'); await story().rebase(); window.DeskHost?.page?.s?.onChange?.(true); continue; } catch (e) { bad.push({ table: 'EvtCfg', message: e.message, story: true }); if (!some) break; await write(id, w, sent, tables, bad, said, over.filter(x => own(tables, x.table)), more); break; } }
+    if (r.story?.rebase) { try { await job.back(true); if (k > 2 && !job.plain) await wait(Math.random() * 100 * Math.min(k, 6)); if (k > 24) throw Error('剧情正在被其他窗口或程序持续修改，稍后自动重试。'); await story().rebase(); window.DeskHost?.page?.s?.onChange?.(true); continue; } catch (e) { bad.push({ table: 'EvtCfg', message: window.STUDIO_TELL(e), story: true }); if (!some) break; await write(id, w, sent, tables, bad, said, over.filter(x => own(tables, x.table)), more); break; } }
     if (job) { if (r.story) { job.done(r.story, r.storyRevision); renumbered(id, job.patch.idMappings); } else await job.back(false); } else if (r.storyRevision) story().advance(r.storyRevision);
     if (r.tables) settled(w, sent, r); w.revision = r.revision; bad.push(...r.failed); said.push(...r.notes); more.push(...r.replaced || []); link();
     if (r.story?.rebased || r.moved && job) await story().rebase().catch(() => {});
@@ -75,7 +75,7 @@ async function settle(id, w) {
   const { tables } = await api('bench?' + new URLSearchParams({ projectId: id, tables: names.join(','), refs: '', known: '' })); w.doubt = null; for (const t of names) if (tables[t]) w.wrote(t, sent[t], tables[t].local); tell();
 }
 /* 剧情暂时写不了时，其他页面的内容照常写 */
-async function write(id, w, sent, tables, bad, said, over, more) { try { const r = await api('save-all', { projectId: id, window: alone, tables, ...(over.length ? { replaced: over } : {}) }); settled(w, sent, r); bad.push(...r.failed); said.push(...r.notes); more.push(...r.replaced || []); } catch (e) { bad.push({ table: '', message: e.message }); } }
+async function write(id, w, sent, tables, bad, said, over, more) { try { const r = await api('save-all', { projectId: id, window: alone, tables, ...(over.length ? { replaced: over } : {}) }); settled(w, sent, r); bad.push(...r.failed); said.push(...r.notes); more.push(...r.replaced || []); } catch (e) { bad.push({ table: '', message: window.STUDIO_TELL(e) }); } }
 function again(id) { clearTimeout(retry); retry = setTimeout(() => { if (!failed.length || pid() !== id || !dirty(id) && !work(id).doubt) return; if (modal()) return again(id); run({ quiet: true }); }, 12000); }
 
 /* ── 草稿 ── 每个窗口一份。写不进去时如实说明，并一直重试 */
@@ -86,7 +86,7 @@ const held = id => leftover.get(id)?.held || null, away = id => leftover.get(id)
 function land(id) {
   const rest = leftover.get(id), patch = rest?.held; if (!patch || rest.landing) return rest?.landing;
   return rest.landing = (async () => {
-    try { await story().apply(patch); } catch (e) { console.error(e); rest.story = patch; toast('上次未保存的剧情修改暂时无法恢复，仍保留在草稿中。', 'note'); }
+    try { await story().apply(patch); } catch (e) { console.error(e); window.STUDIO_KEEP(e); rest.story = patch; toast('上次未保存的剧情修改暂时无法恢复，仍保留在草稿中。', 'note'); }
     rest.held = rest.landing = null; if (!rest.story && !Object.keys(rest.tables || {}).length) leftover.delete(id); tell(); soon();
   })();
 }
@@ -115,12 +115,12 @@ const restored = new Set(), joining = new Map();
 function restore(id) { if (!joining.has(id)) joining.set(id, join(id).finally(() => joining.delete(id))); return joining.get(id); }
 async function join(id) {
   if (restored.has(id) || !project(id) || fixed(project(id))) return; let found = [];
-  for (let k = 0; ; k++) try { const r = await api('draft?' + new URLSearchParams({ projectId: id, window: NAME })); found = r.drafts || []; if (versions.has(id)) readVersions(id); else versions.set(id, r.versions || []); break; } catch (e) { if (k < 2) { await wait(400); continue; } console.error(e); alone = crypto.randomUUID().slice(0, 13); toast('草稿暂时无法读取，草稿文件已保留。', 'note'); break; }   // 读不到时换一份文件写，不盖掉原来的
+  for (let k = 0; ; k++) try { const r = await api('draft?' + new URLSearchParams({ projectId: id, window: NAME })); found = r.drafts || []; if (versions.has(id)) readVersions(id); else versions.set(id, r.versions || []); break; } catch (e) { if (k < 2) { await wait(400); continue; } console.error(e); window.STUDIO_KEEP(e); alone = crypto.randomUUID().slice(0, 13); toast('草稿暂时无法读取，草稿文件已保留。', 'note'); break; }   // 读不到时换一份文件写，不盖掉原来的
   if (pid() !== id) return; const w = work(id), rest = { tables: {}, story: null }, later = !window.STUDIO_DOC?.S?.doc && found.filter(x => x.data.story).length === 1; let any = false;
   for (const { data: d } of found) {
     const names = Object.keys(d.tables || {}); for (const x of d.replaced || []) w.miss(x.table)(x.id, [[x.path, x.other]]);
-    for (const t of names) try { if (t === '@manifest') { if (!own(w.base, t)) await manifest(id); } else if (!own(w.base, t)) await new D.Store(project(id)).load([t]); w.edit(() => w.lay(t, d.tables[t]), null); any = true; } catch (e) { console.error(e); rest.tables = layPatch(rest.tables, { [t]: d.tables[t] }); }
-    if (d.story && later) { rest.held = d.story; any = true; } else if (d.story) try { await window.STUDIO_REFRESH_CURRENT_PROJECT?.(true, true); await story().apply(d.story); any = true; } catch (e) { console.error(e); rest.story = d.story; }
+    for (const t of names) try { if (t === '@manifest') { if (!own(w.base, t)) await manifest(id); } else if (!own(w.base, t)) await new D.Store(project(id)).load([t]); w.edit(() => w.lay(t, d.tables[t]), null); any = true; } catch (e) { console.error(e); window.STUDIO_KEEP(e); rest.tables = layPatch(rest.tables, { [t]: d.tables[t] }); }
+    if (d.story && later) { rest.held = d.story; any = true; } else if (d.story) try { await window.STUDIO_REFRESH_CURRENT_PROJECT?.(true, true); await story().apply(d.story); any = true; } catch (e) { console.error(e); window.STUDIO_KEEP(e); rest.story = d.story; }
     if (d.loose && Object.keys(d.loose).length) kept.set(id, { ...kept.get(id), ...d.loose });
   }
   if (pid() !== id) return; restored.add(id); offer(); const parts = Object.keys(rest.tables).length + (rest.story ? 1 : 0); if (parts || rest.held) leftover.set(id, rest); else leftover.delete(id);

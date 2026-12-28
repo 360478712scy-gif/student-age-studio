@@ -21,6 +21,7 @@ import threading
 import time
 from pathlib import Path
 
+import wording
 from steam_bridge import (
     APP_ID, ERESULT_FILE_NOT_FOUND, ERESULT_OK,
     SteamBridge, SteamBridgeError,
@@ -377,13 +378,15 @@ class Publisher:
                     prepare_preview(api, preview, folder)
                 preview_check = {'ok': True}
             except (PublishError, OSError) as error:
-                preview_check = {'ok': False, 'reason': str(error)}
+                wording.keep(error, '检查工坊封面')
+                preview_check = {'ok': False, 'reason': wording.told(error, '封面图片无法读取。')}
             binding = {}
             try:
                 binding = read_sidecar(project)
                 binding_check = {'ok': True, 'publishedFileId': str(binding.get('publishedFileId', (manifest.get('metadata') or {}).get('id')) or 0)}
             except PublishError as error:
-                binding_check = {'ok': False, 'reason': str(error), 'publishedFileId': '0'}
+                wording.keep(error, '读取工坊条目关联')
+                binding_check = {'ok': False, 'reason': error.message, 'publishedFileId': '0'}
             pending_path = project.path / 'StudentAgeStudio/workshop-pending.json'
             if pending_path.exists():
                 binding_check['ok'] = False
@@ -399,11 +402,12 @@ class Publisher:
                     info = self._bridge_instance().ensure_running(getattr(store, 'game', None))
                     steam = {'available': True, 'appId': info.get('appId', APP_ID)}
                 except SteamBridgeError as error:
+                    wording.keep(error, '连接 Steam')
                     steam = {'available': False, 'reason': error.message, 'code': error.code}
             current_job = next((job.public() for job in reversed(list(self._jobs.values())) if job.project_id == project.id and (job.state not in self.TERMINAL or job.binding_pending)), None)
         return {'currentJob': current_job, 'ready': steam['available'] and manifest_check['ok'] and preview_check['ok'] and binding_check['ok'],
                 'steam': steam, 'manifest': manifest_check, 'preview': preview_check, 'binding': binding_check,
-                'revision': revision, 'fields': fields, 'defaults': {'title': manifest.get('title', project.id),
+                'revision': revision, 'fields': fields, 'defaults': {'title': manifest.get('title', project.name),
                 'description': manifest.get('description', ''), 'tags': manifest.get('tags', []),
                 'visibility': binding.get('visibility', VISIBILITY_PRIVATE)}, 'warnings': []}
 
@@ -523,7 +527,8 @@ class Publisher:
                 self._write_sidecar(api, project, job.published_file_id, job.fields)
                 (project.path / 'StudentAgeStudio/workshop-pending.json').unlink(missing_ok=True)
             job.binding_pending = False
-        except OSError:
+        except OSError as error:
+            wording.keep(error, '写入工坊条目关联')
             job.binding_pending = True
             job.warnings.append('工坊条目已保留，但本地绑定未能写入。请点击“重试保存绑定”，不要重新创建。')
 
@@ -590,14 +595,16 @@ class Publisher:
         except _Cancelled:
             job.state, job.phase = 'cancelled', '已停止，尚未提交上传'
         except (PublishError, SteamBridgeError) as error:
+            wording.keep(error, '发布到创意工坊')
             unknown = error.code in ('steam_create_timeout', 'steam_submit_timeout', 'steam_result_unconfirmed')
             job.state, job.phase = ('unconfirmed', '等待核实工坊结果') if unknown else ('error', '发布未完成')
             job.error = {'message': error.message, 'code': error.code}
             if unknown:
                 self._blocked = True
         except Exception as error:
+            wording.keep(error, '发布到创意工坊')
             job.state, job.phase = 'error', '发布未完成'
-            job.error = {'message': '发布失败：' + str(error), 'code': 'internal_error'}
+            job.error = {'message': '发布失败：' + wording.why(error) + '。', 'code': 'internal_error'}
         finally:
             if temporary is not None and job.state != 'unconfirmed':
                 shutil.rmtree(temporary, ignore_errors=True)

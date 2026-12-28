@@ -101,7 +101,7 @@ function create(ctx) {
       /* 模组图片按本身的像素显示；原版的全身和半身图导出时缩过，实际尺寸由后端在后台测量，没有量好就过一会儿再问 */
       if (!w.ask && !own) for (let n = 0; n < (/^role_(full|half)\//.test(src) ? 15 : 1) && !StudentAgeScene.portraitSizes.has(src); n++) { if (n) { s.note = '正在读取原版图片的尺寸'; tell(s); await wait(800); if (!here()) return; } const sizes = await options.api('/api/portrait-dimensions', { projectId: options.project.id, paths: [src] }); if (!here()) return; for (const [k, v] of Object.entries(sizes)) StudentAgeScene.portraitSizes.set(k, v); }
       Object.assign(got, { img, path: src, size: w.ask || own ? [img.naturalWidth, img.naturalHeight] : StudentAgeScene.staticPortraitSize(img, src) }); s.next = got;
-    } catch (e) { if (!here()) return; clearTimeout(s.slow); s.state = adjustable() || !e.missing ? 'fail' : 'none'; s.note = e.message; s.shown = null; }   // 配套图片按固定的文件名去找，找不到就是没有设置
+    } catch (e) { if (!here()) return; clearTimeout(s.slow); s.state = adjustable() || !e.missing ? 'fail' : 'none'; s.note = window.STUDIO_TELL(e); s.shown = null; }   // 配套图片按固定的文件名去找，找不到就是没有设置
     settle();
   }
   /* 剧情立绘按游戏坐标显示，哪边先读好就先换上；其余图片按两张图共同的比例显示，要一起换 */
@@ -160,7 +160,7 @@ function create(ctx) {
   /* ── 改 ── 拖动期间只动画面，放手时写一次，撤销也只有一步 */
   const steady = () => adjustable() && !readonly() && !S.busy && mine.state === 'ok' && mine.shown?.key === mine.key, mark = name => ['model', name, S.selected, S.grade, V.gender].join(':');
   function put({ g, up, key = null }) {
-    mine.draft = mine.lift = undefined; try { change(() => { const p = person(); if (g) writeGeometry(p, S.grade, mine.mode, V.gender, g); if (up !== undefined) writeBubble(p, S.grade, V.gender, up); }, key); } catch (e) { options.status?.(e.message, true); }
+    mine.draft = mine.lift = undefined; try { change(() => { const p = person(); if (g) writeGeometry(p, S.grade, mine.mode, V.gender, g); if (up !== undefined) writeBubble(p, S.grade, V.gender, up); }, key); } catch (e) { options.status?.(window.STUDIO_TELL(e), true); }
     mine.p = person(); paint(mine); values();
   }
   function cancel() { drag = null; delete mine.node.dataset.drag; mine.draft = mine.lift = undefined; paint(mine); values(); }
@@ -175,7 +175,7 @@ function create(ctx) {
       else if ('modelFlip' in d) { const g = now(mine), { bounds } = mine.shown || {}; put({ g: { ...g, flip: !g.flip, x: bounds ? Math.round(-g.x - 2 * (bounds[0] + bounds[2] / 2) * g.scale) : -g.x } }); }   // 原地镜像：人物的中线不动
       else if ('modelReset' in d) { const { bubble, ...g } = restValues(mine.p, S.grade, mine.mode, V.gender, native()); put({ g, up: bubble }); }
       else if ('modelAlign' in d) { const it = await D.menu(b, [{ label: '全部对齐', note: '大小、位置与气泡', v: 'all' }, '-', { label: '头顶高度', v: 'top' }, { label: '左右中线', v: 'middle' }, { label: '气泡高度', v: 'bubble' }]); if (it && !dead) align(it.v); }
-    } catch (error) { options.status?.(error.message, true); }
+    } catch (error) { options.status?.(window.STUDIO_TELL(error), true); }
   });
   function align(what) {
     if (!steady() || other.state !== 'ok') return; const seen = s => { const [x, t, b] = s.shown.outline ||= outline(s.img), side = now(s).flip ? -1 : 1; return box => ({ x: box.x + side * (x - .5) * box.w, top: box.y + box.h * (1 - t), h: box.h * (b - t) }); }, goal = seen(other)(placed(now(other), other.shown.mode, other.shown)), up = lift(other.p, S.grade, other.gender);
