@@ -43,6 +43,17 @@ class Outlines(Tools):
         self.assertEqual({k: read[k] for k in ('title', 'premise', 'tone', 'people', 'rules')}, {k: STORY[k] for k in ('title', 'premise', 'tone', 'people', 'rules')})
         self.assertEqual(read['events'], STORY['events'])
 
+    def test_the_same_choice_can_stand_in_two_places_as_long_as_nobody_asks_for_it(self):
+        choice = {'text': '算了'}, {'text': '再试一次'}
+        self.keep(events=[STORY['events'][0], {'key': 'end', 'title': '收尾', 'when': '社交时', 'who': '罗晓', 'after': 'jam', 'time': {'grade': ['初三', '高三']}, 'plot': '……', 'choices': [{'key': 'stop', **choice[0]}, {'key': 'go', **choice[1]}]}], confirmed=True)
+        self.ask('create_events', storyline='旧磁带', events=[writing('jam')])
+        ask = lambda text: {'speaker': '罗晓', 'text': text, 'options': [{**c, 'lines': [{'speaker': '主角', 'text': f'{text}{c["text"]}。'}]} for c in choice]}
+        given = {'storyline': '旧磁带', 'events': [{'key': 'end', 'lines': [ask('早上怎么说？'), ask('晚上呢？')]}]}
+        wrong, made = self.call('create_events', given)
+        made = self.ask('create_events', **given) if wrong else made
+        self.assertEqual(len(made['events'][0]['options']) if 'options' in made['events'][0] else 4, 4)
+        self.assertEqual(self.outline()['events'][1]['link'], made['events'][0]['id'])
+
     def test_what_could_not_be_played_is_named_by_chapter(self):
         broken = [{'key': 'a', 'title': '甲', 'when': '社交时', 'plot': '……'}, {'key': 'b', 'title': '乙', 'when': '社交时', 'who': '罗晓', 'time': {'grade': '高三'}, 'plot': '……'},
                   {'key': 'c', 'title': '丙', 'when': '社交时', 'who': '罗晓', 'time': {'grade': '初一'}, 'after': 'b', 'plot': '……'}, {'key': 'd', 'title': '丁', 'when': '每天', 'who': '罗晓', 'plot': '……'},

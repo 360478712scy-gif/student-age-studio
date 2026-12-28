@@ -208,7 +208,7 @@ class Sources(unittest.TestCase):
 
     # Raw on purpose, and why nobody reads it in the window.
     HARMLESS = {
-        'assistant.py Assistant._answer': 'Assistant.said puts it into Chinese at the end of the answer', 'assistant_polish.py Polish._run': 'the same',
+        'assistant.py Assistant._answer': 'Assistant.said puts it into Chinese at the end of the answer', 'assistant_polish.py Polish._run': 'the same', 'assistant_reader.py Talk._say': 'kept for whoever tells one refusal from another; Assistant.said puts it into Chinese',
         'assistant_links.py AcpDriver._choose': 'a note, which Assistant._emit puts through said', 'assistant_links.py ClaudeDriver._start': 'only looked through', 'assistant_links.py Wire._read': 'the last words of a tool, for a LinkError and so for said', 'assistant_links.py probe': 'Assistant._probe puts it into Chinese',
         'assistant_media.py _call': 'only compared, and handed to the AI',
         'extract_audio_assets.py extract': 'a list in the cache; the window shows how many', 'extract_game_assets.py extract': 'the same', 'warm_ui_assets.py warm.attempt': 'MediaWarmup.missed reads it', 'portrait_motion.py prepare': 'a note beside the cache that nobody shows',

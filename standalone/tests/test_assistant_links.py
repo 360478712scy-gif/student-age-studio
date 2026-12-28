@@ -5,6 +5,7 @@ The tools here are made-up programs, small scripts that speak like Codex, Claude
 stdout, and a made-up model service on 127.0.0.1. Nothing that is installed on this computer is started.
 """
 import isolate  # noqa: F401  first of all
+import base64
 import contextlib
 import functools
 import http.server
@@ -24,6 +25,7 @@ import time
 import traceback
 import types
 import unittest
+import uuid
 import warnings
 from pathlib import Path
 from unittest.mock import patch
@@ -383,6 +385,26 @@ class WhatArrives(Case):
         self.assertEqual(heard['claude']['message']['content'][-1]['source'], {'type': 'base64', 'media_type': 'image/png', 'data': data})
         self.assertEqual(heard['acp']['params']['prompt'][-1], {'type': 'image', 'mimeType': 'image/png', 'data': data})
         self.assertEqual(heard['blind']['params']['prompt'][-1], {'type': 'resource_link', 'uri': picture.as_uri(), 'name': '截图 1.png'})
+
+    def test_a_picture_from_memory_reaches_every_tool_and_no_folder(self):
+        """The pages of a storyboard are bytes. They go along with the words, and on no disk is anything of them, neither while the tool has them nor afterwards."""
+        page, heard = b'\xff\xd8\xff\xe0 a page of a storyboard ' * 400, {}
+        data, able = base64.b64encode(page).decode(), {'initialize': {'agentCapabilities': {'promptCapabilities': {'image': True}, 'sessionCapabilities': {'delete': {}}}}}
+        lies = lambda: [p.name for p in self.root.rglob('*') if p.is_file() and any(part in p.read_bytes() for part in (page[:200], data[:200].encode()))]
+        with patch(f'{__name__}.STUDIO', None):
+            for name, kind, answers in (('codex', 'codex', None), ('claude', 'claude', None), ('blind', 'acp', None), ('acp', 'acp', able)):
+                with self.subTest(name):
+                    before = {p for p in self.root.rglob('*') if p.is_file()}
+                    driver = self.talk(kind, 'echo()', answers)
+                    tool = {p for p in self.root.rglob('*') if p.name == '程序.py'}
+                    self.assertEqual((self.ask(driver, '看分镜', {'type': 'image', 'data': page, 'mime': 'image/jpeg'}), lies()), ('', []))
+                    heard[name] = told(driver)['log'][-1]
+                    driver.close()
+                    self.assertEqual({p for p in self.root.rglob('*') if p.is_file()} - before - tool, set())
+        self.assertEqual(heard['codex']['params']['input'][-1], {'type': 'image', 'url': 'data:image/jpeg;base64,' + data}, 'the form of its own protocol, UserInput in codex app-server generate-json-schema')
+        self.assertEqual(heard['claude']['message']['content'][-1]['source'], {'type': 'base64', 'media_type': 'image/jpeg', 'data': data})
+        self.assertEqual(heard['acp']['params']['prompt'][-1], {'type': 'image', 'mimeType': 'image/jpeg', 'data': data})
+        self.assertEqual([b['type'] for b in heard['blind']['params']['prompt']], ['text', 'text'], 'a tool that takes none is not led to a file: there is none')
 
     def test_pictures_and_sounds_a_tool_made_arrive_as_files(self):
         drawn = self.root / '图 1.png'
@@ -924,6 +946,40 @@ class ModelsAndSessions(Case):
                     self.assertEqual(ended.read_text() if ended.exists() else None, last)
                     ended.unlink(missing_ok=True)
 
+    def test_antigravity_keeps_nothing_of_what_the_editor_has_held_for_itself(self):
+        """It can close a conversation but not delete it, and puts every picture on the disk twice."""
+        mine, theirs, kept = str(uuid.uuid4()), str(uuid.uuid4()), self.work / 'agy'
+        said = {'initialize': {'agentCapabilities': {'sessionCapabilities': {'close': {}}, '_meta': {'antigravity': {}}}}, 'session/new': {'sessionId': mine}}
+
+        def put():
+            for n in (mine, theirs):
+                for name in (f'conversations/{n}.db', f'conversations/{n}.db-wal', f'annotations/{n}.pbtxt', f'brain/{n}/.user_uploaded/uploaded_media_1.jpg'):
+                    (kept / name).parent.mkdir(parents=True, exist_ok=True)
+                    (kept / name).write_text('x')
+        left = lambda: {n for n in (mine, theirs) if any(n in str(p) for p in kept.rglob('*'))}
+        with patch.object(links, 'KEPT', kept):
+            put()
+            with patch(f'{__name__}.STUDIO', None):
+                driver = self.talk('acp', 'echo()', said)
+                self.ask(driver)
+                self.assertEqual((driver.cwd / '.session').read_text(), mine)
+                driver.close()
+            self.assertEqual(left(), {theirs})
+            put()
+            driver = self.talk('acp', 'echo()', said)  # the author's own conversation: it goes on another day
+            self.ask(driver)
+            driver.close()
+            for number in ('', None, '*', '../..', mine[:8], mine + '/..'):
+                self.assertTrue(links.forget(number))
+            self.assertEqual(left(), {mine, theirs})
+            cut, fresh = (self.work / 'own' / f'eyes-{n * 32}' for n in 'ab')  # the editor was closed in the middle of one, another window is in the middle of the other
+            for folder, number in ((cut, mine), (fresh, theirs)):
+                folder.mkdir(parents=True)
+                (folder / '.session').write_text(number)
+            os.utime(cut, (time.time() - 90000,) * 2)
+            links.leftovers(self.work / 'own')
+            self.assertEqual((left(), cut.exists(), fresh.exists()), ({theirs}, False, True))
+
     def test_an_older_claude_code_works_without_the_newer_options(self):
         old = '''
             if "--tools" in sys.argv: complain("error: unknown option '--tools'\\n(Did you mean --agents?)\\n"); sys.exit(1)'''
@@ -1110,6 +1166,14 @@ class ModelServices(Case):
         self.assertEqual([(m['role'], m['content']) for m in second['messages'][2:]], [('assistant', '好的，开始。'), ('tool', '午后'), ('tool', '有 1 处断开')])
         self.assertEqual(second['messages'][2]['reasoning_content'], '先看')
         self.assertWhole(last['messages'])
+
+    def test_a_picture_from_memory_goes_to_a_service_and_to_no_folder(self):
+        service, page = self.service([word('完成')]), b'\xff\xd8\xff\xe0 a page of a storyboard ' * 400
+        driver, before = self.talk(service), sorted(self.root.rglob('*'))
+        self.assertEqual((self.ask(driver, '看分镜', {'type': 'image', 'data': page, 'mime': 'image/jpeg'}), texts(driver)), ('', ['完成']))
+        self.assertEqual(service.asked[0]['messages'][-1]['content'], [{'type': 'text', 'text': '看分镜'}, {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + base64.b64encode(page).decode()}}])
+        driver.close()
+        self.assertEqual(sorted(self.root.rglob('*')), before)
 
     def test_long_answers_are_whole_however_they_are_cut(self):
         story = '午后的阳光落在课桌上，“要不要说？”😀\n' * 12_000

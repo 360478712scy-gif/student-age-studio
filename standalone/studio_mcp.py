@@ -29,7 +29,7 @@ WHEN_NAMES = ['新回合开始时', '回合结束时', '可选事件按钮', '�
 
 INSTRUCTIONS = """拾光工坊（《学生时代》模组编辑器）的工具，读写都经过编辑器自身的保存流程。
 1. 先了解再动手：mod_overview 看全貌，find 查事件、台词、物品（where="original" 查原版），get_event 读剧本，list_persons 查说话人的档案。写剧情前读 read_guide(topic="写剧情")。
-2. 写好一个事件：看原版同类剧情（find、get_event）→ 定触发与走向 → create_events 用 script 写足全文，每场写明背景与气氛。站位、表情、动作、配乐与试播随写入完成；之后照返回的 next 做，一次一件，最后用 review_event 通读全文。
+2. 写好一个事件：看原版同类剧情（find、get_event）→ 定触发与走向 → create_events 用 script 写足全文，每场写明背景与气氛。演出初稿、配乐与试播随写入完成；照返回的 next 做，一次一件，用 review_event 通读全文，最后看画面导好演出（play_event 的 pictures）。
 3. 互相关联的多个事件一次写完，可用 key 互相引用；续写、插入、移动用 add_lines，改一句用 edit_line，见专题“改动对话”；改名或剧情线推迟用 batch_edit。润色作者写好的文字时先读 read_guide(topic="润色规范")，再用 edit_line 逐句只改字面，句子不增不减。写一整条剧情线时，先用 save_outline 保存大纲并请用户确认；模组里已有确认过的大纲时（get_outline），按大纲写。
 4. 条件与效果写数组或照抄工具给出的文字，用 list_commands 按关键词查；写错会被拒绝并给出相近写法。
 5. 物品、商店、目标、行动、新闻、结局等其他内容用 save_records；人物用 save_person；短信用 save_messages；企鹅动态用 save_post；图片和声音用 import_assets。
@@ -38,7 +38,6 @@ INSTRUCTIONS = """拾光工坊（《学生时代》模组编辑器）的工具�
 8. 删除任何内容都需要用户同意，不要自行删除或清空。
 mod 写模组编号或唯一名称。人物可写名称、编号、"主角"、"旁白"。编辑器会整理编号，隔一段时间再改时先重新读取。"""
 
-COND = {'type': 'array', 'items': {'type': 'array', 'items': {}}, 'description': '同 create_events 的 condition'}
 KEYED = {'type': 'array', 'items': {'type': 'array', 'items': {}}, 'description': '其他条件，写法见 list_commands'}
 EFFECT = {'type': 'array', 'items': {'type': 'array', 'items': {}}, 'description': '效果数组，写法见 list_commands(kind="effect")，编号处可写名称'}
 ANY = {'type': ['string', 'integer']}
@@ -51,10 +50,9 @@ ROWS = {'type': 'array', 'items': {'type': 'array', 'items': {}}}
 TIME = {'description': '"2010年秋"、"初二寒假"、{"grade":["初一","初三"],"season":"秋"}（每年秋）、{"from":"2010年秋","to":"高二春"}；holiday=false 排除寒暑假'}
 FAVOR = {'description': '好感要求：数字为 who 的，或 {人物: 数值}'}
 OUTLINE = {'title': {'type': 'string'}, 'premise': {'type': 'string', 'description': '故事核心'}, 'tone': {'type': 'string', 'description': '基调'}, 'people': {'type': 'array', 'items': MAP, 'description': '[{"who":人物,"part":作用与变化}]'}, 'rules': {'type': 'array', 'items': {'type': 'string'}, 'description': '必须成立的设定'},
-           'events': {'type': 'array', 'items': MAP, 'description': '各章。触发字段与 create_events 相同；另有 plot 剧情、choices [{"key","text","leads":走向,"to":仅由它引出的章}]、gains 收获、staging 演出要求；已有的事件写 link 编号，改原版写 original 编号与 change 改法。写法见 read_guide(topic="大纲写法")'}}
+           'events': {'type': 'array', 'items': MAP, 'description': '各章。触发字段与 create_events 相同；另有 plot 剧情、choices [{"key","text","leads":走向,"to":仅由它引出的章}]、gains 收获、staging 演出要求；已有的事件写 link 编号，改原版写 original 编号与 change 改法。写法见专题“大纲写法”'}}
 MOD = {'type': 'string'}
-MOODS = '轻松日常、搞笑、暧昧心动、温柔深情、温暖感动、怀旧伤感、低落难过、沉重哀痛、不安担忧、紧张对抗、振奋热血、神秘诡异、平淡'
-SCENES = '告白、约会亲密、暗恋暧昧、争吵冲突、危机险情、和好、谈心、告别分离、死亡病痛、家庭、独处心事、朋友玩闹、赛演典礼、考试学业、节日庆祝、日常闲聊、误会乌龙、揭晓真相'
+EYES = 'pictures=true 给出整个事件的分镜图与指令写法，供看着画面导演（模型能看图时才写）。'  # not for the assistant inside the editor, see tools_for
 
 
 def tool(name, title, description, properties, required=(), read_only=True, removes=False):
@@ -64,7 +62,7 @@ def tool(name, title, description, properties, required=(), read_only=True, remo
 
 
 TOOLS = [
-    tool('read_guide', '查阅资料', '资料库：剧情写法与数值惯例、演出、效果、画风规格、原版事件的改法、各类配置的规则。不写 topic 列出专题。', {'topic': {'type': 'string'}}),
+    tool('read_guide', '查阅资料', '资料库：剧情写法、演出、数值、画风、原版事件的改法、各类配置的规则。不写 topic 列出专题。', {'topic': {'type': 'string'}}),
     tool('list_mods', '模组列表', '全部模组的编号、名称与是否只读。', {}),
     tool('mod_overview', '模组全貌', '各类内容数量、按剧情线排列的事件（时机、人物、时间、前置、状态、备注）、自建人物、待处理的问题。', {'mod': MOD}, ['mod']),
     tool('find', '搜索', '搜索事件名、台词、选项、显示名称和各类配置的文字，包括没有接入剧情的台词。person 或 event_type 可只列某人或某类事件。', {'mod': MOD, 'text': {'type': 'string'}, 'where': {'type': 'string', 'enum': ['mod', 'original', 'all']}, 'kind': {'type': 'string', 'description': '限定配置表，如 ItemCfg；TalkCfg 逐句列出台词，配 person 列出某人说的话'}, 'person': ANY, 'event_type': {'type': 'string', 'description': '触发时机名称，如 打招呼时'}, 'limit': {'type': 'integer'}, 'offset': {'type': 'integer'}}, ['mod']),
@@ -78,9 +76,9 @@ TOOLS = [
     tool('usages', '引用位置', '一条内容在哪些地方被引用。', {'mod': MOD, 'table': {'type': 'string'}, 'id': ANY}, ['mod', 'table', 'id']),
     tool('list_switches', '条件开关', '开关及其开启、判断的位置。', {'mod': MOD, 'query': {'type': 'string'}}, ['mod']),
     tool('list_external_dialogues', '事件外对话', '不属于事件的对话及其播放位置。', {'mod': MOD}, ['mod']),
-    tool('play_event', '试播事件', '按游戏规则从头播放：每句时谁在场上、表情与服装、背景、音乐、屏幕效果，以及发现的问题。choices 依次写选项的文字或从 0 起的序号，判定不通过写“失败”；取决于存档的条件按成立播放，另一种情况写 assumedNote 中的文字。', {'mod': MOD, 'event': ANY, 'choices': {'type': 'array', 'items': ANY}, 'gender': {'type': 'string', 'enum': ['男', '女']}}, ['mod', 'event']),
+    tool('play_event', '试播事件', '按游戏规则从头播放：每句时谁在哪里、面向哪边、表情与服装、背景、音乐、屏幕效果，以及问题与疑点。' + EYES + 'choices 依次写选项的文字或从 0 起的序号，判定不通过写“失败”。', {'mod': MOD, 'event': ANY, 'choices': {'type': 'array', 'items': ANY}, 'gender': {'type': 'string', 'enum': ['男', '女']}, 'pictures': {'type': 'boolean'}}, ['mod', 'event']),
     tool('review_event', '对照原版的习惯', '写完后核对：篇幅、背景、表情、登场、动作、数值、选项、触发条件与时间是否合乎原版，写明可照做的修改。', {'mod': MOD, 'event': ANY, 'storyline': {'type': 'string', 'description': '核对整条剧情线，并合计好感'}}, ['mod']),
-    tool('check_mod', '检查模组', '检查全模组：不会触发的事件、断开与接不上的对话、站位、无效或矛盾的条件、失效的引用与素材、收不到的短信、买不到的商品等，hints 为疑似写错之处。每处附修复方法 fix，可照此调用。写 event 只看一个事件。', {'mod': MOD, 'event': ANY, 'offset': {'type': 'integer'}}, ['mod']),
+    tool('check_mod', '检查模组', '检查全模组：不会触发的事件、断开的对话、站位、无效或矛盾的条件、失效的引用与素材、收不到的短信、买不到的商品等，每处附修复方法 fix；hints 为疑似写错之处。写 event 只看一个事件。', {'mod': MOD, 'event': ANY, 'offset': {'type': 'integer'}}, ['mod']),
 
     tool('get_outline', '读取大纲', '随模组保存的剧情大纲：各章的触发条件、剧情、选项走向，哪些章已写成事件，differs 为与大纲不同之处。不写 outline 时列出全部大纲。', {'mod': MOD, 'outline': {**ANY, 'description': '编号或标题'}}, ['mod']),
     tool('save_outline', '保存大纲', '新建或修改剧情大纲，作者可在大纲页修改。修改时写 outline，events 只写要改或新增的章（按 key 对应）；remove 移除章，order 调整顺序。从零写一条剧情线时先保存大纲，作者同意后再编写；已明确同意时写 confirmed=true。', {'mod': MOD, 'outline': {**ANY, 'description': '修改已有大纲时写编号或标题'}, **OUTLINE, 'remove': {'type': 'array', 'items': {'type': 'string'}}, 'order': {'type': 'array', 'items': {'type': 'string'}}, 'from_events': {'description': 'true 或 key 数组：按写成的事件更新这些章的设置、选项与先后，补上多出的事件，并列出台词供核对 plot'}, 'confirmed': {'type': 'boolean'}}, ['mod'], False),
@@ -91,18 +89,18 @@ TOOLS = [
     tool('add_lines', '添加或移动对话', '在事件末尾、某句之后（after）或之前（before）添加对话。写 move 时不写 lines，把已有的句子（编号数组，或 {"from","to"} 一段）连同演出、选项与效果移到那里或另一事件，等它们的条件随之更新。', {'mod': MOD, 'event': ANY, 'after': {'type': 'integer'}, 'before': {'type': 'integer'}, 'script': SAME_SCRIPT, 'lines': SAME_LINES, 'move': {}}, ['mod'], False),
     tool('edit_line', '修改对话', '修改一句，写法与 lines 相同，只写要改的部分，写“无”取消。expect 写这句现在的文字，可避免改错。next 改接到哪句（可写 结束，男女不同写 {"男":编号,"女":编号}）；check 在这句说完后判断，成立到 next，否则到 next_if_failed；只让这句在条件成立时出现写 condition；gender 只改该性别主角看到的这句。time_limit 可写 {"seconds":8,"choose":到时自动选的选项}。talk_id 写选项编号可改选项文字。', {'mod': MOD, 'talk_id': {'type': 'integer'}, 'expect': {'type': 'string'}, 'text': {'type': 'string'}, 'speaker': {}, 'displayName': {'type': 'string'}, 'enter': {'type': 'string'}, 'expression': ANY, 'cast': MAP, 'expressions': MAP, 'outfit': MAP, 'exit': {}, 'actions': {}, 'highlights': {}, 'background': ANY, 'cg': ANY, 'screen': {}, 'music': ANY, 'sound': {}, 'paper': {}, 'effect': {}, 'condition': {}, 'gender': {'type': 'string'}, 'time_limit': {}, 'max_options': {'type': 'integer'}, 'next': {}, 'check': {}, 'next_if_failed': {}}, ['mod', 'talk_id'], False),
     tool('set_options', '设置选项', '设置一句之后的选项，写法与 lines 中的 options 相同。已有的选项写 id 与要改的内容，没有列出的保持不变，删去写 "remove":true，调整先后时全部列出。rejoin_to 为所列分支说完后接到的一句，写 talk_id 自己为回来再选，默认是现在汇合的一句。', {'mod': MOD, 'talk_id': {'type': 'integer'}, 'options': {'type': 'array', 'items': {'type': 'object'}}, 'rejoin_to': {'type': 'integer'}}, ['mod', 'talk_id', 'options'], False),
-    tool('suggest_staging', '按原版习惯编排演出', '台词写好后编排演出：谁在场、站位、此人真正有的表情、动作与退场，补上开场背景。已有的演出不变。情绪由助手逐句判断，写进 feelings。event 可为数组。', {'mod': MOD, 'event': {'type': [*ANY['type'], 'array']}, 'draft': {**MAP, 'description': '尚未写入的事件，同 create_events 的一项，句中可加 feeling'}, 'feelings': {**MAP, 'description': '{"句编号":"情绪"或{"人物":"情绪"}}：' + '、'.join(craft.FEELINGS)}, 'apply': {'type': 'boolean', 'description': '直接写入'}, 'replace': {'type': 'boolean', 'description': '替换这些句子已有的表情'}}, ['mod'], False),
-    tool('score_event', '按原版规律配乐', '写完一个事件后配乐：把全事件按气氛分段，工具依原版规律决定是否配乐、起点与曲目并写入。已有的音乐不变。', {'mod': MOD, 'event': ANY, 'beats': {'type': 'array', 'items': MAP, 'description': '按阅读顺序分段，各分支分别写：[{"from":首句编号或文字,"mood":,"scene":,"strength":1–5,"music":可指定曲目}]，mood、scene 各写一至两个。mood：' + MOODS + '。scene：' + SCENES + '。strength：4 激烈，5 死亡、决裂、定情'}, 'replace': {'type': 'boolean', 'description': '作者要求重配'}, 'always': {'type': 'boolean', 'description': '作者要求必须配乐'}}, ['mod', 'event', 'beats'], False),
+    tool('suggest_staging', '编排演出', '按原版习惯编排登场、站位、此人真正有的表情、动作与退场，补上开场背景，已有的演出不变。情绪由助手逐句判断，写进 feelings。event 可为数组。逐句导演、改动已有的演出写 orders，直接写入并返回改后的样子。', {'mod': MOD, 'event': {'type': [*ANY['type'], 'array']}, 'draft': {**MAP, 'description': '尚未写入的事件，同 create_events 的一项，句中可加 feeling'}, 'feelings': {**MAP, 'description': '{"句编号":"情绪"或{"人物":"情绪"}}：' + '、'.join(craft.FEELINGS)}, 'apply': {'type': 'boolean', 'description': '直接写入'}, 'replace': {'type': 'boolean', 'description': '替换这些句子已有的表情'}, 'orders': {'type': 'array', 'items': {'type': 'string'}, 'description': '["[16] 主角 站到 麦彦华 右侧"]：play_event 给出的句号或对话编号、人物、指令，写法见专题“演出”'}}, ['mod'], False),
+    tool('score_event', '按原版规律配乐', '写完一个事件后配乐：把全事件按气氛分段，工具依原版规律决定是否配乐、起点与曲目并写入。已有的音乐不变。', {'mod': MOD, 'event': ANY, 'beats': {'type': 'array', 'items': MAP, 'description': '按阅读顺序分段，各分支分别写：[{"from":首句编号或文字,"mood":,"scene":,"strength":1–5,"music":可指定曲目}]，mood、scene 各写一至两个，即剧本【气氛】的情绪与场面，见专题“剧本格式”。strength：4 激烈，5 死亡、决裂、定情'}, 'replace': {'type': 'boolean', 'description': '作者要求重配'}, 'always': {'type': 'boolean', 'description': '作者要求必须配乐'}}, ['mod', 'event', 'beats'], False),
     tool('set_music', '设置背景音乐', '从 line_ids 的句子起播放，直到下一首开始或剧情结束，各分支换曲时写上每支的起点；列出连续的一段时只在这段播放。不写 music 为取消。music 写“恢复平时音乐”、line_ids 写结尾句时，剧情结束即换回平时音乐。已有的音乐仅在作者要求或刚由你设置时以 replace=true 改动。', {'mod': MOD, 'line_ids': {'type': 'array', 'items': {'type': 'integer'}}, 'music': ANY, 'loop': {'type': 'boolean'}, 'volume': {'type': 'number'}, 'replace': {'type': 'boolean'}}, ['mod', 'line_ids'], False),
     tool('update_event', '修改事件设置', '修改事件，写法与 create_events 相同，只写要改的部分。after、not_after、after_option、after_line 替换原有的同类前置，“无”为清除；time 只替换时间，非寒暑假保留；favor 只改好感要求；condition 替换全部条件，增减几条用 add_condition、remove_condition。merge 把另一个事件的对话原样接在本事件末尾，两个合为一个。', {'mod': MOD, 'event': ANY, 'title': {'type': 'string'}, 'when': {'type': 'string'}, 'who': {}, 'place': {}, 'time': {}, 'after': {}, 'not_after': {}, 'after_option': {}, 'after_line': {}, 'exclude': {}, 'then': {}, 'favor': {}, 'gender': {'type': 'string'}, 'condition': ROWS, 'add_condition': ROWS, 'remove_condition': ROWS, 'chance': {'type': 'number'}, 'times': {}, 'action': {}, 'item': {}, 'state_id': {}, 'target': {}, 'merge': {}, 'storyline': {'type': 'string'}, 'state': {'type': 'string'}, 'note': {'type': 'string'}}, ['mod', 'event'], False),
     tool('adopt_original', '修改原版事件', '把原版事件放进模组以便修改，原有的引用不受影响。off=true 使它不再出现；已重写成自己的事件时写 instead，等它的原版剧情改等该事件。', {'mod': MOD, 'event_id': ANY, 'off': {'type': 'boolean'}, 'instead': {}}, ['mod', 'event_id'], False),
     tool('order_events', '排列触发顺序', '让事件按给出的先后依次触发：每个的前置改为上一个，彼此间原有的前置去掉，剧情线中的排列随之调整。fit=true 时年级与好感要求也一起理顺，写明日期的事件不动；也可单独写 {"event","time","favor"}。', {'mod': MOD, 'events': {'type': 'array', 'items': {}}, 'fit': {'type': 'boolean'}}, ['mod', 'events'], False),
     tool('batch_edit', '批量修改', '一次改遍全模组。replace {原词: 新词} 替换所有能看到的文字，keep 写不应改动的说法；swap 换人、换地点、换背景、合并重复的人物：{"person":{原来的: 换成的}}，另有 place、background、music、item、cg、action、state；amounts 调整剧情给的数值：{"好感":{"max":5},"心情":"-50%"}，只改加的；shift_years 把剧情线的时间、相关短信与台词中的年份移动几年。范围写 storyline、events、records {表: [编号]}，since 为某事件之后。先返回改动供核对，加 apply=true 才写入。', {'mod': MOD, 'replace': MAP, 'swap': MAP, 'amounts': MAP, 'shift_years': {'type': 'integer'}, 'keep': {'type': 'array', 'items': {'type': 'string'}}, 'storyline': {'type': 'string'}, 'events': {'type': 'array', 'items': ANY}, 'records': MAP, 'since': ANY, 'texts': {'type': 'boolean'}, 'apply': {'type': 'boolean'}}, ['mod'], False),
     tool('organize_events', '整理剧情线', '新建、调整、改名、删除剧情线，标记事件的状态与备注。events 中的事件会加入该剧情线；only=true 只保留这些事件；remove=true 删除剧情线，事件保留。', {'mod': MOD, 'storylines': {'type': 'array', 'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'events': {'type': 'array', 'items': ANY}, 'only': {'type': 'boolean'}, 'note': {'type': 'string'}, 'add_note': {'type': 'string'}, 'rename': {'type': 'string'}, 'color': {'type': 'string'}, 'remove': {'type': 'boolean'}}, 'required': ['name']}}, 'events': {'type': 'object', 'description': '{事件: {"state": "已完成", "note": 替换备注, "add_note": 补写}}'}, 'order': {'type': 'array', 'items': {'type': 'string'}}}, ['mod'], False),
-    tool('save_records', '保存配置', '一次新建或修改多张表的记录：物品、商店、目标、行动、新闻、结局、小游戏等，字段见 describe_table。新建时键写 "new:代号"，编号自动分配，其他记录可用代号或名称引用。修改时键写编号或名称，只写要改的字段，数值可写 "+20%"；一次改多条写 {"*": {"where": {"type": [1, 2]}, "price": "+20%"}}。', {'mod': MOD, 'set': {'type': 'object', 'description': '{"ItemCfg": {"new:伞": {"name": "透明雨伞"}}}'}}, ['mod', 'set'], False),
-    tool('save_person', '设置人物', '新建或修改人物，只写要改的部分，特质与小游戏写“无”取消。', {'mod': MOD, 'person': {**ANY, 'description': '修改已有人物时写名称或编号'}, 'name': {'type': 'string'}, 'gender': {'type': 'string', 'enum': ['男', '女']}, 'social': {'type': 'string', 'enum': ['不可社交', '可社交', '仅男主角', '仅女主角']}, 'introduction': {'type': 'string'}, 'nickname': {'type': 'string', 'description': '平时的称呼'}, 'love_nickname': {'type': 'string', 'description': '恋爱后的称呼'}, 'birthday': {'type': ['array', 'string'], 'description': '[1995,6,21]'}, 'telephone': {'type': 'string'}, 'grow_like': {**ANY, 'description': '成长数值参照的原版人物'}, 'start': {'type': 'array', 'items': {'type': 'number'}, 'description': '初始智力、情商、体魄'}, 'personality': {'type': ['object', 'array'], 'description': '{"外向":10,"理性":8}，可写外向或内向、开放或务实、感性或理性、随性或上进'}, 'gifts': {'type': 'object', 'description': '{"学习用品":"最爱","零食":"不喜欢"}'}, 'speciality': {**ANY, 'description': '挚友时生效的特质'}, 'trait': {**ANY, 'description': '至交时获得的特质'}, 'focus': {**ANY, 'description': '欣赏的属性'}, 'minigame': {**ANY, 'description': '共同游玩的小游戏'}, 'space': {'type': 'object', 'description': '{"nickname","signature","hometown","school","job","bgm"}'}, 'outfits': {'type': ['object', 'array'], 'description': '{"1":"校服","2":"礼服"}：0 平时穿，1 在学校自动换上，2 起仅在剧情中更换'}, 'portraits': {'type': 'array', 'items': {'type': 'object'}, 'description': '[{"file","expression","outfit","stage":"小学|中学"}]'}}, ['mod'], False),
-    tool('save_messages', '编写短信', '一段手机短信。messages 依次为对方的短信（文字或 {"text","effect"}）与主角的回复 {"replies":[{"text","option":按钮文字,"effect","then":[…]}]}（最多三个）。已有的一段写 root：添加内容用 add，只改条件时只写 condition；写 messages 为整段重写，未提到的按钮与效果保留。', {'mod': MOD, 'sender': ANY, 'messages': {'type': 'array', 'items': {}}, 'condition': COND, 'root': {**ANY, 'description': '已有短信首条的编号'}, 'add': {'type': 'array', 'items': {'type': 'object'}, 'description': '[{"after":某条短信的文字或编号,"messages":[…]}]'}}, ['mod'], False),
-    tool('save_post', '编写企鹅动态', '企鹅空间动态，写 title 则为日志。comments：[{"by","text","after":秒,"effect","replies":[…]}]，by 为主角的由玩家选择。已有动态写 post，只写要改的部分：add_comments 添加评论，另写 "to":某条评论 时为回复；comments 为全部重写。', {'mod': MOD, 'by': ANY, 'text': {'type': 'string'}, 'title': {'type': 'string'}, 'pictures': {'type': 'array', 'items': {'type': 'string'}}, 'likes': {'type': 'array', 'items': ANY}, 'comments': {'type': 'array', 'items': {'type': 'object'}}, 'add_comments': {'type': 'array', 'items': {'type': 'object'}}, 'condition': COND, 'post': ANY, 'views': {'type': 'integer'}}, ['mod'], False),
+    tool('save_records', '保存配置', '一次新建或修改多张表的记录：物品、商店、目标、行动、新闻、结局、小游戏等，字段见 describe_table。新建时键写 "new:代号"，编号自动分配，其他记录可用代号或名称引用。修改时键写编号或名称，只写要改的字段，数值可写 "+20%"；键写 "*" 一次改多条，见专题“其他内容”。', {'mod': MOD, 'set': {'type': 'object', 'description': '{"ItemCfg": {"new:伞": {"name": "透明雨伞"}}}'}}, ['mod', 'set'], False),
+    tool('save_person', '设置人物', '新建或修改人物，只写要改的部分，特质与小游戏写“无”取消。', {'mod': MOD, 'person': {**ANY, 'description': '修改已有人物时写名称或编号'}, 'name': {'type': 'string'}, 'gender': {'type': 'string', 'enum': ['男', '女']}, 'social': {'type': 'string', 'enum': ['不可社交', '可社交', '仅男主角', '仅女主角']}, 'introduction': {'type': 'string'}, 'nickname': {'type': 'string', 'description': '平时的称呼'}, 'love_nickname': {'type': 'string'}, 'birthday': {'type': ['array', 'string'], 'description': '[1995,6,21]'}, 'telephone': {'type': 'string'}, 'grow_like': {**ANY, 'description': '成长数值参照的原版人物'}, 'start': {'type': 'array', 'items': {'type': 'number'}, 'description': '初始智力、情商、体魄'}, 'personality': {'type': ['object', 'array'], 'description': '{"外向":10,"理性":8}'}, 'gifts': {'type': 'object', 'description': '{"学习用品":"最爱","零食":"不喜欢"}'}, 'speciality': {**ANY, 'description': '挚友时生效的特质'}, 'trait': {**ANY, 'description': '至交时获得的特质'}, 'focus': {**ANY, 'description': '欣赏的属性'}, 'minigame': {**ANY, 'description': '共同游玩的小游戏'}, 'space': {'type': 'object', 'description': '{"nickname","signature","hometown","school","job","bgm"}'}, 'outfits': {'type': ['object', 'array'], 'description': '{"0":"便服","1":"校服","2":"剧情中穿的礼服"}'}, 'portraits': {'type': 'array', 'items': {'type': 'object'}, 'description': '[{"file","expression","outfit","stage":"小学|中学"}]'}}, ['mod'], False),
+    tool('save_messages', '编写短信', '一段手机短信。messages 依次为对方的短信（文字或 {"text","effect"}）与主角的回复 {"replies":[{"text","option":按钮文字,"effect","then":[…]}]}（最多三个）。已有的一段写 root：添加内容用 add，只改条件时只写 condition；写 messages 为整段重写，未提到的按钮与效果保留。', {'mod': MOD, 'sender': ANY, 'messages': {'type': 'array', 'items': {}}, 'condition': ROWS, 'root': {**ANY, 'description': '已有短信首条的编号'}, 'add': {'type': 'array', 'items': {'type': 'object'}, 'description': '[{"after":某条短信的文字或编号,"messages":[…]}]'}}, ['mod'], False),
+    tool('save_post', '编写企鹅动态', '企鹅空间动态，写 title 则为日志。comments：[{"by","text","after":秒,"effect","replies":[…]}]，by 为主角的由玩家选择。已有动态写 post，只写要改的部分：add_comments 添加评论，另写 "to":某条评论 时为回复；comments 为全部重写。', {'mod': MOD, 'by': ANY, 'text': {'type': 'string'}, 'title': {'type': 'string'}, 'pictures': {'type': 'array', 'items': {'type': 'string'}}, 'likes': {'type': 'array', 'items': ANY}, 'comments': {'type': 'array', 'items': {'type': 'object'}}, 'add_comments': {'type': 'array', 'items': {'type': 'object'}}, 'condition': ROWS, 'post': ANY, 'views': {'type': 'integer'}}, ['mod'], False),
     tool('create_external_dialogue', '编写事件外对话', '不属于事件的对话，写完即绑定播放位置。uses：送礼 {"kind":"gift","npc","item","giftMode":0 收下|1 退回}，闲聊 {"kind":"interact","npc","text":进度文字,"map":地点,"cond":条件}，其余种类见 list_assets(kind="dialogue_uses")。', {'mod': MOD, 'name': {'type': 'string'}, 'script': SAME_SCRIPT, 'lines': SAME_LINES, 'uses': {'type': 'array', 'items': {'type': 'object'}}}, ['mod', 'name'], False),
     tool('create_switch', '新建条件开关', '记录剧情走向的开关。写 switch 时为已有开关改名。', {'mod': MOD, 'name': {'type': 'string'}, 'switch': ANY, 'note': {'type': 'string'}}, ['mod', 'name'], False),
     tool('import_assets', '导入素材', '把本机的图片、声音放进模组并填到对应位置。as：icon 为物品图标，自动去底描边，封面等整张图用 picture；portrait 仅用于作者自备的成品立绘，自动去底，配 person、expression、outfit、stage。into 填到某个字段，如 {"table":"ItemCfg","id":123,"field":"icon"}。', {'mod': MOD, 'items': {'type': 'array', 'items': {'type': 'object', 'required': ['file', 'as'], 'properties': {'file': {'type': 'string', 'description': '本机完整路径'}, 'as': {'type': 'string', 'enum': ['background', 'cg', 'icon', 'action_icon', 'avatar', 'picture', 'music', 'sound', 'ambient', 'portrait', 'video']}, 'name': {'type': 'string'}, 'person': ANY, 'expression': ANY, 'outfit': ANY, 'stage': {'type': 'string', 'enum': ['小学', '中学']}, 'gender': {'type': 'string', 'enum': ['男', '女']}, 'cut_out': {'type': 'boolean'}, 'into': {'type': 'object'}}}}}, ['mod', 'items'], False),
@@ -232,10 +230,24 @@ class Handler:
         if name == 'get_event' and '剧情规则' not in self.told:
             found = {**found, 'guide': f'写剧情前读 read_guide(topic="{assistant_rules.READY}")；这类演出的写法见专题“演出”。'}
         if name == 'review_event':
-            found = {**found, **(self.script(a) if a.get('event') not in (None, '') else {})}
-            more = '' if found.get('problems') else self.ahead(a['mod'], [e['id'] for e in found['events']])
+            found, events = {**found, **(self.script(a) if a.get('event') not in (None, '') else {})}, [e['id'] for e in found['events']]
+            more = self.draft(a['mod'], events) + ('' if found.get('problems') else self.ahead(a['mod'], events))
             return {**found, 'next': more} if more else found
-        return {**found, 'next': (found.get('next') or NEXT) + self.ahead(a['mod'], [e['id'] for e in found['events']])} if name == 'create_events' and found.get('events') else found
+        if name == 'create_events' and found.get('events'):
+            self.held.setdefault('drafts', []).extend(made['id'] for made, e in zip(found['events'], a['events']) if len(made.get('lineIds') or ()) >= 12 and e.get('state') != '草稿' and e.get('staging') != 'manual')
+            return {**found, 'next': (found.get('next') or NEXT) + self.ahead(a['mod'], [e['id'] for e in found['events']])}
+        if name == 'suggest_staging' and a.get('orders') and (more := self.ahead(a['mod'], [self.get_studio()._event_id(self.get_studio()._load(a['mod'])[1], a['event'])])):
+            found['_content'][0]['text'] += '\n' + more
+        return found
+
+    def draft(self, mod, events):
+        """In one sentence, which of these events this conversation has written and nobody has looked at yet: their staging goes by single words."""
+        left = [e for e in self.held.get('drafts', ()) if e in events]
+        if not left:
+            return ''
+        s = self.get_studio()
+        project, doc = s._load(mod)
+        return f'“{(doc["events"].get(str(left[0])) or {}).get("title")}”{f"等 {len(left)} 个事件" if len(left) > 1 else ""}的演出还是初稿，文字定稿后{"逐个" if len(left) > 1 else ""}看着画面导演：play_event {json.dumps({"mod": project.get("name") or mod, "event": left[0], "pictures": True}, ensure_ascii=False)}（模型不能看图时不写 pictures）。'
 
     def ahead(self, mod, events):
         """In one sentence, where the outline these events were written from goes on: a program outside writes its chapters one after the other."""
@@ -332,14 +344,44 @@ class Handler:
             'describe_table': lambda: s.describe_table(mod, **rest), 'read_table': lambda: s.table(mod, rest['name'], rest.get('ids'), rest.get('query'), not rest.get('include_original'), rest.get('limit', 50)),
             'usages': lambda: s.usages(mod, rest['table'], rest['id']), 'list_switches': lambda: s.switches(mod, **rest), 'list_external_dialogues': lambda: s.external_dialogues(mod),
             'get_outline': lambda: studio_outline.get(s, mod, **rest, ahead=self.told is not None), 'save_outline': lambda: studio_outline.save(s, mod, {k: v for k, v in rest.items() if k not in ('outline', 'confirmed')}, rest.get('outline'), rest.get('confirmed') is True, self.told),
-            'suggest_staging': lambda: studio_craft.suggest(s, mod, **rest, keep=self.taken_off()), 'review_event': lambda: studio_craft.review(s, mod, **rest),
-            'play_event': lambda: s.play(mod, rest['event'], rest.get('choices'), rest.get('gender')), 'check_mod': lambda: s.check(mod, **rest),
+            'suggest_staging': lambda: self.staged(mod, rest), 'review_event': lambda: studio_craft.review(s, mod, **rest),
+            'play_event': lambda: self.played(mod, **rest), 'check_mod': lambda: s.check(mod, **rest),
             'create_events': lambda: self.finished(name, a), 'add_lines': lambda: self.finished(name, a), 'edit_line': lambda: self.taken_off(rest, s.edit_line(mod, **rest)), 'set_options': lambda: s.set_options(mod, **rest),
             'score_event': lambda: s.score_event(mod, rest.pop('event'), rest.pop('beats'), **rest), 'set_music': lambda: s.set_music(mod, **rest), 'order_events': lambda: s.order_events(mod, **rest), 'update_event': lambda: s.update_event(mod, rest.pop('event'), **rest), 'adopt_original': lambda: s.adopt(mod, **rest), 'organize_events': lambda: s.organize(mod, **rest), 'batch_edit': lambda: s.batch_edit(mod, **rest),
             'save_records': lambda: s.save_records(mod, rest['set']), 'delete_records': lambda: s.delete_records(mod, **rest), 'save_person': lambda: s.save_person(mod, **rest), 'save_messages': lambda: s.save_messages(mod, **rest),
             'save_post': lambda: s.save_post(mod, **rest), 'create_external_dialogue': lambda: s.create_external_dialogue(mod, **rest), 'create_switch': lambda: s.new_switch(mod, **rest), 'import_assets': lambda: s.import_assets(mod, **rest),
             'create_mod': lambda: s.create_mod(**rest), 'backup_mod': lambda: s.backup(mod), 'delete_lines': lambda: s.delete_lines(mod, **rest), 'delete_event': lambda: s.delete_event(mod, **rest), 'json_file': lambda: s.json_file(mod, **rest),
         }[name]()
+
+    def played(self, mod, event, choices=None, gender=None, pictures=False):
+        """play_event: one way through an event in words, or all of it as a storyboard for whoever can see and is to direct."""
+        import studio_stage
+        s = self.get_studio()
+        if pictures is not True:
+            return studio_stage.rehearsal(s, mod, event, choices, gender)
+        self.held['sees'] = True
+        self.looked(mod, event)
+        self.handed(['演出 要点'])
+        return shown(studio_stage.storyboard(s, mod, event, lambda: self.told is None or '演出' not in self.told and bool(self.fresh(['导演']))))  # the whole topic holds the rules as well
+
+    def staged(self, mod, a):
+        """suggest_staging: by the habits of the original, or by the orders of whoever has seen the storyboard. Pictures go only to a model that has asked for some before: others may not be able to take them."""
+        import studio_craft
+        if a.get('orders') in (None, [], ''):
+            return studio_craft.suggest(self.get_studio(), mod, **{k: v for k, v in a.items() if k != 'orders'}, keep=self.taken_off())
+        if beside := [k for k in ('draft', 'feelings', 'replace') if a.get(k)]:
+            import studio_agent
+            raise studio_agent.AgentError(f'没有写入。orders 单独提交，不与 {"、".join(beside)} 写在一起。')
+        done = studio_craft.directed(self.get_studio(), mod, a.get('event'), a['orders'], a.get('apply'), bool(self.held.get('sees')))
+        self.looked(mod, a['event'])
+        return shown(done)
+
+    def looked(self, mod, event):
+        """Somebody has gone over the staging of this event, or is about to."""
+        if self.held.get('drafts'):
+            s = self.get_studio()
+            event = s._event_id(s._load(mod)[1], event)
+            self.held['drafts'] = [e for e in self.held['drafts'] if e != event]
 
     def taken_off(self, given=None, done=None):
         """{line: what this conversation has taken off it with edit_line}, so that the next suggest_staging does not put it back."""
@@ -455,6 +497,12 @@ def retried(held, changes, more):
         raise ValueError('替换后内容不完整，没有重新提交。retry 只替换文字片段，改动结构时请提交完整内容。') from None
 
 
+def shown(found):
+    """An answer of words and sheets as MCP carries it. The pictures are only ever in memory here."""
+    import base64
+    return {'_content': [{'type': 'text', 'text': found['text']}, *({'type': 'image', 'data': base64.b64encode(page).decode(), 'mimeType': 'image/jpeg'} for page in found['pages'])]}
+
+
 def persistent(run):
     """The window saved at the very same moment and nothing was written: the whole step is read and done again."""
     def go():
@@ -527,7 +575,7 @@ class LiveHandler(Handler):
             a = {**a, 'mod': project if a.get('mod') in (None, '', self.session.data['projectName']) else a['mod']}
         extra = assistant_tools.find(name)
         spec = next((t for t in self.tools() if t['name'] == name), None)
-        writes = spec and not spec['annotations']['readOnlyHint'] and not (name == 'json_file' and all(a.get(k) in (None, False) for k in ('text', 'set', 'repair', 'replace')) or name in ('batch_edit', 'suggest_staging') and a.get('apply') is not True)
+        writes = spec and not spec['annotations']['readOnlyHint'] and not (name == 'json_file' and all(a.get(k) in (None, False) for k in ('text', 'set', 'repair', 'replace')) or name in ('batch_edit', 'suggest_staging') and a.get('apply') is not True and not (a.get('orders') and a.get('apply') is not False))
         if writes and project and a.get('mod', project) != project:
             import studio_agent
             other = self.get_studio()._project(a['mod'])
@@ -605,6 +653,8 @@ def tools_for(assistant, session):
         if t['name'] == 'save_outline':  # in the editor an outline is shown to the author before it counts: propose
             continue
         properties = t['inputSchema']['properties']
+        if t['name'] == 'play_event':  # what an assistant in here is shown stays in the files of the tool that runs it: there the director looks, in a conversation nobody keeps
+            t, properties = {**t, 'description': t['description'].replace(EYES, '')}, {k: v for k, v in properties.items() if k != 'pictures'}
         required = [r for r in t['inputSchema'].get('required', []) if r != 'mod']
         out.append({**t, 'inputSchema': {**{k: v for k, v in t['inputSchema'].items() if k != 'required'}, 'properties': properties, **({'required': required} if required else {})}})
     return out + assistant_tools.tools(assistant, session)

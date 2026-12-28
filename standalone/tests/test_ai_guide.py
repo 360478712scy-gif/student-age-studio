@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ai_guide
@@ -72,6 +73,16 @@ class Handbook(unittest.TestCase):
         self.assertEqual([e['favor'] for e in new], sorted(e['favor'] for e in new), 'every chapter where people meet, each asking for more')
         self.assertEqual([e['key'] for e in new if not re.search('你以为.*过了一半.*[，。]', e['plot']) or not 90 < len(e['plot']) < 170], [], 'a wrong guess that turns, not before the middle')
         self.assertEqual([c['text'] for e in new for c in e.get('choices', ()) if not c.get('leads') or len(c['text']) > 10], [])
+
+    def test_everybody_directs_by_the_same_text(self):
+        import assistant_eyes
+        rules = re.sub('(?m)^# ', '### ', assistant_eyes.RULES[assistant_eyes.RULES.index('# 舞台'):])
+        self.assertIn(rules, self.topics['演出']['text'], 'python3 tools/build_knowledge.py')
+        offered = [w for row in re.findall('(?m)^- (.*)$', rules[rules.index('### 指令'):]) for w in re.split('[；｜，]', re.sub('（[^）]*）', '', row.replace('或写横坐标，如 ', '')))]
+        stage = SimpleNamespace(names={0: '主角', 101: '某人'}, doc={'persons': {}}, steps=[], n={}, lines=[*range(9)])
+        given, lost = assistant_eyes.orders('\n'.join('[1] ' + '主角 ' * (not w.startswith('画面')) + w for w in offered), stage)
+        self.assertEqual((len(given), lost), (len(offered), []), 'every order it offers is understood')
+        self.assertGreater(len(offered), 25)
 
     def test_what_is_read_before_every_chapter_stays_short(self):
         import assistant_rules

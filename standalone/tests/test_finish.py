@@ -194,6 +194,27 @@ class Finish(Tools):
         studio_finish.lay(self.handler.studio, self.project.id, event)
         self.assertEqual(covered(), [])
 
+    def test_the_next_day_begins_with_a_dark_picture_and_everybody_in_their_place(self):
+        """The words say that a night has passed, and the picture went on as if nothing had. Whoever still has something to do is there again where they stood, everybody else is gone."""
+        script = """【背景：202011】
+放学以后，你和罗晓坐在教室里。
+罗晓：我下周就要转学了。
+主角：转学？！
+梁超：我先回去了。
+罗晓走到你跟前，把书包带子绕在手上。
+第二天，罗晓的座位空了一半，她正往纸箱里收书。
+罗晓：你来得真早。
+主角：睡不着。
+罗晓：帮我拿一下这本。
+主角：好。"""
+        event, ids, made = self.chapter(script)
+        self.assertEqual(self.talk(ids[5])['bg'], -1)
+        stage = studio_stage.play(self.handler.studio, self.project.id, event)['lines']
+        self.assertEqual(([*stage[4]['onStage']], {*stage[5]['onStage']}), (['罗晓', '白雨', '梁超'], {'罗晓', '白雨'}))
+        place = lambda n: {a[0]: sum(b[2] for b in self.roles(ids[n]) if b[0] == a[0] and b[1] == 3004) + craft.HOME[a[3]] for a in self.roles(ids[n]) if a[1] in craft.ENTER}
+        self.assertLessEqual(abs(place(5)[0] - place(5)[101]), 600, 'she had come up to him the day before')
+        self.assertEqual((made.get('left'), made.get('stumbles')), (None, None))
+
     def test_nobody_chooses_a_feeling_for_the_writer(self):
         calls = lambda fix, problem='', **more: studio_finish.ready({'fix': fix, 'problem': problem, **more})
         self.assertEqual(calls('先 edit_line {"talk_id": 7, "cast": {"罗晓": "左"}}，再 edit_line {"talk_id": 8, "text": "改过的话"}'), [{'talk_id': 7, 'cast': {'罗晓': '左'}}], 'never a word')

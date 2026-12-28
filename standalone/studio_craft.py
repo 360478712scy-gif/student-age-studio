@@ -171,7 +171,34 @@ def _several(author, mod, events, feelings, apply, replace, keep=None):
     return {**({'saved': True} if apply else {}), 'events': out, **notes, 'note': ('ask 中的句子原版多会改变表情，请判断情绪，写进 feelings（键为句编号）后再次调用。' if any(o.get('ask') for o in out) else '') + ('接着用 review_event 核对，再用 play_event 试播。' if apply else '写入：以相同参数加 apply=true 再调用一次。')}
 
 
-def suggest(author, mod, event=None, draft=None, feelings=None, apply=False, replace=False, storyline=None, fresh=None, only=None, keep=None, there=None, brought=None):
+def directed(author, mod, event, orders, apply=None, sees=False):
+    """The orders of somebody who has looked at a storyboard (play_event), “[16] 主角 站到 麦彦华 右侧”, carried out like those of the director in the editor: what was not done and why,
+    the lines as they are now, and for one who `sees` their pictures. They are written at once, all in one step; with apply=False they are only tried."""
+    import assistant_eyes
+    if event in NOTHING or isinstance(event, (list, dict)):
+        raise AgentError('orders 一次导演一个事件，event 写它的编号或名称。')
+    project, doc = author._load(mod)
+    ident = author._event_id(doc, event)
+    if not author._own(doc, 'events', ident):
+        raise AgentError('只能编排本模组的事件。要修改原版事件先用 adopt_original 放进模组。')
+    if not author._chain(doc, ident):
+        raise AgentError('这个事件还没有对话。')
+    made = assistant_eyes.staged(author, project['id'], ident, orders, sees)
+    if not made['done']:
+        raise AgentError('没有写入。' + ('以下指令都没有执行：\n' + '\n'.join(f'{text}：{why}' for text, why in made['refused'][:20]) if made['refused'] else '画面已经是这样。') + '\n每条写成“[句号] 人物 指令”，句号为 play_event 给出的数字或对话编号，全部指令见专题“演出”。')
+    saved = {}
+    if apply is not False:
+        work = author._draft(mod)
+        if any(work.doc['talks'].get(str(t)) != doc['talks'][str(t)] for t in author._chain(doc, ident)):
+            raise AgentError('模组刚被编辑器或其他程序修改，请重新读取后再试一次。', code='conflict')  # and the whole call is made again
+        for line, row in made['rows'].items():
+            work.row('talks', line).update({k: row[k] for k in assistant_eyes.STAGED if k in row})
+        saved = author._save(work, {'event': ident})
+    found = [f'写入后发现：{p}' for p in saved.get('problems', ())]
+    return {'text': '\n'.join(['演出已写入。' if saved else '仅试排，没有写入。写入时去掉 apply。', made['text'], *found]), 'pages': made['pages']}
+
+
+def suggest(author, mod, event=None, draft=None, feelings=None, apply=None, replace=False, storyline=None, fresh=None, only=None, keep=None, there=None, brought=None):
     """Entrances, faces and movements for an event that exists (by its number), for several or a whole storyline, or for one that is about to be written.
     `fresh`: the event has just been written from a script, whose entrances and exits get their manner and whose repeated faces go; `only`: the lines
     of it that are new, everything on the others stays; `there`: {line: the people the writer has planned for the scene that begins with it}; `brought`: the lines on
@@ -616,6 +643,7 @@ def review(author, mod, event=None, storyline=None):
         some, told = _held(author, pid, doc, ident, cited, events)
         looked.append(told)
         found += some + [{'where': f'“{told["title"]}”的文字', 'problem': say, 'fix': how, 'weight': 3} for say, how in (_prose(author, doc, ident) if author._own(doc, 'events', ident) else ())]
+    found += _bare(author, mod, doc, looked)
     if len(events) > 2:
         import studio_chapter
         found += [{'where': f'剧情线“{shelf.get("name")}”' if shelf else '这几个事件', 'problem': f['say'], 'fix': f['how'], 'weight': 4} for f in studio_chapter.across([(e, doc['events'][str(e)].get('title'), studio_chapter.heard(author, doc, e)[0]) for e in events])]
@@ -635,6 +663,19 @@ def review(author, mod, event=None, storyline=None):
         part.append({k: v for k, v in f.items() if k != 'weight'})
     return {**({'storyline': shelf.get('name'), **_liking(author, doc, events)} if shelf else {}), 'events': looked, 'ok': not found, **({'problems': part} if part else {}), **({'more': len(found) - len(part)} if len(found) > len(part) else {}),
             **({'note': '按重要程度排列。改好后再核对一次；作者有意如此的不必改。'} if found else {}), 'readThrough': UNSEEN}
+
+
+LIVELY = ('人物主线', '人物支线', '恋爱剧情', '恋人短剧', '行动小事件', '运动主线', '节日', '表白', '新闻')  # of 802 such events of eight lines and more in the original nine have neither a face nor a movement
+
+
+def _bare(author, mod, doc, looked):
+    """Events in which nobody moves or changes the face from beginning to end, with the one call that stages them all. Only what that call would change is spoken of."""
+    still = [t for t in looked if not t.get('facesPer100') and not t.get('movesPer100') and (t.get('lines') or 0) >= 8 and t.get('kind') in LIVELY and author._own(doc, 'events', t['id'])]
+    still = [t for t in still if any({'expression', 'expressions', 'actions'} & set(line) for line in suggest(author, mod, event=t['id']).get('lines') or ())]
+    if not still:
+        return []
+    return [{'where': '、'.join(f'“{t["title"]}”' for t in still), 'problem': '从头到尾没有一处表情与动作，人物只是站着说话。原版这几类八句以上的事件 98% 以上都编排过。', 'weight': 6,
+             'fix': mod_advice.call('suggest_staging', event=[t['id'] for t in still] if len(still) > 1 else still[0]['id'], apply=True) + '。台词不变。'}]
 
 
 def _liking(author, doc, events):
@@ -855,12 +896,14 @@ def _repair(author, doc, f, ident):
             given[k] = [_said(lambda w: _name(author, doc, w), a) for a in v if a[1] not in STAYS]
         elif k == 'runs':  # out of the picture, after what they do on this line already
             given['actions'] = [_said(lambda w: _name(author, doc, w), a) for a in [*[a for a in acts(doc['talks'].get(str(f['line']))) if a[1] not in STAYS], *v]]
+        elif k == 'anew':  # everybody is there again when the picture is back
+            given['actions'] = [_said(lambda w: _name(author, doc, w), a) for a in [*v, *[a for a in acts(doc['talks'].get(str(f['line']))) if a[1] not in STAYS]]]
         elif k == 'later':  # out of the line that comes too early, into the one that tells of it
             first, w, side = v
             return mod_advice.call('edit_line', talk_id=first, cast={_name(author, doc, w): '无'}) + '，再 ' + mod_advice.call('edit_line', talk_id=f['line'], cast={_name(author, doc, w): SIDE.get(side, '左')})
         else:
             given[k] = v
-    return mod_advice.call('edit_line', **given)
+    return mod_advice.call('edit_line', **given) + ('。地点也不同时，background 写新的地点。' if 'anew' in fix else '')
 
 
 # ── when a chapter comes, and how well the two have to know each other ── one voice for a chapter, a storyline and an outline
@@ -1362,6 +1405,10 @@ def _together(doc, events, author):
             if ra.get('npc') != rb.get('npc') or a in studio_plot.behind(doc, b) or b in studio_plot.behind(doc, a) or apart(a, b):
                 continue
             shut = any(c[:2] == [3, -1] and x in c[2:] for r, x in ((ra, b), (rb, a)) for c in craft.conditions(r))
-            if not shut and set(craft.rounds(ra)) & set(craft.rounds(rb)) and abs(liked(ra) - liked(rb)) < 5:
+            if shut or not set(craft.rounds(ra)) & set(craft.rounds(rb)):
+                continue
+            if liked(rb) and liked(rb) + 5 <= liked(ra):  # the chapters stand in the order of the storyline
+                out.append({'where': f'“{ra.get("title")}”与“{rb.get("title")}”', 'problem': f'“{rb.get("title")}”排在后面，好感却只要求 {liked(rb):g}，低于前一章的 {liked(ra):g}，也没有要求先看过它，多半会先出现。', 'fix': mod_advice.call('update_event', event=b, after=a), 'weight': 6})
+            elif abs(liked(ra) - liked(rb)) < 5:
                 out.append({'where': f'“{ra.get("title")}”与“{rb.get("title")}”', 'problem': '两章同时满足条件，游戏随机抽取，先后不定。', 'fix': '有先后时：' + mod_advice.call('update_event', event=b, after=a) + '；二选一时写 exclude。', 'weight': 2})
     return out[:6]

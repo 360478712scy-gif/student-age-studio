@@ -51,6 +51,7 @@ python3 tools/build_knowledge.py --check                # 资料库是否已重�
 | `studio_*.py`、`scoring.py` | AI 工具：读写剧情、大纲、配乐，见 [ai-tools.md](ai-tools.md) |
 | `craft.py`、`craft.json`、`studio_craft.py` | 原版的演出、表情、效果与时机规律，由 `tools/build_craft.py` 从已安装的游戏算出；编排站位与对照检查都以此为据 |
 | `studio_finish.py`、`studio_chapter.py` | 新写事件的编排、配乐与试播；一章所需的材料、篇幅与文字习惯。均不依赖助手，编辑器外的程序同样使用 |
+| `stage_picture.py`、`assistant_eyes.py` | 把事件画成分镜；看着分镜排演出的守则与指令，编辑器内的助手与外部程序共用，见 [ai-tools.md](ai-tools.md) |
 | `event_callers.py` | 没有自身触发时机的事件由哪里引出，供事件页、模组检查与 AI 工具共用 |
 | `mod_advice.py`、`mod_texts.py`、`studio_batch.py` | 检查结果的修复办法；改名、替换称呼、推迟剧情线、换曲、调整数值等成批修改 |
 | `studio_script.py` | 把剧本文字读成与 `lines` 相同的对象，见 [ai-tools.md](ai-tools.md) |
@@ -58,9 +59,11 @@ python3 tools/build_knowledge.py --check                # 资料库是否已重�
 
 助手的对话存于用户数据目录的 `Assistant/sessions/`，每个对话记有所属模组的编号与名称。`overview` 返回全部模组的对话，当前模组在前；窗口按 `home` 分成“当前模组”与“其他模组”，打开后者时先切换模组再读取对话，避免助手修改的不是眼前的模组。模组编号由路径算出，文件夹改名或移动后按名称认回（`Assistant._follow`）；模组已不存在的对话只能查看。
 
-按大纲编写的一次运行是对话中的一个 `write` 项，不另存文件。`rows` 每章一行：`state` 为 wait、write、try、read、mend、ask、put、done 或 gone；`text` 为尚未写入模组的正文，每次收到回复即保存，写入后删去；`turn` 指向模组中这一版的修改记录，`below` 为它替换掉的各版，`ahead` 为撤回后可以恢复的各版，`open` 为正在写入的一版。撤回与恢复总是针对整章（`assistant_changes.whole`、`assistant_writer.turned`），那里已是另一段内容时拒绝并说明原因；尚未写成的重写记在 `again`。修改记录先于改动写入磁盘，写入中途中断时据此整章撤出（`half`）。各状态对应的文字与按钮列在 `assistant_writer.py` 开头。运行期间产生的工具项与修改项带 `of`，值为该 `write` 项的 `id`，窗口把它们收进同一张卡片。启动时仍为 run 的运行改为 stop，正文保留，由作者继续。撤回一章不改动大纲中的 `link`，重写时沿用原编号，等待这一章的后续章不受影响。
+按大纲编写的一次运行是对话中的一个 `write` 项，不另存文件。`rows` 每章一行：`state` 为 wait、write、try、read、mend、ask、put、look、done 或 gone；`text` 为尚未写入模组的正文，每次收到回复即保存，写入后删去；`turn` 指向模组中这一版的修改记录，`below` 为它替换掉的各版，`ahead` 为撤回后可以恢复的各版，`open` 为正在写入的一版。撤回与恢复总是针对整章（`assistant_changes.whole`、`assistant_writer.turned`），那里已是另一段内容时拒绝并说明原因；尚未写成的重写记在 `again`。核对画面（`look`）在该章已写成并记入磁盘之后进行，改动写进同一条记录，结果记在该行的 `look`。修改记录先于改动写入磁盘，写入中途中断时据此整章撤出（`half`）。各状态对应的文字与按钮列在 `assistant_writer.py` 开头。运行期间产生的工具项与修改项带 `of`，值为该 `write` 项的 `id`，窗口把它们收进同一张卡片。启动时仍为 run 的运行改为 stop，正文保留，由作者继续。撤回一章不改动大纲中的 `link`，重写时沿用原编号，等待这一章的后续章不受影响。
 
-台上人物的推演有三处。预览（`scene.js` 的 `apply`）照游戏代码逐步执行；`craft.Stage` 供编排与检查使用，两者在原版全部对话上逐句一致，改动一处须同步另一处。`studio_stage.Scene` 供写入时判断是否缺少登场：没有登场而直接说话或动作的人，`side` 为空，`lands` 是游戏实际显示的位置。
+看画面与通读所用的对话不作保留，图片不写入磁盘（`assistant_reader.Talk`）：Claude Code 不保存会话，Codex 使用临时会话，Antigravity 的记录由 `assistant_links.forget` 在结束时按编号清除，中途退出留下的在下次启动时由 `leftovers` 清除。对话记录中只留一行文字。
+
+台上人物的推演有三处。预览（`scene.js` 的 `apply`）照游戏代码逐步执行；`craft.Stage` 供编排与检查使用，两者在原版全部对话上逐句一致，改动一处须同步另一处。分镜所用的 `stage_picture.Stage` 继承 `craft.Stage`，补上大小、服装、前后次序与动作的时间，时间与曲线取自 `scene.js` 与 `scene-motion.js`。`studio_stage.Scene` 供写入时判断是否缺少登场：没有登场而直接说话或动作的人，`side` 为空，`lands` 是游戏实际显示的位置。
 
 只随模组保存、不进入游戏的内容放在 `StudentAgeStudio/`：`event-folders.json` 剧情线、`event-notes.json` 状态与备注、`outlines.json` 大纲（`link` 为写成的事件，`marks` 为作者标记的写到哪一段、哪一句，两项均不交给助手；`helped` 表示助手参与过，此时才在标题栏显示“确认大纲”）、`audio-cues.json` 音乐范围、`editor-state.json` 顺序与前提。发布时不上传前三项。
 
@@ -74,7 +77,7 @@ python3 tools/build_knowledge.py --check                # 资料库是否已重�
    - 游戏内：所有规则出自反编译代码与原版数据，没有在运行中的游戏里逐项验证。
 2. **AI 工具**：Codex 全流程与 Antigravity 短对话已实测。Claude Code 需登录后再测；图片与声音生成、真人录音没有测过。
 3. **同时编辑**：两边改过同一段文字时，另一版存于用户数据目录的 `Versions`，可在保存明细中取回。价格、条件、说话人等非文字字段两边都改时，仍以后保存的为准，没有提示。
-4. **大纲**：修改原版事件的章节按“手动编写”时仍会立即保存，且不是一步撤销。章节只在一个回合成立又要求较高好感时，编写后由 `review_event` 指出，大纲自查不提示。
+4. **大纲**：修改原版事件的章节按“手动编写”时仍会立即保存，且不是一步撤销。章节只在一个回合成立又要求较高好感时，由 `save_outline`、`propose` 的建议与 `review_event` 指出，大纲页的自查不提示。
 5. **结局**：选项的各支段落由工具写入时会互相隔开；此前写成、一前一后连续播放的结局，由模组检查逐段指出，需作者决定是否有意在此汇合。
 6. **配乐**：`python3 tools/build_music.py --check`（需要 numpy）的逐次留出结果为每处起点首选 39%、前三 67%，其余多为同类气氛下的两可选择。场中换曲的位置约一半与原版一致。用“必选事件按钮”“新回合开始时”触发的人物剧情被归为日常事件而不配乐。
 7. **百万字模组**：服务常驻内存约 740 MB，`talk_segments` 可改为保留编码后的字节。

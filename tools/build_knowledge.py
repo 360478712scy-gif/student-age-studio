@@ -2,9 +2,11 @@
 
 Each topic is one Markdown file that starts with two comments: what it is about, and the words that lead to it. What stands
 between <!-- 要点 --> and <!-- 要点完 --> is also kept by itself: the part that is handed over before anything is written.
+<!-- 守则与指令 --> stands for what the director in the editor is told (RULES of assistant_eyes.py), so that everybody directs by the same text.
 人物.md holds one card per person (## 名字). The assistant never gets the whole file: assistant_rules.py hands out single topics when
 they are needed. Run this after editing a topic; tests check that the packed file is up to date.
 """
+import ast
 import json
 import re
 import sys
@@ -14,10 +16,17 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCE, TARGET = ROOT / 'tools/knowledge', ROOT / 'standalone/ai-knowledge.json'
 
 
+def orders():
+    """The rules of the director and the orders there are, one heading further down."""
+    tree = ast.parse((ROOT / 'standalone/assistant_eyes.py').read_text(encoding='utf-8'))
+    text = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'RULES')
+    return re.sub('(?m)^# ', '### ', text[text.index('# 舞台'):])
+
+
 def pack():
     topics, people = {}, {}
     for path in sorted(SOURCE.glob('*.md')):
-        text = path.read_text(encoding='utf-8').strip() + '\n'
+        text = path.read_text(encoding='utf-8').replace('<!-- 守则与指令 -->', orders()).strip() + '\n'
         if path.stem == '人物':
             for card in re.split(r'(?m)^## ', text)[1:]:
                 name, _, body = card.partition('\n')

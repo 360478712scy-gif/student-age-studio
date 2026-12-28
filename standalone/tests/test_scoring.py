@@ -1,5 +1,6 @@
 """Music by the original's habits: whether, where and which, and never over what is already there."""
 import json
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -116,9 +117,10 @@ class Rules(unittest.TestCase):
         self.assertEqual(scoring.spread([1, 2], {1: [2], 2: [1]}, {1: 9}), {1: 9, 2: 9}, 'a story that runs in circles')
 
     def test_words_offered_to_the_model_are_those_of_the_data(self):
-        import studio_mcp
-        self.assertEqual(studio_mcp.MOODS.split('、'), list(scoring.data()['moods']))
-        self.assertEqual(sorted(studio_mcp.SCENES.split('、')), sorted(scoring.data()['scenes']))
+        import assistant_rules
+        text = assistant_rules.topic('剧本格式')['text']  # score_event sends everybody there
+        moods, scenes = (re.search(f'{word}：([^。]*)。', text)[1].split('、') for word in ('情绪', '场面'))
+        self.assertEqual((moods, sorted(scenes)), (list(scoring.data()['moods']), sorted(scoring.data()['scenes'])))
 
 
 class Tool(Tools):

@@ -50,7 +50,9 @@ def main(argv=None):
         if 'mod' in vars(options):
             given['mod'] = options.mod
         answer = studio_mcp.Handler(options).handle({'method': 'tools/call', 'params': {'name': options.tool.replace('-', '_'), 'arguments': given}})
-        result = answer.get('structuredContent', {'error': answer['content'][0]['text']})
+        words = '\n'.join(c['text'] for c in answer['content'] if c['type'] == 'text')
+        note = {'note': '图片只提供给通过 MCP 连接的程序，命令行只输出文字。'} if any(c['type'] == 'image' for c in answer['content']) else {}
+        result = answer['structuredContent'] if 'structuredContent' in answer else {'error': words} if answer['isError'] else {'text': words, **note}
         if set(result) == {'items'} and isinstance(result['items'], list) and options.tool.replace('-', '_') == 'list_mods':
             result = result['items']
     except (OSError, UnicodeError) as error:

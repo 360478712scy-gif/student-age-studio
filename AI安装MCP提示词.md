@@ -47,8 +47,10 @@ python3 -B standalone/studio_mcp.py --check
   [mcp_servers.student-age-studio]
   command = "<命令>"
   args = ["<参数1>", "<参数2>"]
+  tool_timeout_sec = 600
   env = { STUDIO_UPDATE_MANAGED = "1" }
   ```
+  `tool_timeout_sec` 不可省略：默认只等待一分钟，一次写入多章时会中断。
 - **Cursor、Claude 桌面版、Cline、Roo Code、Windsurf、Cherry Studio、Gemini CLI 等**：在 `mcpServers` 中加入下面这一项。如果已有其他服务，只加这一项，不要覆盖。JSON 里 Windows 路径的反斜杠要写成 `\\`。
   ```json
   {"mcpServers": {"student-age-studio": {"command": "<命令>", "args": ["<参数…>"], "env": {"STUDIO_UPDATE_MANAGED": "1"}}}}

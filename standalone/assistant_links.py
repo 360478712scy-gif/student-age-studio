@@ -25,6 +25,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from contextlib import suppress
 from pathlib import Path
 
 import wording
@@ -346,7 +347,46 @@ class Wire:
         _end(self.process)
 
 
+# ── what a tool keeps ──
+KEPT = Path.home() / '.gemini/antigravity-cli'  # where the Antigravity command line has its conversations, each under its number
+
+
+def forget(session):
+    """What Antigravity keeps of a conversation the editor has held for itself goes: the words and, twice, every picture it was sent, about two megabytes for one chapter. It can close a
+    conversation and offers no way to delete it. Only files that carry the number of this very conversation are touched. Whether nothing is left."""
+    if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', str(session or '')):
+        return True
+    there = lambda: [path for place in ('conversations', 'annotations', 'brain') for path in (KEPT / place).glob(session + '*')]
+    for _ in range(4):
+        for path in there():
+            with suppress(OSError):
+                shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+        if not there():
+            return True
+        time.sleep(.3)  # Windows lets go of a file a moment after its program has ended
+    return False
+
+
+def leftovers(root):
+    """The same for conversations that were cut off when the editor was closed: their folders below `root` are still there, with the number in them. A day old, because another window may
+    be in the middle of one."""
+    for folder in root.glob('*-' + '[0-9a-f]' * 32):
+        with suppress(OSError):
+            if time.time() - folder.stat().st_mtime > 86400:
+                note = folder / '.session'
+                if not note.is_file() or forget(note.read_text(encoding='utf-8')):
+                    shutil.rmtree(folder, ignore_errors=True)
+
+
 # ── Drivers ──
+def _picture(part):
+    """(its kind, base64) of a picture in a message: a file, or bytes that lie on no disk and are not put on one."""
+    import base64
+    import mimetypes
+    data = part.get('data')
+    return part.get('mime') or 'path' in part and mimetypes.guess_type(part['path'])[0] or 'image/png', base64.b64encode(Path(part['path']).read_bytes() if data is None else data).decode()
+
+
 class Driver:
     """One conversation with one tool. prompt() blocks until the answer is finished."""
     PATIENCE = 6  # seconds a tool has to end its answer after it was asked to
@@ -510,6 +550,8 @@ class CodexDriver(Driver):
         for part in parts:
             if part['type'] == 'text':
                 items.append({'type': 'text', 'text': part['text'], 'text_elements': []})
+            elif part.get('data') is not None:
+                items.append({'type': 'image', 'url': 'data:%s;base64,%s' % _picture(part)})
             elif part['type'] in ('image', 'audio'):
                 items.append({'type': {'image': 'localImage', 'audio': 'localAudio'}[part['type']], 'path': part['path']})
         while not self.done.empty():
@@ -739,15 +781,13 @@ class ClaudeDriver(Driver):
         return got.get('response') or {}
 
     def _answer(self, parts):
-        import base64
-        import mimetypes
         content = []
         for part in parts:
             if part['type'] == 'text':
                 content.append({'type': 'text', 'text': part['text']})
             elif part['type'] == 'image':
-                kind = mimetypes.guess_type(part['path'])[0] or 'image/png'
-                content.append({'type': 'image', 'source': {'type': 'base64', 'media_type': kind, 'data': base64.b64encode(Path(part['path']).read_bytes()).decode()}})
+                kind, data = _picture(part)
+                content.append({'type': 'image', 'source': {'type': 'base64', 'media_type': kind, 'data': data}})
         while not self.done.empty():
             self.done.get_nowait()
         self.fresh = False
@@ -918,6 +958,8 @@ class AcpDriver(Driver):
             if not got.get('sessionId'):
                 raise LinkError(f'{self.link["name"]} 没有返回会话编号，无法开始对话。')
             self.session = got['sessionId']
+            if self.bare and self._keeps():
+                (self.cwd / '.session').write_text(self.session, encoding='utf-8')
             self.emit({'t': 'native', 'id': self.session})
         self._options(got)
         if self.model and self.model != self.current:
@@ -971,6 +1013,10 @@ class AcpDriver(Driver):
         for part in parts:
             if part['type'] == 'text':
                 blocks.append({'type': 'text', 'text': part['text']})
+            elif part.get('data') is not None:  # there is no file one could lead the tool to instead
+                if able.get('image'):
+                    kind, data = _picture(part)
+                    blocks.append({'type': 'image', 'mimeType': kind, 'data': data})
             elif part['type'] in ('image', 'audio'):
                 if able.get(part['type']):
                     blocks.append({'type': part['type'], 'mimeType': {'.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.flac': 'audio/flac'}.get(Path(part['path']).suffix.lower()) or mimetypes.guess_type(part['path'])[0] or ('image/png' if part['type'] == 'image' else 'audio/mpeg'), 'data': base64.b64encode(Path(part['path']).read_bytes()).decode()})
@@ -1105,8 +1151,13 @@ class AcpDriver(Driver):
             except LinkError:
                 pass
 
+    def _keeps(self):
+        """Whether this is Antigravity, which keeps a conversation although it was closed."""
+        return 'antigravity' in ((getattr(self, 'can', None) or {}).get('_meta') or {})
+
     def close(self):
-        """A conversation that was only about words is not left behind in the tool's own list, where the tool can take it out."""
+        """A conversation that was only about words is not left behind in the tool's own list, nor are its pictures on the disk."""
+        held = getattr(self, 'session', None) if self.bare and self._keeps() else None
         able = (getattr(self, 'can', None) or {}).get('sessionCapabilities') or {}
         way = next((m for m in ('delete', 'close') if m in able), None)
         if self.bare and way and getattr(self, 'session', None) and not self.wire.closed:
@@ -1116,6 +1167,7 @@ class AcpDriver(Driver):
                 pass
             self.session = None
         super().close()
+        forget(held)
 
 
 class ApiDriver(Driver):
@@ -1151,14 +1203,12 @@ class ApiDriver(Driver):
             raise LinkError(f'无法连接到 {self.base}：{wording.why(error)}。') from error
 
     def _answer(self, parts):
-        import base64
-        import mimetypes
         content = []
         for part in parts:
             if part['type'] == 'text':
                 content.append({'type': 'text', 'text': part['text']})
             elif part['type'] == 'image':
-                content.append({'type': 'image_url', 'image_url': {'url': f"data:{mimetypes.guess_type(part['path'])[0] or 'image/png'};base64," + base64.b64encode(Path(part['path']).read_bytes()).decode()}})
+                content.append({'type': 'image_url', 'image_url': {'url': 'data:%s;base64,%s' % _picture(part)}})
         self.fresh, start, wasted = False, len(self.messages), 0
         self.messages.append({'role': 'user', 'content': content if any(c['type'] != 'text' for c in content) else '\n\n'.join(c['text'] for c in content)})
         tools = [{'type': 'function', 'function': {'name': t['name'], 'description': t['description'], 'parameters': t['inputSchema']}} for t in (self.studio.get('tools') or list)()]

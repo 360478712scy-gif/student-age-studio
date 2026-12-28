@@ -6,8 +6,10 @@ rehearsal goes through an event the way the game does, the protagonist's sex and
 """
 import json
 import re
+from types import SimpleNamespace
 
 import craft
+import wording
 
 from studio_agent import ACTION_NAMES, AXIS_NAMES, CHOICE_LIMITS, ENTRY, EXIT, PROTAGONIST, SEVERAL, SHOW, AgentError, acts, choices, ids, is_number, near
 
@@ -642,6 +644,55 @@ def play(author, mod, event_id, picks=None, gender=None):
     ways = [w for w in dict.fromkeys([*ways, *denied]) if not any(held and w in _beside(tale, o).values() and _beside(tale, o).get(o) == w for c, held in taken if c[:2] == [3, 2] for o in ids(c[2:4]))]
     save = {'assumed': [say([c]) if held else f'不成立：{say([c])}' for c, held in taken[:8]], 'assumedNote': '取决于存档的条件按以上情况播放，与之矛盾的一律不成立。' + (f'看另一种情况，在 choices 中写{"或".join(f"“{w}”" for w in ways[:4])}。' if ways else '')} if taken else {}
     return {'event': row.get('title'), 'protagonist': '女' if girl else '男', 'lines': shown, 'problems': list(dict.fromkeys(notes)), **save, **({'notPlayed': f'这次没有播放的还有 {left} 句，在其他走法中：{SEVERAL(others[:8]) or ("条件与触发条件矛盾，见 problems" if any("触发条件矛盾" in n for n in notes) else "没有接入剧情")}。'} if left else {})}
+
+
+def rehearsal(author, mod, event_id, picks=None, gender=None):
+    """What play_event answers: one way through an event, `places` where somebody comes, goes, moves or turns, “罗晓 800 朝左｜…”, and for a story of the mod what a player may
+    stumble over there."""
+    import assistant_eyes
+    import stage_picture
+    project, doc = author._load(mod)
+    pid, event = project['id'], author._event_id(doc, event_id)
+    own = str(event) in doc['events'] and author._own(doc, 'events', event)
+    answer = play(stage_picture._There(author, pid, doc), pid, event, picks, gender)
+    try:
+        way = stage_picture.frames(author, pid, doc, event, picks, answer['protagonist'])
+        way.cast.patience = 0  # here nobody waits for figures that have not been drawn yet: outlines tell who hides whom as well
+        last = ''
+        for f in way:
+            now = '｜'.join(f"{author._person_name(doc, p['who'])} {p['x']:g} 朝{p['looks']}" for p in sorted(f['people'], key=lambda p: p['x']))
+            if now and now != last:
+                answer['lines'][f['n'] - 1]['places'] = now
+            last = now
+        lines = list(dict.fromkeys(line['id'] for line in answer['lines']))
+        found = [f'{lines[n - 1]}：{text}' for n, text in assistant_eyes.doubts(assistant_eyes.Show(author, pid, doc, event, like=SimpleNamespace(ways=[way], lines=lines)))] if own else []
+    except Exception as error:  # an odd picture or a damaged record of the mod takes nothing away from what was asked for
+        wording.keep(error, 'AI 工具：试播的位置')
+        found = []
+    return {**answer, **({'doubts': found, 'doubtsNote': '按文字与坐标找出，不一定成立，对照上下文判断。演出不合适时用 suggest_staging 的 orders 改，写法见专题“演出”。'} if found else {})}
+
+
+def storyboard(author, mod, event_id, rules=lambda: True):
+    """The same for whoever can see and is to direct, every line once whatever way leads there: {'text', 'pages': sheets as JPEG}. `rules`() is asked whether it has yet to be told
+    how one directs and which orders there are."""
+    import assistant_eyes
+    import mod_advice
+    project, doc = author._load(mod)
+    pid, event = project['id'], author._event_id(doc, event_id)
+    own = str(event) in doc['events'] and author._own(doc, 'events', event)
+    if own and not author._chain(doc, event):
+        raise AgentError('这个事件还没有对话。')
+    board = assistant_eyes.board(author, pid, event)
+    if not own:
+        return {'text': '这是原版的剧情，供参照演出，不能修改。\n\n' + board['text'], 'pages': board['pages']}
+    lines, runs = assistant_eyes.Show(author, pid, doc, event).lines, []
+    for n, line in enumerate(lines, 1):
+        runs += [] if runs and line - n == runs[-1][0] - runs[-1][1] else [(line, n)]
+    last = [n - 1 for _, n in runs[1:]] + [len(lines)]
+    text = ['由你导演这一段：对照文字与分镜逐句看，把演出改好，正文一个字都不改。指令全部写好后一次提交，写入后返回改过的几句与现在的画面，再看一遍，要改的再提交一次。',
+            mod_advice.call('suggest_staging', mod=project.get('name') or mod, event=event, orders=['[句号] 人物 指令', '……']), *(['', assistant_eyes.RULES[assistant_eyes.RULES.index('# 舞台'):]] if rules() else ['守则与指令的写法同前。']),
+            '', '# 剧情', board['text'], '', '换背景、补转场用 edit_line 的 background 与 cast，那里写对话编号：' + '，'.join((f'[{n}]' if n == end else f'[{n}] 至 [{end}]') + f' 为 {line}' + ('' if n == end else f' 至 {line + end - n}') for (line, n), end in zip(runs, last)) + '。']
+    return {'text': '\n'.join(text), 'pages': board['pages']}
 
 
 def _line(author, doc, pid, name, at, talk, scene, was, notes):

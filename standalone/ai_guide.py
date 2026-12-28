@@ -5,6 +5,7 @@ Both are made from the tool list and the handbook, so they cannot fall behind. T
 """
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -33,14 +34,15 @@ def guide():
              '- 订阅的模组只读。需要修改时，先用 `create_mod` 的 `copy_from` 复制一份。',
              '- 每次写入之前，编辑器都会自动备份受影响的文件。',
              '- 返回 `code: "conflict"` 表示模组刚被编辑器或其他程序修改，重新读取后再提交一次即可。',
-             '- 编辑器窗口打开时也可以使用，窗口会自动显示新的内容；作者正在输入、尚未保存的内容不会被覆盖。', '',
-             '## 一句对话的写法', '', studio_mcp.LINES['description'].replace('；演出：', '；\n\n演出：').replace('；声音：', '；\n\n声音：').replace('；options 选项数组', '；\n\noptions 选项数组'), '',
+             '- 编辑器窗口打开时也可以使用，窗口会自动显示新的内容；作者正在输入、尚未保存的内容不会被覆盖。',
+             '- 演出在写入时只打好初稿。文字定稿后用 `play_event` 写 `pictures: true` 取得分镜，对照文字逐句看，再把指令写进 `suggest_staging` 的 `orders`，例如 `["[16] 主角 站到 麦彦华 右侧"]`；写入后返回改过的几句与现在的画面。模型不能看图时不写 `pictures`，照 `places` 中的坐标与朝向导演。守则与全部指令见专题“演出”。', '',
+             '## 一句对话的写法', '', re.sub('；(?=(?:enter|background|music|paper|options)\\b)', '；\n\n', studio_mcp.LINES['description']), '',
              '```json', '[', *[' ' + json.dumps(line, ensure_ascii=False) + ',' for line in EXAMPLE[:-1]], ' ' + json.dumps(EXAMPLE[-1], ensure_ascii=False), ']', '```', '',
-             '站位、登场、表情与动作不必写全，写入时由工具补齐；换背景会让所有人退场。`mood` 写每场的“情绪／场面”，写入时按它配乐。效果写在台词上，不写在选项上；表情只写此人真正有的，配角只有一张立绘，不写表情。整章用 `script` 写更省，见专题“剧本格式”。', '',
+             '站位、登场、表情与动作不必写全，写入时由工具打好初稿；换背景会让所有人退场。`mood` 写每场的“情绪／场面”，写入时按它配乐。效果写在台词上，不写在选项上；表情只写此人真正有的，配角只有一张立绘，不写表情。整章用 `script` 写更省，见专题“剧本格式”。', '',
              '## 资料库', '', '调用 `read_guide` 并写 `topic` 查看：', '', *[f'- **{k}**：{v}' for k, v in topics.items()], '',
              '## 工具一览', '', '| 工具 | 用途 |', '|---|---|']
     lines += [f"| `{t['name']}` | {t['title']}。" + t['description'].replace('\n', ' ').replace('|', '\\|') + ' |' for t in studio_mcp.TOOLS]
-    lines += ['', '## 命令行', '', '不支持 MCP 的程序可以用命令行调用同样的工具，输出为 JSON：', '', '```', 'python standalone/studio_cli.py list_mods', 'python standalone/studio_cli.py get_event 我的模组 --event 1234567', 'python standalone/studio_cli.py add_lines 我的模组 --event 1234567 --lines @lines.json', '```', '',
+    lines += ['', '## 命令行', '', '不支持 MCP 的程序可以用命令行调用同样的工具，输出为 JSON，图片除外：', '', '```', 'python standalone/studio_cli.py list_mods', 'python standalone/studio_cli.py get_event 我的模组 --event 1234567', 'python standalone/studio_cli.py add_lines 我的模组 --event 1234567 --lines @lines.json', '```', '',
               '参数与上表的工具相同。数组与对象写 JSON，也可以写 `@文件名` 或 `-`（从标准输入读取）。', '']
     return '\n'.join(lines)
 

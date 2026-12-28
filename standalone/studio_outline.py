@@ -1192,10 +1192,14 @@ def filled(author, found, events, storyline, doc):
             own.pop('then')
         e.update({k: own[k] for k in ('key', 'title', *TRIGGER, 'then') if e.get(k) in EMPTY and own.get(k) not in EMPTY})
         keys = {_bare(c['text']): (c.get('key') or str(k), c.get('to')) for k, c in enumerate(chapter.get('choices') or [], 1) if c.get('text')}
+        there, said = set(), json.dumps([c for c in found[at]['events'] if c['key'] != chapter['key']], ensure_ascii=False)
         for line in e.get('lines') or [] if isinstance(e.get('lines'), list) else ():
             for option in line.get('options') or [] if isinstance(line, dict) else ():
                 if isinstance(option, dict) and _bare(option.get('text')) in keys:
                     key, to = keys[_bare(option['text'])]
+                    if key in there and not any(f'{name}.{word}' in said for name in (chapter['key'], chapter.get('title')) for word in (key, option['text'])):
+                        continue  # the same choice in two places, for two kinds of players: the name is for the first, and no other chapter asks for it
+                    there.add(key)
                     option['key'] = option.get('key') or key
                     if to in by and by[to].get('when') == '由其他剧情引出' and ready(to) and not option.get('next_event'):  # played at once: the option brings it up
                         option['next_event'] = written(doc, by[to]) or by[to]['key']

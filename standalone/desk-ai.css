@@ -206,6 +206,17 @@ li+li>.ai-r::before{content:"";position:absolute;left:36px;right:0;top:0;height:
 .ai-tx .sign small{margin:0 10px 0 0}
 .ai-tx .pick{margin-top:4px;font-weight:500;color:var(--ink)}
 .ai-tx .pick::before{content:"";display:inline-block;width:6px;height:6px;margin:0 9px 2px 1px;background:var(--fill);transform:rotate(45deg)}
+/* 核对画面时改过的几处：左侧写明第几句，右侧先写改动，下面一行是那一句的开头 */
+.ai-lk{display:grid;gap:7px;padding-top:9px}
+.ai-lk p{display:grid;grid-template-columns:62px minmax(0,1fr);line-height:1.6}
+.ai-lk p>*{grid-column:2;margin:0}
+.ai-lk i{grid-column:1;font-style:normal;font-size:12px;line-height:21px;color:var(--ink3)}
+.ai-lk p>small{margin:0;overflow:hidden;color:var(--ink3);text-overflow:ellipsis;white-space:nowrap}
+.ai-r .quiet[aria-expanded=true]{color:var(--brass)}
+.ai-r .seen{gap:0}
+.ai-r .seen span{white-space:pre}
+.ai-r .seen .ico{display:none;width:14px;height:14px;margin-right:6px}
+@container (max-width:345px){.ai-r .seen .ico{display:block}.ai-r .seen span{display:none}}
 .ai-mem{display:flex;align-items:center;gap:9px;margin:0;font-size:13px;color:var(--ink2)}
 .ai-mem .ico{flex:none;width:14px;height:14px;color:var(--brass)}
 .ai-mem span{flex:1;min-width:0;overflow-wrap:anywhere}

@@ -3,6 +3,7 @@
 A call does what its answer says, or it writes nothing and says what to do instead. Every write goes through the
 editor's own save. Tests marked as expected failures describe known defects and pass once those are gone.
 """
+import base64
 import contextlib
 import http.server
 import io
@@ -2361,6 +2362,18 @@ class Habits(Tools):
         self.assertEqual((self.codes(ids[0]), self.codes(ids[1]), self.codes(ids[2]), self.codes(ids[5])), ([(0, 1002)], [(0, 3000)], [(101, 1001), (101, 3007)], [(101, 3005), (101, 2001)]))
         self.assertEqual(self.ask('suggest_staging', event=event)['lines'], [], 'nothing is left to add')
 
+    def test_a_storyline_names_what_nobody_has_staged_and_what_comes_too_early(self):
+        """Whoever is asked to go through a finished line without touching a word needs to hear that nobody moves in it, and that a later chapter asks for less than the one before."""
+        given = {'storyline': '雨季', 'events': [{'title': title, 'who': '罗晓', 'when': '社交时', 'favor': favor, 'time': {'grade': '初一'}, 'staging': 'manual', 'lines': self.STORY} for title, favor in (('伞', 50), ('檐', 40))]}
+        wrong, made = self.call('create_events', given)
+        first, second = (e['id'] for e in (self.ask('create_events', **given) if wrong else made)['events'])
+        said = lambda: {word: p['fix'] for p in self.ask('review_event', storyline='雨季').get('problems') or [] for word in ('没有一处表情与动作', '多半会先出现') if word in p['problem']}
+        found = said()
+        self.assertEqual(found, {'没有一处表情与动作': f'suggest_staging {{"event": [{first}, {second}], "apply": true}}。台词不变。', '多半会先出现': f'update_event {{"event": {second}, "after": {first}}}'})
+        self.ask('suggest_staging', event=[first, second], apply=True)
+        self.ask('update_event', event=second, after=first)
+        self.assertEqual(said(), {}, 'both are done with the calls as they were given')
+
     def test_the_measured_numbers_belong_to_what_was_looked_up_by_hand(self):
         """craft.json is made by build_craft.py from the game and craft-cases.json, and holds none of the game's dialogue."""
         import craft
@@ -2813,6 +2826,108 @@ class LargeMods(Tools):
         self.assertIn('拆成多个事件', self.refused('create_events', events=[{'title': 'x', 'when': '社交时', 'who': 101, 'lines': [{'text': f'第{n}句'} for n in range(1000)]}]))
 
 
+class Directing(Tools):
+    """A program outside directs: it reads who stands where, or sees it, gives orders and looks at what has come of them."""
+    SCENE = [{'text': '你在天台上等罗晓。', 'background': 'tiantai', 'cast': {'主角': '左'}}, {'speaker': '罗晓', 'text': '等很久了吗？', 'enter': '右'}, {'speaker': '主角', 'text': '没有，刚到。'},
+             {'text': '罗晓走到你身边，小声说起昨天的事。'}, {'speaker': '罗晓', 'text': '（小声）别告诉别人。', 'options': [{'text': '答应她', 'lines': [{'speaker': '主角', 'text': '好。'}]}, {'text': '不答应', 'lines': [{'speaker': '主角', 'text': '为什么？'}]}]},
+             {'text': '风把她的话吹散了。'}]
+
+    def scene(self, **more):
+        return self.event(*self.SCENE, state='草稿', **more)  # nothing is laid on by itself
+
+    def content(self, tool, handler=None, **given):
+        """(the words, the pictures) of an answer."""
+        answer = (handler or self.handler).handle({'method': 'tools/call', 'params': {'name': tool, 'arguments': {'mod': self.project.id, **given}}})
+        self.assertFalse(answer['isError'], answer['content'][0]['text'])
+        self.assertNotIn('structuredContent', answer, 'some programs show nothing but that when it is there')
+        return answer['content'][0]['text'], [base64.b64decode(c['data']) for c in answer['content'][1:] if (c['type'], c['mimeType']) == ('image', 'image/jpeg')]
+
+    def everything(self):
+        return {p.relative_to(self.root).as_posix(): p.stat().st_mtime_ns for p in self.root.rglob('*') if p.is_file()}
+
+    def test_a_rehearsal_says_where_everybody_stands_and_which_way_they_look(self):
+        event, ids = self.scene()
+        self.ask('edit_line', talk_id=ids[2], actions=[['罗晓', '移动', -300], ['主角', '转身']])
+        self.assertEqual([line.get('places') for line in self.ask('play_event', event=event)['lines']], ['白雨 -800 朝右', '白雨 -800 朝右｜罗晓 800 朝左', '白雨 -800 朝左｜罗晓 500 朝左', *[None] * 4], 'said where it changes')
+        found = self.ask('play_event', event=event)
+        self.assertTrue([d for d in found['doubts'] if d.startswith(f'{ids[3]}：') and '罗晓' in d], 'she walks up to him in the words and nowhere else')
+        self.assertIn('orders', found['doubtsNote'])
+        self.assertNotIn('doubts', self.ask('play_event', event=1001), 'the original is no place for doubts')
+
+    def test_a_storyboard_goes_to_whoever_asks_for_it_and_stays_nowhere(self):
+        event, ids = self.scene()
+        self.handler.told, blind = set(), self.another()
+        before = self.everything()
+        self.assertNotIn('走近 某人', self.content('play_event', event=1001, pictures=True)[0], 'the original is there to be looked at')
+        told, pages = self.content('play_event', event=event, pictures=True)
+        self.assertTrue(pages and all(p[:3] == b'\xff\xd8\xff' for p in pages))
+        call = json.loads(re.search(r'suggest_staging (\{.*\})', told)[1])
+        self.assertEqual((call['event'], [k for k in call if k not in TOOLS['suggest_staging']['inputSchema']['properties']]), (event, []))
+        for part in ('走近 某人', '不要一边挤成一团', '[4] 旁白：罗晓走到你身边', f'[1] 至 [6] 为 {ids[0]} 至 {ids[5]}'):
+            self.assertIn(part, told)
+        again = self.content('play_event', event=event, pictures=True)[0]
+        self.assertTrue('走近 某人' not in again and '[4] 旁白：罗晓走到你身边' in again, 'how one directs is said once')
+        self.assertEqual(self.everything(), before, 'nothing of it lies on the disk')
+        given = {'event': event, 'orders': ['[4] 罗晓 走近 主角']}
+        self.assertTrue(self.content('suggest_staging', **given)[1], 'who has seen the draft sees what has come of it')
+        self.assertEqual(self.content('suggest_staging', blind, event=event, orders=['[3] 主角 点头'])[1], [], 'and nobody else is sent a picture')
+        self.assertFalse([name for name in self.everything() if name.endswith(('.jpg', '.jpeg', '.png'))])
+
+    def test_orders_are_written_and_what_cannot_be_done_is_said(self):
+        event, ids = self.scene()
+        saved = {t: self.talk(t) for t in ids}
+        before = self.files()
+        self.assertIn('没有写入', self.content('suggest_staging', event=event, orders=['[4] 罗晓 走近 主角'], apply=False)[0])
+        self.assertEqual(self.files(), before)
+        told = self.content('suggest_staging', event=event, orders=['[4] 罗晓 走近 主角\n[5] 罗晓 点头', f'[{ids[-1]}] 白雨 转身', '[4] 罗晓 起飞', '[99] 主角 转身'])[0]
+        moves = lambda t: [a[:3] for a in self.talk(t)['roles'] if a[1] in (3001, 3004, 3005)]
+        self.assertEqual((moves(ids[3]), [a[:2] for a in moves(ids[4])], [a[:2] for a in moves(ids[-1])]), ([[101, 3004, -1200]], [[101, 3001]], [[0, 3005]]), 'by the number of the storyboard and by that of the line')
+        self.assertTrue('起飞' in told and '[99]' in told and '[4] 旁白：罗晓走到你身边' in told, 'what was not done, and the lines as they are now')
+        self.assertEqual([{k: v for k, v in self.talk(t).items() if k not in ('roles', 'highlights', 'screenEffect')} for t in ids], [{k: v for k, v in r.items() if k not in ('roles', 'highlights', 'screenEffect')} for r in saved.values()], 'not a word, not a choice')
+        self.assertIn('起飞', self.refused('suggest_staging', event=event, orders=['[4] 罗晓 起飞']))
+        self.assertIn('原版', self.refused('suggest_staging', event=1001, orders=['[1] 主角 转身']))
+        self.assertIn('一个事件', self.refused('suggest_staging', event=[event], orders=['[1] 主角 转身']))
+        self.assertIn('feelings', self.refused('suggest_staging', event=event, orders=['[1] 主角 转身'], feelings={str(ids[1]): '高兴'}))
+
+    def test_a_line_that_is_saved_while_orders_are_worked_out_keeps_what_it_has(self):
+        import assistant_eyes
+        event, ids = self.scene()
+        real, tries, self.handler.told = assistant_eyes.staged, [], set()
+
+        def staged(*a):
+            found = real(*a)
+            if not tries:
+                self.call('edit_line', {'talk_id': ids[3], 'text': '罗晓在远处朝你挥手。', 'actions': [['罗晓', '跳跃']]}, self.another())
+            tries.append(1)
+            return found
+        with patch.object(assistant_eyes, 'staged', staged), patch('time.sleep'):
+            self.content('suggest_staging', event=event, orders=['[4] 罗晓 转身'])
+        self.assertEqual((len(tries), self.talk(ids[3])['content'], sorted(a[1] for a in self.talk(ids[3])['roles'])), (2, '罗晓在远处朝你挥手。', [3001, 3005]))
+
+    def test_an_effect_of_the_screen_is_none_of_the_story(self):
+        import assistant_rules
+        line = {'talk_id': 1, 'screen': {'effect': '闭眼', 'value': .3}}
+        self.assertEqual((assistant_rules.decisions('edit_line', line), assistant_rules.decisions('edit_line', {**line, 'effect': [[1, 1, 1, 1]]})), ([], ['效果与数值 要点']))
+
+    def test_whoever_has_written_a_chapter_is_led_to_its_storyboard_once(self):
+        self.handler.told = set()
+        script = '【背景：tiantai】\n你在天台上等罗晓，风很大。\n' + '\n'.join(f'罗晓：第{n}件事，你先听我说完。\n主角：你说，我听着呢。' for n in '一二三四五六七')
+        given = {'events': [{'title': '天台', 'when': '社交时', 'who': '罗晓', 'time': '初一', 'script': script}]}
+        for _ in range(4):  # the handbook, then what a chapter lacks, are read first
+            wrong, made = self.call('create_events', given)
+            if not wrong:
+                break
+        event, call = made['events'][0]['id'], lambda found: re.search(r'play_event (\{.*?\})', found.get('next') or '')
+        self.assertIn('review_event', made['next'])
+        asked = json.loads(call(self.ask('review_event', event=event))[1])
+        self.assertEqual((asked['event'], asked['pictures']), (event, True))
+        self.content('play_event', event=event, pictures=True)
+        self.assertIsNone(call(self.ask('review_event', event=event)))
+        self.handler, there = self.another(), self.handler.told
+        self.handler.told = there
+        self.assertIsNone(call(self.ask('review_event', event=event)), 'what somebody else has written is left alone')
+
+
 class Assistant(Tools):
     """The same tools for the assistant inside the editor window."""
 
@@ -2865,6 +2980,21 @@ class Assistant(Tools):
         self.assertTrue(wrong and '另一个' in text)
         self.assertEqual((self.ask('list_persons', query='小满')['total'], self.ask('list_persons', mod=other, query='小满')['total']), (1, 0))
         self.assertFalse(self.say('mod_overview', mod='另一个')[0], 'looking is allowed')
+
+    def test_orders_are_a_change_like_any_other_and_pictures_stay_out_of_the_conversation(self):
+        import assistant_tools
+        event, ids = self.event(*Directing.SCENE, state='草稿')
+        self.steps.clear()
+        given = {'event': event, 'orders': [f'[{ids[3]}] 罗晓 走近 主角']}
+        self.assertFalse(self.say('suggest_staging', **given, apply=False)[0]); self.assertEqual(self.steps, [], 'only to look asks nobody')
+        self.objection, before = '用户没有同意。', self.files()
+        self.assertEqual((self.say('suggest_staging', **given), self.files()), ((True, json.dumps({'error': '用户没有同意。', 'code': 'not_allowed'}, ensure_ascii=False)), before))
+        self.objection = None
+        self.assertFalse(self.say('suggest_staging', **given)[0]); self.assertEqual(self.steps[1:], [('asked', 'suggest_staging'), ('carried out', 'suggest_staging')])
+        self.assertEqual(assistant_tools.told(self.assistant, self.session, 'suggest_staging', given), '事件：天台\n旁白“罗晓走到你身边，小声说起昨天的事。”：罗晓 走近 主角')
+        inside = next(t for t in self.live.tools() if t['name'] == 'play_event')  # what this conversation is shown is kept by the tool that runs it
+        self.assertFalse('pictures' in inside['inputSchema']['properties'] or 'pictures' in inside['description'])
+        self.assertIn('没有参数 pictures', self.say('play_event', event=event, pictures=True)[1])
 
     def test_nothing_is_written_against_the_authors_word(self):
         self.objection, before = '用户没有同意。', self.files()
@@ -2922,6 +3052,12 @@ class CommandLine(Tools):
             with self.subTest(tool['name']), self.assertRaises(SystemExit) as end, contextlib.redirect_stdout(io.StringIO()):
                 studio_cli.main([tool['name'], '--help'])
             self.assertEqual(end.exception.code, 0)
+
+    def test_a_storyboard_is_printed_without_its_pictures(self):
+        event, _ = self.event(*Directing.SCENE, state='草稿')
+        code, answer = self.run_it('play_event', self.project.id, '--event', event, '--pictures', 'true')
+        self.assertEqual((code, set(answer)), (0, {'text', 'note'}))
+        self.assertTrue('走近 某人' in answer['text'] and len(json.dumps(answer, ensure_ascii=False)) < 9000)
 
     def test_a_wrong_command_answers_in_json_too(self):
         code, answer = self.run_it('get_event', self.project.id, '--event', 5)

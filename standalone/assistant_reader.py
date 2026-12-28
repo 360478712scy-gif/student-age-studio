@@ -72,21 +72,23 @@ def turn(session, name):
 class Talk:
     """A conversation that is only about words. `say` returns the whole answer, or raises Stopped, or LinkError in words the author can read."""
 
-    def __init__(self, helper, session, rules, name):
-        self.a, self.s, self.rules, self.driver, self.thread = helper, session, rules, None, session.thread
+    def __init__(self, helper, session, rules, name, where=WHERE):
+        self.a, self.s, self.rules, self.driver, self.thread, self.where = helper, session, rules, None, session.thread, where
         self.folder = helper.root / 'work' / f'{name}-{uuid.uuid4().hex}'
         self.cut = False  # whether the last answer broke off at the length the model may write
+        self.complaint = ''  # what a tool or a service has said when nothing came, as it came
 
     @property
     def over(self):
         """Whether nobody waits for this any more: stop was pressed, or the answer it belongs to has ended without it."""
         return self.s.stopping or self.s.deleted or self.s.thread is not self.thread or not self.s.running
 
-    def say(self, text):
+    def say(self, text, pages=()):
+        """`pages`: pictures that go with the words, JPEG as bytes. They are in memory only, here and on their way."""
         with turn(self.s, 'talking'):
-            return self._say(text)
+            return self._say(text, pages)
 
-    def _say(self, text):
+    def _say(self, text, pages=()):
         done, free = threading.Event(), self.s.driver is None
         self.texts, self.cut, self.silent, self.touched = {}, False, False, time.monotonic()
         try:
@@ -97,12 +99,13 @@ class Talk:
                 if free:  # the conversation itself rests: stop ends this one. Inside a tool call stop belongs to the conversation, and _watch sees to this one
                     self.s.driver = self.driver
                 threading.Thread(target=self._watch, args=(done,), daemon=True).start()
-                self.driver.prompt([{'type': 'text', 'text': text}])
+                self.driver.prompt([{'type': 'text', 'text': text}, *({'type': 'image', 'data': page, 'mime': 'image/jpeg'} for page in pages)])
             if self.silent and not self.over:
                 raise links.LinkError('模型长时间没有响应，请重试或更换模型。')
         except (links.LinkError, self.a.api.ApiError) as error:
             if not self.over:
-                raise links.LinkError(self.a.said(getattr(error, 'message', '') or str(error), WHERE)) from None
+                self.complaint = getattr(error, 'message', '') or str(error)
+                raise links.LinkError(self.a.said(self.complaint, self.where)) from None
         finally:
             done.set()
             if free and self.s.driver is self.driver:
@@ -133,7 +136,7 @@ class Talk:
             try:
                 driver.close()
             except Exception as error:
-                self.a.server.error_logs.write(error, operation=WHERE)
+                self.a.server.error_logs.write(error, operation=self.where)
         shutil.rmtree(self.folder, ignore_errors=True)
 
 

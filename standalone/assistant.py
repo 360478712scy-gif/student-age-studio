@@ -118,6 +118,7 @@ class Session:
         self.shown = {}  # line -> the words the assistant has read, to notice what the author changed since
         self.wrote = []  # events the answer that is running has written, for a look at what they lack before it ends
         self.run = None  # the chapters that are being written by an outline (assistant_writer): what the tools do for it belongs into its card
+        self.directed = {}  # the last event somebody has gone over by its pictures in this conversation (assistant_tools.direct_event), and what came of it
 
     @property
     def id(self):
@@ -153,12 +154,12 @@ class Assistant:
     # ── settings ──
     def settings(self):
         value = _load(self.root / 'settings.json', {})
-        return {'mode': 'auto', 'work': 'story', 'custom': [], 'media': {}, **value}
+        return {'mode': 'auto', 'work': 'story', 'custom': [], 'media': {}, 'look': True, **value}  # look: whether every chapter the editor writes is gone over by its pictures
 
     def configure(self, change):
         with self.settings_lock:
             value = self.settings()
-            for key in ('mode', 'work', 'last', 'hidden', 'media', 'follow', 'voice'):
+            for key in ('mode', 'work', 'last', 'hidden', 'media', 'follow', 'voice', 'look'):
                 if key in change:
                     value[key] = change[key]
             if isinstance(change.get('connection'), dict):
@@ -432,6 +433,7 @@ class Assistant:
             driver.close()
 
     def _sweep(self):
+        links.leftovers(self.root / 'work')
         while True:
             time.sleep(60)
             with self.lock:

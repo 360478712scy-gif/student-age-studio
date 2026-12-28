@@ -308,7 +308,7 @@ class Words(unittest.TestCase):
         def brought(text, page='总览 › 总览', work='story', **more):
             Session.data = {'items': [{'k': 'user', 'text': text}], 'work': work}
             return rules.for_message(Session, text, {'page': page, 'items': [], **more})[0]
-        for text, wanted in (('生成一张背景：傍晚的渡口', ['画风 背景']), ('生成一张 CG：两个人在船尾看江', ['画风 CG']), ('为当前事件补全演出：每句的登场位置、表情、动作，以及背景、音效和背景音乐。', ['配乐规律', '演出 要点']), ('让罗晓纯发条动态', ['写作规范 要点', '人物 罗晓纯', '其他内容']), ('做一个新物品：红豆糖水，小卖部能买', ['其他内容']),
+        for text, wanted in (('生成一张背景：傍晚的渡口', ['画风 背景']), ('生成一张 CG：两个人在船尾看江', ['画风 CG']), ('对照画面重新编排当前事件的演出：站位、朝向、表情与动作，并补全缺少的背景、音效和背景音乐。', ['配乐规律', '演出 要点']), ('这一段演出不好看，让他们动起来', ['演出']), ('让罗晓纯发条动态', ['写作规范 要点', '人物 罗晓纯', '其他内容']), ('做一个新物品：红豆糖水，小卖部能买', ['其他内容']),
                              ('后面再加几句，他说要请吃粉', [*rules.SMALL, '人物 主角']), ('这段太短了，写长一点', ['剧情流程']), ('把江伯改名叫江叔', ['检查与修复']), ('《换座位》和《没写完的信》先后调换一下', ['调整结构']), ('大纲一直没跟上，以写好的剧情为准对一遍', ['调整结构', '大纲写法'])):
             self.assertEqual(brought(text), wanted, text)
         self.assertEqual(brought('太贵了，改便宜些', '物品 › 商店'), ['其他内容'], 'the page says what it is about')
@@ -787,6 +787,82 @@ class Inside(base.Assisted):
         self.answer(text='继续')
         told = self.told[-1]
         self.assertTrue('提交思路《等船》：两个人在渡口等船。' in told and '用户：可以，不过别提电话' in told, told[:600])
+
+
+class Director(base.Tool):
+    """The model answers for the assistant as in the other tests, and for whoever goes over an event by its pictures with what the test says."""
+    def prompt(self, parts):
+        if '演出导演' not in self.rules:
+            return super().prompt(parts)
+        case = self.link['case']
+        case.looked.append(parts[0]['text'])
+        self.emit({'t': 'text', 'id': str(len(case.looked)), 'delta': case.directs() if '初稿的演出' in parts[0]['text'] else '完成'})
+
+
+class Directs(base.Assisted):
+    """direct_event: somebody who sees the stage goes over one event, because the author wants it."""
+    def setUp(self):
+        super().setUp()
+        self.looked, self.directs = [], lambda: '[1] 薛诗蕾 转身\n[4] 薛诗蕾 摇晃'
+        drivers = patch.dict(base.links.DRIVERS, {'acp': Director})
+        drivers.start()
+        self.addCleanup(drivers.stop)
+        self.before = self.mod()
+
+    def direct(self, **given):
+        """The call as a tool makes it, with its row in the conversation."""
+        row = lambda status, result='': self.helper._emit(self.session, {'t': 'tool', 'id': 'd', 'name': 'direct_event', 'ours': True, 'input': given, 'status': status, 'result': result})
+        row('run')
+        answer = self.call('direct_event', **given)
+        row('bad' if 'error' in answer else 'ok', json.dumps(answer, ensure_ascii=False))
+        self.answers.append(answer)
+
+    def ask(self, **given):
+        self.answers = []
+        record = self.answer(lambda: self.direct(**given))
+        return record, self.answers[0]
+
+    def test_it_is_a_write_like_any_other_in_both_ways_of_working(self):
+        for work in ('story', 'edit'):
+            for mode, reply, asked, done in (('auto', None, 0, True), ('ask', 'allow', 1, True), ('ask', 'deny', 1, False), ('read', None, 0, False)):
+                with self.subTest(work=work, mode=mode, reply=reply):
+                    self.begin(mode)
+                    self.session.data['work'], self.reply, self.questions, self.looked = work, reply, [], []
+                    record, answer = self.ask(event='放学后', wish='紧张一点')
+                    self.assertEqual((len(self.questions), bool(self.looked), bool(record), self.mod() != self.before), (asked, done, done, done))
+                    if asked:
+                        self.assertEqual((self.questions[0]['title'], self.questions[0]['detail'], self.questions[0]['mod'] == self.before), ('看画面排演出', '事件：放学后\n要求：紧张一点\n对照画面调整站位、朝向、表情与动作，台词不变', True))
+                    if done:
+                        self.assertEqual((answer['event'], answer['changed'], [r['content'] for r in self.read('TalkCfg').values()]), (EVENT, len(answer['done']), [r['content'] for r in self.before['TalkCfg.json'].values()]))
+                        self.assertTrue(answer['done'][0].startswith('第 1 句“要不要说？”：') and '紧张一点' in self.looked[0])
+                        self.assertTrue(next(i for i in self.session.data['items'] if i['k'] == 'tool')['work'], 'what was changed hangs on the row of the tool')
+                        self.undo(record)
+                        self.assertEqual(self.mod(), self.before)
+
+    def test_nobody_looks_twice_at_the_same_and_a_failure_changes_nothing(self):
+        def work():
+            for wish in ('', '', '安静一点'):  # a program that has given up waiting calls once more
+                self.direct(event=EVENT, wish=wish)
+            base.studio_mcp.LiveHandler(self.helper, self.session).get_studio().edit_line(self.project.id, FIRST, text='说不说？')
+            self.direct(event=EVENT, wish='安静一点')
+        self.answers = []
+        self.answer(work)
+        asked = [text for text in self.looked if '初稿的演出' in text]
+        self.assertEqual((len(asked), self.answers[0] == self.answers[1]), (3, True))
+        there = self.mod()
+
+        def lost():
+            raise base.links.LinkError('连接已断开：工具已退出')
+        for directs, said in ((lost, '没有写入，演出保持原样。连接已断开'), (lambda: self.helper.stop(self.session.id) and '', '没有写入：本次回复已经结束。'), (lambda: self.session.data.update(mode='read') or '[2] 薛诗蕾 转身', '没有写入：当前为“仅讨论”。')):
+            self.directs = directs
+            self.assertTrue(self.ask(event=EVENT, wish='再来')[1]['error'].startswith(said), self.answers)
+            self.session.data['mode'] = 'auto'
+            self.assertEqual(self.mod(), there)
+        self.looked = []
+        self.write('EvtCfg', {**self.read('EvtCfg'), '901002': {'id': 901002, 'title': '空的', 'type': 1, 'talkId': [], 'condition': [], 'effect': []}})
+        for event, said in (('没有的事件', '找不到事件'), ('空的', '这个事件还没有对话。')):
+            self.assertIn(said, self.ask(event=event)[1]['error'])
+        self.assertEqual(self.looked, [])
 
 
 if __name__ == '__main__':

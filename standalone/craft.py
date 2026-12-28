@@ -1489,6 +1489,26 @@ def merged(add, mine):
     return [*first, *kept, *[a for a in new if a not in first and a not in last], *last]
 
 
+def _anew(n, names, bgs):
+    """The movements with which a scene begins once more on this line, in the same place: whoever still has something to do before they come in by themselves is there again, as they stood
+    or sat, so that everything written on the lines behind it goes on to fit."""
+    before, needed, seen, todo = n.did['before'], set(), set(), deque([(n, frozenset())])
+    while todo and len(seen) < 600:
+        k, came = todo.popleft()
+        if (id(k), came) in seen or k is not n and k.did['cut'] in ('new', 'same', 'first'):
+            continue
+        seen.add((id(k), came))
+        came |= {int(a[0]) for a in acts(k.row) if int(a[1]) in ENTER}
+        does = {int(a[0]) for a in acts(k.row) if int(a[1]) not in LEAVE}
+        needed |= {w for w in before if w not in came and (w in k.who or w in does or k.narr and ('你' in k.text if w == 0 else any(x in k.text for x in names.get(w, ()))))}
+        todo += [(x, came) for x in k.next]
+    out = [[w, 1002, 1, v[0] if v[0] in HOME else min(HOME, key=lambda side: abs(HOME[side] - v[1])), 0] for w, v in before.items() if w in needed or not needed]
+    seats = Stage(bgs, n.bg).step({'content': n.text, 'bg': -1, 'roles': out})['on']
+    for w, (_, x, y, face) in [(w, before[w]) for w in seats if w in before]:
+        out += [[w, 3007, 0]] * (face == -1) + [[w, 3004, round(x - seats[w][1]), 0]] * (abs(x - seats[w][1]) > 1) + [[w, 3008, y, 0]] * bool(y)
+    return out
+
+
 # ── what the original would not do ── a finding: {check, line, person, problem, fix, sure, text}; `fix` holds arguments of edit_line, or words
 def staged(event, talks, options, bgs, *, people, sex=None, background=True, tale=None):
     """What a player would see go wrong on the stage. The rules object to hardly any event of the original, see tools/build_craft.py --check."""
@@ -1539,10 +1559,10 @@ def staged(event, talks, options, bgs, *, people, sex=None, background=True, tal
                     if came is not None and any(e[0] == w for e in came.did['enter']):
                         say('还没找到就在台上', n, f'这一句才写到找到“{called(w)}”，此人在前面的对话 {came.t} 就已经站在台上。原版写到找到、看见、发现一个还没有说过话的人共 136 处，105 处让此人在这一句登场。', {'later': (came.t, w, on[w][0])}, w)
                 rest = [w for w in on if w]
-                if 0 not in on and rest and not n.phone and not n.cg and any(re.match('(?:这时|于是|突然|忽然)?你(?!们|的|还没|决定|打算)', c.strip()) for c in doing(n.text, 0, [0, *rest], people)):
+                if 0 not in on and (rest or not on and (d['cut'] or before(n) is None)) and not n.phone and not n.cg and any(re.match('(?:这时|于是|突然|忽然)?你(?!们|的|还没|决定|打算)', c.strip()) for c in doing(n.text, 0, [0, *rest], people)):
                     k = next((k for _, k in ahead(n, 3, lambda k: bool(k.did['cut'])) if not k.did['cut'] and any(e[0] == 0 for e in k.did['enter'])), None)
                     if k:
-                        say('主角不在台上', n, '旁白写到“你”的动作，台上只有别人，主角到后面开口时才出现。原版这样的旁白 10398 句中只有 43 句缺主角。', {'cast': {0: k.did['on'][0][0] if k.did['on'][0][0] in SIDE else free(on)}}, 0, len(rest) == 1)
+                        say('主角不在台上', n, '旁白写到“你”的动作，台上只有别人，主角到后面开口时才出现。原版这样的旁白 10398 句中只有 43 句缺主角。' if rest else '这一场从“你”的动作写起，台上却没有人，主角到后面才出现。原版这样开场的 2305 处，96% 在第一句就让主角站在台上。', {'cast': {0: k.did['on'][0][0] if k.did['on'][0][0] in SIDE else free(on)}}, 0, len(rest) == 1)
                 if 0 in after and len(on) > 1 and off(n.text, list(on), people):
                     way = ahead(n, 3, lambda k: bool(k.did['cut']))
                     if way and not any(k.did['cut'] or 0 in k.who or any(e[0] == 0 for e in k.did['leave']) for _, k in way):
@@ -1618,7 +1638,7 @@ def staged(event, talks, options, bgs, *, people, sex=None, background=True, tal
             if n.narr and LATER.match(n.text) and not d['cut'] and n.back is not None and n.code != 4006:
                 p = before(n)
                 if not (p and (p.did['cut'] or p.code == 4006)) and any(k >= 3 for k, _ in ahead(n, 3)) and not any(k.did['cut'] or k.code == 4006 for _, k in ahead(n, 1)):
-                    say('隔天没有转场', n, f'旁白已经写到“{LATER.match(n.text)[1]}”，画面仍停在原处，后面还有多句剧情。', '在这一句写 background；地点不变时写“黑屏”，并用 cast 重新安排登场。')
+                    say('隔天没有转场', n, f'旁白已经写到“{LATER.match(n.text)[1]}”，画面仍停在原处，后面还有多句剧情。', {'background': '黑屏', 'anew': _anew(n, names, bgs)})
         # ── where branches meet ──
         meet = defaultdict(list)
         for n in lines:

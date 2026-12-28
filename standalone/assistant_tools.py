@@ -1,8 +1,10 @@
 """Tools that only make sense for the assistant inside the editor: looking at the window, asking the author, showing
-pictures, and making new ones through the author's own image and audio services."""
+pictures, having somebody direct who sees the stage, and making new pictures and sounds through the author's own services."""
 import base64
 import io
+import json
 import re
+import zlib
 from pathlib import Path
 
 import wording
@@ -160,6 +162,74 @@ def view_picture(h, a):
     return {'_content': content or [{'type': 'text', 'text': '请在 path 中写明图片。'}]}
 
 
+# ── somebody who sees the stage goes over an event ──
+DIRECT = _tool('direct_event', '看画面排演出', '重排一个事件的演出：由看得到分镜的导演逐句调整站位、朝向、表情与动作，台词不变，约两分钟。作者嫌演出不好看、要求动起来或重排时才用；wish 照作者的原话写。',
+               {'event': {'type': ['string', 'integer']}, 'wish': {'type': 'string'}}, ['event'], False)
+SHOWS = 12  # so many changes are told one by one
+STAGE = re.compile('演出|站位|登场|退场|表情(?!包)|动作(?!游戏)|镜头|走位|画面|气泡|震动|闪白|朝向|走近|走动|转身|背对|面对面')
+
+
+def on_stage(helper, project, wish, *others):
+    """What the author wants to be seen, for whoever directs: `wish` as it is, but for messages and posts, which come on no stage, and whatever `others` (wishes about a whole
+    chapter) and the rules that hold for good say about the stage."""
+    import studio_craft
+    said = lambda text: [x.strip() for x in re.split(r'(?<=[。；！？\n])', str(text or '')) if x.strip()]
+    try:
+        memory = helper.memory.state(project)
+        rules = [r['text'] for r in memory['rows'] if r['kind'] == 'rule' and r['on'] and r['scope'] in ('all', project)] if memory['on'] else []
+    except OSError:  # held by somebody at this moment
+        rules = []
+    return '\n'.join(dict.fromkeys([x for x in said(wish) if not studio_craft.SMS.search(x) and not studio_craft.POST.search(x)] + [x for text in (*others, *rules) for x in said(text) if STAGE.search(x)]))[:1000]
+
+
+def directed(event, found):
+    """What has come of a look (assistant_eyes.look), for the assistant and for the row in the conversation."""
+    done, more = found['done'], len(found['done']) - SHOWS
+    note = ('' if found['saw'] and done else '对照画面逐句看过' if found['saw'] else '当前模型不能查看图片，按文字与坐标逐句看过') + ('' if done else '，没有需要改动的地方')
+    return {'event': event, 'changed': len(done), **({'done': [*done[:SHOWS], *([f'另有 {more} 处。'] if more > 0 else [])]} if done else {}), **({'left': found['left'][:6]} if found['left'] else {}), **({'note': note + '。'} if note else {}),
+            'next': '用一两句话告诉作者调整了什么。整个事件不必再用 suggest_staging 编排。'}
+
+
+def direct_event(h, a):
+    """It asks the model of the conversation twice, in a conversation of its own, and takes a minute or two: whoever has called may have given up by then and call again. One goes
+    after the other, and in the same answer the same event is only gone over again when something in it has changed. A stop, 仅讨论 and an error mean that nothing is written."""
+    import assistant_eyes
+    import assistant_reader
+    import assistant_story
+    from assistant_links import LinkError
+    s, helper, author, lock = h.session, h.assistant, h.get_studio(), h.assistant.server.location_lock
+    pid = s.data['project']
+    if not pid:
+        raise _error('编辑器中没有打开模组。')
+    with lock:
+        doc = author._load(pid)[1]
+        event = author._event_id(doc, a.get('event'))
+        if not author._own(doc, 'events', event):
+            raise _error('只能编排本模组的事件。要修改原版事件先用 adopt_original 放进模组。')
+        if not author._chain(doc, event):
+            raise _error('这个事件还没有对话。')
+
+    def now():
+        with lock:
+            doc = author._load(pid)[1]
+            return zlib.crc32(json.dumps([doc['talks'][str(t)] for t in author._chain(doc, event)], sort_keys=True).encode())
+
+    def goes_on(words):
+        if s.stopping or s.data['mode'] == 'read':  # also right before it is written
+            raise assistant_reader.Stopped
+    try:
+        with assistant_reader.turn(s, 'directing'):
+            asked = [assistant_story.turn(s), event, str(a.get('wish') or '').strip()]
+            if s.directed.get('of') != [*asked, now()]:
+                found = assistant_eyes.look(helper, s, author, pid, event, on_stage(helper, pid, asked[2]), goes_on)
+                s.directed = {'of': [*asked, now()], 'answer': directed(event, found)}
+            return s.directed['answer']
+    except assistant_reader.Stopped:
+        raise _error('没有写入：' + ('当前为“仅讨论”。' if s.data['mode'] == 'read' else '本次回复已经结束。' if s.stopping or s.deleted or not s.running else '该事件已不在模组中。'), 'not_allowed') from None
+    except LinkError as error:
+        raise _error('没有写入，演出保持原样。' + wording.told(error), 'no_answer') from None
+
+
 # ── what a tool is about to write, for an author who wants to see it first ──
 SAID = {'title': '名称', 'name': '名称', 'storyline': '剧情线', 'when': '触发时机', 'who': '人物', 'place': '地点', 'time': '时间', 'after': '前置事件', 'not_after': '不得发生过', 'after_option': '前置选项', 'condition': '触发条件', 'chance': '触发概率', 'times': '触发次数', 'action': '行动', 'item': '物品', 'target': '目标',
         'speaker': '说话人', 'displayName': '显示名称', 'text': '内容', 'enter': '登场', 'cast': '登场人物', 'expression': '表情', 'expressions': '表情', 'feelings': '情绪', 'outfit': '服装', 'exit': '退场', 'background': '背景', 'sound': '音效', 'music': '背景音乐', 'cg': 'CG', 'screen': '屏幕效果', 'actions': '动作', 'effect': '效果', 'reward': '奖励', 'check': '成功判定', 'next': '下一句', 'next_if_failed': '判定失败后的下一句', 'after_line': '须听过的台词', 'favor': '好感要求', 'exclude': '互斥事件', 'before': '插在此事件之前', 'then': '结束后播放', 'copy_of': '复制自', 'replace': '替换文字', 'split_at': '拆分起点', 'merge': '并入本事件', 'add_condition': '增加条件', 'remove_condition': '去掉条件',
@@ -250,6 +320,8 @@ def told(assistant, session, name, given, limit=60):
                     walk({n: y for n, y in x.items() if n != head}, deep + 1)
             else:
                 out.append(f"{pad}{SAID.get(k, '其他设置')}：{'不自动编排' if v == 'manual' else short(v)}")
+    if name == 'direct_event':
+        return '\n'.join(filter(None, [f"事件：{title('EvtCfg', given.get('event'))}", given.get('wish') and f"要求：{given['wish']}", '对照画面调整站位、朝向、表情与动作，台词不变']))
     if name in ('suggest_staging', 'score_event'):
         event, felt = given.get('event'), given.get('feelings') or {}
         out = [f"事件：{'、'.join(str(title('EvtCfg', x)) for x in (event if isinstance(event, list) else [event]))}" if event else f"剧情线：{given.get('storyline')}"]
@@ -259,6 +331,9 @@ def told(assistant, session, name, given, limit=60):
         out += ['情绪：'] * bool(felt) + [f'　{line(k, event)}：{short(v)}' for k, v in felt.items()]
         if name == 'score_event':
             return '\n'.join([*out, '替换已有的配乐' if given.get('replace') else '已有的配乐不变', *(['必须配乐'] if given.get('always') else [])])
+        if given.get('orders'):  # “[16] 主角 走近 罗晓纯”
+            said = [re.match(r'\W*(?:第\s*)?(\d+(?:\s*[、,，]\s*\d+)*)[\s句]*\W*(.*)', row) or ['', '', row.strip()] for x in ([given['orders']] if isinstance(given['orders'], str) else given['orders']) for row in str(x).split('\n') if row.strip()]
+            return '\n'.join([*out, *('、'.join(line(n, event) for n in re.findall(r'\d+', m[1])) + ('：' if m[1] else '') + m[2] for m in said[:limit])]) + (f'\n……共 {len(said)} 处' if len(said) > limit else '')
         return '\n'.join([*out, '补上登场、站位、表情、动作与退场，' + ('替换这些句子已有的表情' if given.get('replace') else '已有的演出不变')])
     if name == 'json_file':
         if given.get('repair'):
@@ -299,9 +374,10 @@ def tools(assistant, session):
     out = [
         _tool('open_in_editor', '在编辑器中打开', '让编辑器窗口跳转到某条内容，便于作者查看。完成新建或修改后可打开最主要的一条。', {'table': {'type': 'string', 'description': '配置表名，例如 EvtCfg、PersonCfg、ItemCfg'}, 'id': {'type': ['string', 'integer']}}, ['table', 'id']),
         _tool('ask_user', '向作者提问', '仅在缺少关键信息、且无法从模组内容判断时使用。一次一个问题，尽量给出可选的答案。', {'question': {'type': 'string'}, 'options': {'type': 'array', 'items': {'type': 'string'}, 'description': '可选答案，二至五个'}}, ['question']),
-        _tool('show_tutorial', '制作操作教程', '作者询问某项操作的方法时，制作一份带画面指引的教程：逐步带到对应页面，圈出要操作的位置。三至八步，先用 read_guide(topic="界面") 查页面与位置编号。', {'title': {'type': 'string'}, 'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {'page': {'type': 'string', 'description': '页面编号'}, 'at': {'type': 'string', 'description': '页面中的位置编号'}, 'field': {'type': 'string', 'description': '或写字段名'}, 'button': {'type': 'string', 'description': '或写按钮文字'}, 'title': {'type': 'string', 'description': '本步标题，八字以内'}, 'text': {'type': 'string', 'description': '本步说明，一至两句'}}, 'required': ['page', 'text']}}}, ['title', 'steps']),
-        _tool('read_errors', '读取报错记录', '读取编辑器最近的错误日志与游戏日志中的报错，用于分析原因。作者贴出报错时，把其中一段原文写进 text 查找对应记录。', {'text': {'type': 'string'}, 'count': {'type': 'integer', 'description': '编辑器日志的条数，默认 5'}}),
-        _tool('view_picture', '查看图片', '查看模组图片、原版图片或本机图片，最多六张。path 写图片路径：模组图片如 Mods/…，原版图片如 bg/…、role_full/…、cg/…，本机图片写完整路径。', {'path': {'type': ['string', 'array'], 'items': {'type': 'string'}}, 'mod': {'type': 'string'}}, ['path']),
+        _tool('show_tutorial', '制作操作教程', '作者问操作方法时，制作带画面指引的教程：逐步带到对应页面，圈出要操作的位置。三至八步，先用 read_guide(topic="界面") 查页面与位置编号。', {'title': {'type': 'string'}, 'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {'page': {'type': 'string', 'description': '页面编号'}, 'at': {'type': 'string', 'description': '页面中的位置编号'}, 'field': {'type': 'string', 'description': '或写字段名'}, 'button': {'type': 'string', 'description': '或写按钮文字'}, 'title': {'type': 'string', 'description': '本步标题，八字以内'}, 'text': {'type': 'string', 'description': '本步说明，一至两句'}}, 'required': ['page', 'text']}}}, ['title', 'steps']),
+        _tool('read_errors', '读取报错记录', '读取编辑器与游戏最近的报错。作者贴出报错时，把其中一段原文写进 text 查找对应记录。', {'text': {'type': 'string'}, 'count': {'type': 'integer', 'description': '编辑器日志的条数，默认 5'}}),
+        _tool('view_picture', '查看图片', '查看图片，最多六张。path：模组图片如 Mods/…，原版图片如 bg/…、role_full/…、cg/…，本机图片写完整路径。', {'path': {'type': ['string', 'array'], 'items': {'type': 'string'}}, 'mod': {'type': 'string'}}, ['path']),
+        DIRECT,
     ]
     import assistant_art
     import assistant_media
@@ -312,7 +388,7 @@ def tools(assistant, session):
     return out + assistant_story.tools() + assistant_writer.tools() + assistant_memory.tools() + assistant_art.tools() + assistant_media.tools(assistant) + assistant_web.tools(session.data['link'])
 
 
-CALLS = {'open_in_editor': {'run': open_in_editor}, 'ask_user': {'run': ask_user, 'free': True}, 'view_picture': {'run': view_picture, 'free': True}, 'show_tutorial': {'run': show_tutorial, 'free': True}, 'read_errors': {'run': read_errors, 'free': True}}
+CALLS = {'open_in_editor': {'run': open_in_editor}, 'ask_user': {'run': ask_user, 'free': True}, 'view_picture': {'run': view_picture, 'free': True}, 'show_tutorial': {'run': show_tutorial, 'free': True}, 'read_errors': {'run': read_errors, 'free': True}, 'direct_event': {'run': direct_event, 'free': True}}
 
 
 def find(name):

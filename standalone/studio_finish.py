@@ -76,10 +76,10 @@ def ready(finding):
     return [x for x in out if isinstance(x.get('talk_id'), int) and len(x) > 1 and set(x) <= SEEN and (not chosen(x) or '的画面，显示的是默认' in finding['problem'])]
 
 
-def rehearsed(author, mod, event):
-    """The event played on so many ways that every option is chosen once: ([what play_event says of each], whether there was a way to every option). A question on the way is met
+def ways(author, doc, event, play):
+    """An event played on so many ways that every option is chosen once: ([what `play`(picks) gives for each], whether there was a way to every option). A question on the way is met
     or not: which one is chosen is decided when it comes up, first what nobody has chosen yet, then what leads to a question where that is so."""
-    doc, tried, out = author._load(mod)[1], set(), []
+    tried, out = set(), []
     fresh = lambda t: any(o not in tried for o in choices(doc['talks'][str(t)]) if str(o) in doc['options'])
 
     def choose(at, options, open_):
@@ -90,13 +90,20 @@ def rehearsed(author, mod, event):
         return n
     for _ in range(WAYS):
         before = len(tried)
-        try:
-            out.append(studio_stage.play(author, mod, event, picks=choose))
-        except AgentError as error:  # what was staged stays, and so does what was found on the other ways
-            out.append({'lines': [], 'problems': [error.message]})
+        out.append(play(choose))
         if len(tried) == before or not any(map(fresh, author._chain(doc, event))):
             break
     return out, not any(map(fresh, author._chain(doc, event)))
+
+
+def rehearsed(author, mod, event):
+    """What play_event says of all these ways, and whether every option was reached."""
+    def play(picks):
+        try:
+            return studio_stage.play(author, mod, event, picks=picks)
+        except AgentError as error:  # what was staged stays, and so does what was found on the other ways
+            return {'lines': [], 'problems': [error.message]}
+    return ways(author, author._load(mod)[1], event, play)
 
 
 @contextmanager
@@ -272,5 +279,4 @@ def _finished(author, mod, some, step):
 def _told(did, failed):
     """What was laid on, in one sentence, and what therefore need not be done."""
     parts, count = ['站位、表情与动作', *(['开场背景'] if any(d['opened'] for d in did) else []), *(['音乐'] if any(d['scored'] for d in did) else [])], sum(d['ways'] for d in did)
-    return (f'{len(did)} 个事件的' if len(did) > 1 or failed else '') + ('、'.join(parts[:-1]) + '和' if len(parts) > 1 else '') + parts[-1] + f'已按原版习惯编排，{("每个选项都" if all(d.get("every", True) for d in did) else f"{count} 种走法都") if count > 1 else ""}试播过。' + \
-        '不必再用 suggest_staging、play_event' + (' 与 score_event' if any(d['scored'] for d in did) else '') + '；要求不同的演出时用 edit_line 改。'
+    return (f'{len(did)} 个事件的' if len(did) > 1 or failed else '') + ('、'.join(parts[:-1]) + '和' if len(parts) > 1 else '') + parts[-1] + f'已按原版习惯编排，{("每个选项都" if all(d.get("every", True) for d in did) else f"{count} 种走法都") if count > 1 else ""}试播过。不必重做，个别句子用 edit_line 改。'

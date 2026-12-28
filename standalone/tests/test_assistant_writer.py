@@ -1,5 +1,6 @@
 """The editor writes an agreed outline chapter by chapter. A pen stands where Codex or Claude Code would be: the test says what it writes, for the
 writer and for the second reader. The mod and the game are the made-up ones of the other tests."""
+import contextlib
 import json
 import re
 import threading
@@ -75,6 +76,17 @@ class Texts(unittest.TestCase):
         text = '梁超：走吗？\n- 走\n你出了门。\n梁超：进去吗？\n- 进去\n- 不进去\n你回到家。'
         self.assertEqual(writer.tidy(text, {**m, **NAMES}), text, 'a question is only put in order when it is one of the outline')
 
+    def test_a_choice_that_was_written_twice_does_not_end_the_whole_storyline(self):
+        """A model put the question of the last chapter into both of its scenes, saw it itself, and was not allowed to take one away: the choices of an outline are protected."""
+        m = {'options': ['坐她旁边', '陪她收拾'], 'chapter': {}, **NAMES}
+        story = '梁超：合影了！\n{}【第 2 场】\n【背景：教室】\n你打算：\n- 坐她旁边\n  罗晓：放这儿。\n- 陪她收拾\n  你抄起扫帚。'
+        self.assertEqual(writer.tidy(story.format('- 坐她旁边【结束】\n- 陪她收拾【结束】\n'), m), story.format(''), 'with nothing behind them they go by themselves')
+        twice = story.format('- 坐她旁边\n  你坐下。\n- 陪她收拾\n  你起身。\n')
+        self.assertEqual(writer.tidy(twice, m), twice, 'what somebody has written is for the writer to take away')
+        self.assertIn('写了两次', writer.lacking(twice, {**m, 'owed': [], 'apart': False}, None)[0][1])
+        self.assertEqual(writer.mended(twice, '[2-]\n[3-]\n[4-]\n[5-]', m['options']), story.format(''))
+        self.assertEqual(writer.offered(writer.mended(story.format(''), '[5-]\n[6-]', m['options'])), {'坐她旁边': 1, '陪她收拾': 1}, 'the last one stays')
+
     def test_what_an_outline_gives_arrives_in_the_words_of_the_tools(self):
         text = '梁超：去吗？\n- 去\n  主角：走。\n  你们出了门。\n- 不去\n  梁超：好吧。\n罗晓：回来啦？\n你点点头。'
         def given(gains, text=text, **more):
@@ -133,6 +145,19 @@ class Texts(unittest.TestCase):
         self.assertEqual(writer.mended(text, '[3]  罗晓：修好了。\n[4]  罗晓：你听。', inside=below), text.replace('罗晓：', '  罗晓：'))
         self.assertEqual(writer.unheld(text.replace('\n罗晓：', '\n  罗晓：')), [])
 
+    def test_another_day_is_another_scene(self):
+        text = '【第 1 场】\n【背景：教室】\n第二天一早，你来得很早。\n罗晓：早。\n第二天，她又把复读机带来了。\n罗晓：你听。\n- 去修\n  几天后，你们去了修理铺。\n  罗晓：好了？\n  老板说再等等。\n  罗晓：唉。\n- 不修\n  罗晓：算了。\n【第 2 场】\n【背景：操场】\n次日的体育课上，她没有来。\n罗晓：我在这。\n主角：（喘气）我、我跑来的！\n一个月后，带子寄到了。\n罗晓：你听。'
+        found = writer.leaps(text)
+        self.assertEqual([(n, re.search('“(.*?)”', say)[1]) for n, say in found], [(5, '第二天'), (8, '几天后')], 'neither the first line, nor a scene of its own, nor what the last lines tell of later')
+        mended = writer.mended(text, '[5] 【背景：黑屏】【气氛：平淡／日常闲聊】第二天，她又把复读机带来了。\n[8] 【背景：街道】几天后，你们去了修理铺。', ['去修', '不修'])
+        self.assertEqual((writer.leaps(mended), writer.offered(mended), '\n  【背景：街道】几天后' in mended), ([], writer.offered(text), True))
+        for answer in ('[4+] 【第 3 场】\n[4+] 【背景：操场】\n[4+] 【气氛：平淡／日常闲聊】', '[5] 【第 3 场】【背景：操场】第二天，她又把复读机带来了。'):
+            mended = writer.mended(text, answer, ['去修', '不修'])
+            self.assertEqual(([n for n, _ in writer.leaps(mended)], len(writer.parts(mended)), mended.count('第 3 场')), ([10 if '+' in answer else 8], 2, 0), 'a scene that comes in between gets no number')
+        same = writer.darkened(text.replace('操场', '教室').split('\n'))
+        self.assertEqual((same[14], same.count('【背景：教室】')), ('【背景：黑屏】', 1), 'the picture that is there already would show nothing of the night in between')
+        self.assertEqual(writer.darkened(['【背景：教室】', '你来了。', '【背景：教室】', '罗晓还在。']), ['【背景：教室】', '你来了。', '【背景：教室】', '罗晓还在。'], 'the same day goes on')
+
     def test_the_author_reads_no_word_of_a_tool(self):
         for said, shown in (('“绞带”没有背景音乐，台词定稿后用 score_event 按气氛分段。', '“绞带”没有背景音乐。'), (writer.in_words('“好。”的 effect：没有名为“信任度”的属性。请写编号，可用 find 查找。'), '“好。”的效果：没有名为“信任度”的属性。'), ('全段没有动作。 修复：suggest_staging {"event": 5}', '全段没有动作。')):
             self.assertEqual(writer.plain(said), shown)
@@ -150,10 +175,10 @@ class Pen(links.Driver):
     def stop(self): self.stopping = True
 
     def prompt(self, parts):
-        case, text, who = self.link['case'], parts[0]['text'], 'reader' if '第一次玩到' in self.rules else 'writer'
+        case, text, who = self.link['case'], parts[0]['text'], 'reader' if '第一次玩到' in self.rules else 'director' if '演出导演' in self.rules else 'writer'
         case.requests.append((who, text))
         said, usual = case.say(who, text), SMALL if BRIEF in text else {1: FIRST, 2: SECOND}
-        self.emit({'t': 'text', 'id': uuid.uuid4().hex, 'delta': said if said is not None else '没有问题' if who == 'reader' else '[1] =' if '只交回要改的行' in text else usual[1 if '写第 1 章' in text else 2]})
+        self.emit({'t': 'text', 'id': uuid.uuid4().hex, 'delta': said if said is not None else '没有问题' if who == 'reader' else '完成' if who == 'director' else '[1] =' if '只交回要改的行' in text else usual[1 if '写第 1 章' in text else 2]})
 
 
 class Writes(Assisted):
@@ -167,6 +192,7 @@ class Writes(Assisted):
         for change in (patch.dict(links.DRIVERS, {'acp': Pen}), patch.object(studio_finish, '_laid', self.staging), patch.object(writer, 'UNSAVED', 0)):  # there is no window that would save
             change.start()
             self.addCleanup(change.stop)
+        self.helper.configure({'look': False})  # nobody looks at the stage: that has tests of its own (Looks), and switched off everything is as it was without
         self.plan(JAM, RAIN)
 
     def staging(self, author, mod, event, beats=(), only=None, there=None, *_):
@@ -312,6 +338,12 @@ class Runs(Writes):
             self.assertIn(word, text)
         self.assertIn('有一处设置无法识别，已略去：【效果：信任度 +5】', left, 'the words stay, and the author hears of it')
 
+    def test_a_scene_that_lost_its_mark_is_not_written_a_second_time(self):
+        """Two scenes were announced, both stand there, and 【第 2 场】 was forgotten: asked for once more, the choice would be in the chapter twice."""
+        self.say = lambda who, text: FIRST.replace('【第 2 场】\n', '') if who == 'writer' and '只交回要改的行' not in text else None
+        run = self.order(keys=['jam'])
+        self.assertEqual((run['state'], [x for x in self.asked() if '没有写完' in x], writer.offered(self.script(run, 0))['去修']), ('done', [], 1))
+
     def test_what_a_chapter_cannot_hold_is_left_to_be_done(self):
         self.plan({**JAM, 'gains': '选“去修”：获得物品：新谱子', 'staging': '当晚收到罗晓发来的短信'}, RAIN)
         self.say = lambda who, text: self.helper.stop(self.session.id) and None if '写第 2 章' in text else None
@@ -331,6 +363,14 @@ class Runs(Writes):
         self.over()
         given = self.requests[-1][1]
         self.assertTrue('save_records' in given and 'save_messages' not in given, 'what has been done meanwhile is not asked for again')
+
+    def test_a_script_that_goes_on_to_another_day_is_handed_back(self):
+        late = SMALL[1].replace('\n罗晓（担心）：你说怎么办？', '\n第二天，她又把复读机带来了。\n罗晓（担心）：你说怎么办？')
+        self.say = lambda who, text: late if '写第 1 章' in text else f"[{re.search('(?m)^(\\d+) 第二天', text)[1]}] 【背景：黑屏】【气氛：不安担忧／谈心】第二天，她又把复读机带来了。" if '只交回要改的行' in text else None
+        run = self.order(keys=['jam'], wish=BRIEF)
+        self.assertRegex(self.requests[-1][1], '从“第二天”起已经是另一天，.*这里要另起一场')
+        row = next(r for r in self.read('TalkCfg').values() if r['content'].startswith('第二天'))
+        self.assertEqual((self.states(run), row['bg']), (('done', ['done']), -1), 'the picture goes dark, and everybody comes in anew')
 
     def test_whoever_nobody_knows_is_told_by_the_narrator(self):
         self.say = lambda who, text: SMALL[1].replace('- 去修', '传达室大爷（生气）：还不回家？\n- 去修', 1) if '写第 1 章' in text else None
@@ -690,6 +730,202 @@ class Meanwhile(Writes):
         self.say, self.session.data['title'] = say, '修磁带'
         run = self.order(wish=BRIEF)
         self.assertEqual((said, self.states(run), self.titles()), (['这份大纲正在对话“修磁带”中编写。编写结束或停止后再开始。'], ('done', ['done', 'done']), ['绞带', '走廊录音']))
+
+
+class Looks(Writes):
+    """After a chapter is in the mod somebody who sees the stage goes over it: the real assistant_eyes, only its model is the pen of these tests. Whatever goes wrong meanwhile
+    costs the look and never the chapter, and a chapter and its look are one record."""
+    ORDERS = '[2] 罗晓 走近 主角\n[4] 罗晓 坐下\n[6] 罗晓 起身'
+
+    def setUp(self):
+        super().setUp()
+        self.helper.configure({'look': True})
+
+    def staging(self, author, mod, event, *_):
+        """As in the other tests, with somebody on the stage."""
+        first = min(int(k) for k in self.read('TalkCfg') if int(k) // 1000 == event)
+        author.edit_line(mod, first, cast={'罗晓': '左', '主角': '右'}, background='教室')
+        return [], [], {'opened': True, 'scored': False, 'ways': 2}
+
+    def directs(self, first=None, then=None):
+        """The director gives ORDERS once and is content with what comes of them. `first`: what happens while they look for the first time."""
+        def say(who, text):
+            if who != 'director':
+                return then and then(who, text)
+            if '初稿的演出' not in text:
+                return None
+            self.there = json.loads(self.session.path.read_bytes())['items'], self.story()
+            return first and first() or self.ORDERS
+        return say
+
+    def looks(self):
+        return [text for who, text in self.requests if who == 'director' and '初稿的演出' in text]
+
+    def staged(self, run, n=0):
+        """Who does what in a chapter, by the number of the line."""
+        lines = sorted(int(k) for k in self.read('TalkCfg') if int(k) // 1000 == run['rows'][n]['event'])
+        return {k: [a[1] for a in self.read('TalkCfg')[str(t)]['roles'] or []] for k, t in enumerate(lines, 1)}
+
+    def test_a_chapter_and_the_look_at_it_are_one_record(self):
+        free = []
+        self.say = self.directs(lambda: threading.Thread(target=lambda: free.append(self.server.location_lock.acquire(timeout=1) and not self.server.location_lock.release())).start())
+        run = self.order(keys=['jam'], wish=BRIEF)
+        row, before = run['rows'][0], {**self.mod()}
+        items, there = self.there
+        card, then = next(i for i in items if i['k'] == 'changes'), next(i for i in items if i['k'] == 'write')['rows'][0]
+        self.assertEqual((then['state'], then['turn'], card['turn'], 'open' in then, there['TalkCfg.json'].keys() == before['TalkCfg.json'].keys(), free), ('look', row['turn'], row['turn'], False, True, [True]), 'complete and on disk before anybody is asked, and nothing is locked')
+        self.assertEqual((self.states(run), row['look']['count'], len(self.records()), len([*(self.helper.root / 'undo' / self.session.id).iterdir()]), len(self.looks())), (('done', ['done']), 3, 1, 1, 1))
+        self.assertRegex(row['look']['said'][0], '^第 2 句“[^”]+”：罗晓走近主角。$')
+        self.assertIn(3004, self.staged(run)[2])
+        self.assertEqual([(i['name'], i['status'], i['of'] == run['id'], bool(i.get('work'))) for i in self.session.data['items'] if i['k'] == 'tool'][-1], ('direct_event', 'ok', True, True))
+        self.assertIn('不必重新编排', self.session.data['told'])
+        whole = self.story()
+        self.assertEqual((self.toggle(row)['kept'], self.of(row['event']), row['state'], 'look' in row), (0, set(), 'gone', False), 'one click takes back both')
+        self.toggle(row, True)
+        self.assertEqual((self.story() == whole, row['look']['count']), (True, 3), 'and brings back both')
+
+    def test_whatever_goes_wrong_costs_the_look_and_never_the_chapter(self):
+        import assistant_eyes
+        def lost(): raise links.LinkError('连接已断开：工具已退出')
+        def broken(*_, **__): raise ValueError('no such picture')
+        write, on = api.StudioStore._write_files, lambda: self.session.data['items'][-1].get('name') == 'direct_event'
+        def held(store, project, files, expected):
+            if on():
+                raise PermissionError(13, 'held')
+            return write(store, project, files, expected)
+        stop, talk = lambda: self.helper.stop(self.session.id) and None, lambda: self.session.data.update(mode='read')
+        self.plan(JAM, {**RAIN, 'after_option': None})
+        for what, first, change, ends in (('a connection', lost, None, 'done'), ('a stop', stop, None, 'stop'), ('仅讨论', talk, None, 'stop'), ('a mistake', None, patch.object(assistant_eyes, 'look', broken), 'done'), ('a file', None, patch.object(api.StudioStore, '_write_files', held), 'done')):
+            with self.subTest(what):
+                self.session.data['mode'], self.requests, logged = 'auto', [], []
+                self.say = self.directs(first)
+                with patch.object(self.server.error_logs, 'write', lambda error=None, **_: logged.append(error)), change or contextlib.nullcontext():
+                    run = self.order(wish=BRIEF, keys=None if change is None else ['jam'])
+                row = run['rows'][0]
+                self.assertEqual((run['state'], row['state'], row.get('look'), bool(logged)), (ends, 'done', {'missed': True} if ends == 'done' else None, change is not None))
+                if change is None:  # the run goes on, or ends as it does anywhere else
+                    self.assertEqual((run['rows'][1]['state'], run['why']), ('done' if ends == 'done' else 'wait', '当前为“仅讨论”，编写已停止。' if what == '仅讨论' else ''))
+                self.assertTrue(self.story()['TalkCfg.json'][f"{row['event']}001"]['roles'] and 3004 not in self.staged(run)[2], 'staged as before, and nothing beside it')
+                for r in run['rows']:
+                    if r['state'] == 'done':
+                        self.toggle(r)
+                        self.assertEqual(self.of(r['event']), set())
+
+    def test_the_editor_is_closed_while_somebody_looks(self):
+        """At four moments: while the director thinks, when the record knows of the changes and the mod does not, when the mod has them, and when their card is still to come."""
+        write, wrote = api.StudioStore._write_files, assistant.Assistant._wrote
+        def crash():
+            kept.append(self.session.path.read_bytes())
+            raise SystemExit
+
+        def before(store, *given):
+            return crash() if self.looks() else write(store, *given)
+
+        def after(store, *given):
+            write(store, *given)
+            return crash() if self.looks() else None
+
+        def told(helper, *given):
+            wrote(helper, *given)
+            return crash() if self.looks() else None
+        for change, there in ((None, False), (patch.object(api.StudioStore, '_write_files', before), False), (patch.object(api.StudioStore, '_write_files', after), True), (patch.object(assistant.Assistant, '_wrote', told), True)):
+            with self.subTest(there=there, change=change and change.attribute):
+                kept, self.requests = [], []
+                self.say = self.directs(None if change else crash)
+                self.plan(JAM)
+                with patch('threading.excepthook'), patch.object(writer.Run, 'show', self.shown(writer.Run.show, kept)), change or contextlib.nullcontext():
+                    self.order(wish=BRIEF)
+                self.session.path.write_bytes(kept[0])
+                self.reopen()
+                run = next(i for i in reversed(self.session.data['items']) if i['k'] == 'write')
+                row, whole = run['rows'][0], self.story()
+                self.assertEqual((self.states(run), 3004 in self.staged(run)[2], len([i for i in self.records() if i['turn'] == row['turn']])), (('done', ['done']), there, 1))
+                self.toggle(row)
+                self.assertEqual(self.of(row['event']), set())
+                self.toggle(row, True)
+                self.assertEqual(self.story(), whole, 'and it comes back as it was')
+                self.toggle(row)
+
+    def shown(self, show, kept):
+        """A closed editor puts nothing on disk any more, although in here the thread goes through its last steps."""
+        return lambda run, *given, **more: None if kept else show(run, *given, **more)
+
+    def test_what_the_author_does_while_somebody_looks_stays(self):
+        def meanwhile():
+            event = str(next(int(k) // 1000 for k in self.there[1]['TalkCfg.json'] if int(k) // 1000 != 901001))
+            second, fourth = ({**self.read('TalkCfg')[f'{event}00{n}'], 'content': f'作者改过的第 {n} 句。'} for n in (2, 4))
+            self.author(TalkCfg={'set': {f'{event}002': second}, 'remove': [], 'base': {f'{event}002': self.read('TalkCfg')[f'{event}002']}})
+            self.draft({'rows': {'talks': {'set': {f'{event}004': fourth}, 'remove': [], 'base': {f'{event}004': self.read('TalkCfg')[f'{event}004']}}}})
+        self.say, self.ORDERS = self.directs(meanwhile), '[2] 罗晓 走近 主角\n[4] 罗晓 坐下\n[6] 主角 转身'
+        run = self.order(keys=['jam'], wish=BRIEF)
+        row, codes = run['rows'][0], self.staged(run)
+        self.assertEqual((self.states(run), row['look']['count'], 3004 in codes[2], codes[4], 3005 in codes[6]), (('done', ['done']), 1, False, [], True), 'one line is saved and another is not: both stay as they are')
+        self.assertEqual(self.read('TalkCfg')[f"{row['event']}002"]['content'], '作者改过的第 2 句。')
+        self.draft()
+        self.toggle(row)
+        self.assertEqual(self.of(row['event']), set())
+        gone = lambda: self.hand().delete_event(self.project.id, next(i for i in self.session.data['items'] if i['k'] == 'write' and i['rows'][0]['state'] == 'look')['rows'][0]['event']) and None
+        self.say = self.directs(gone)
+        self.plan({**JAM, 'title': '另一章', 'key': 'x'})
+        run = self.order(wish=BRIEF)
+        self.assertEqual((self.states(run), 'look' in run['rows'][0], [k for k in self.read('TalkCfg') if int(k) // 1000 == run['rows'][0]['event']], self.titles(), self.errors), (('done', ['done']), False, [], [], []), 'the author has deleted it, and it stays deleted')
+
+    def test_when_nobody_looks(self):
+        run = self.order(keys=['jam'], wish=BRIEF)
+        self.assertEqual((len(self.looks()), 'look' in run['rows'][0]), (1, False), 'nothing was to be changed: nothing is said about it')
+        self.toggle(run['rows'][0])
+        few = scene(1, '教室', 2, ASKS) + '\n【完】'
+        for what, change, say in (('switched off', lambda: self.helper.configure({'look': False}), None), ('a chapter of a few lines', lambda: self.helper.configure({'look': True}), few), ('the last of the allowance', lambda: None, None)):
+            self.requests = []
+            change()
+            self.reopen()
+            self.assertEqual(self.helper.overview()['settings']['look'], what != 'switched off', 'the switch stays where it was put')
+            left = iter([60, 5, 5])
+            with patch.object(self.helper, 'quota', lambda link: {'rows': [{'name': '每周', 'left': next(left, 5) if what == 'the last of the allowance' else 60}]}):
+                self.say = lambda who, text: say if '写第 1 章' in text else None
+                run = self.order(keys=['jam'], wish=BRIEF)
+            self.assertEqual((self.states(run), self.looks()), (('done', ['done']), []), what)
+            self.toggle(run['rows'][0])
+        self.change(lambda row: row['events'].pop(0))
+        self.say = lambda who, text: self.hand().create_events(self.project.id, [{'key': 'rain', 'title': '走廊录音', 'lines': [{'text': f'第 {n} 句。'} for n in range(14)]}], storyline='旧磁带') and None if '写第' in text else None
+        self.change(lambda row: row['events'][0].pop('after_option'))
+        self.assertEqual((self.order(wish=BRIEF)['rows'][0]['note'], self.looks()), ('已由作者编写', []))
+
+    def test_a_chapter_that_is_written_again_is_looked_at_again(self):
+        self.say = self.directs()
+        run = self.order(keys=['jam'], wish=BRIEF)
+        row, old = run['rows'][0], self.story()
+        run = self.order('write-again', run=run['id'], key='jam')  # word for word the same, and the same orders
+        self.assertEqual((self.states(run), len(self.looks()), len(row['below']), row['look']['count'], self.story() == old), (('done', ['done']), 2, 1, 3, True))
+        self.toggle(row)
+        self.assertEqual((self.story() == old, row['state']), (True, 'done'), 'every line belongs to both versions')
+        self.toggle(row, True)
+        self.say, self.ORDERS = self.directs(then=anew), '[1] 主角 转身'
+        run = self.order('write-again', run=run['id'], key='jam')
+        self.assertEqual(('主角转身' in row['look']['said'][0], '后门' in self.script(run, 0)), (True, True))
+        self.toggle(row)
+        self.assertEqual((row['look']['count'], self.story() == old), (3, True), 'the row says of each version what was changed in it')
+
+    def test_what_the_look_has_put_right_is_not_left_to_be_done(self):
+        import assistant_eyes
+        gone, stays = ({'where': '第 1 句', 'problem': problem, 'fix': ''} for problem in ('有人没有登场。', '有人离得太远。'))
+        found = {'done': [f'第 {n} 句“好”：罗晓起身。' for n in range(1, 15)], 'left': ['第 3 句“好”：两人重叠。'], 'saw': False}
+        with patch.object(studio_finish, '_laid', lambda *_: ([gone, stays], ['第 2 句看不到说话人。', '第 5 句没有背景。'], {'opened': True, 'scored': False, 'ways': 2})), patch.object(assistant_eyes, 'look', lambda *_: found), \
+                patch.object(studio_craft, 'review', lambda *_, **__: {'problems': [stays]}), patch.object(studio_finish, 'rehearsed', lambda *_: ([{'problems': ['第 5 句没有背景。']}], True)):
+            run = self.order(keys=['jam'], wish=BRIEF)
+        row, card = run['rows'][0], self.records()[0]
+        self.assertEqual((row['left'], card['left']), (['有人离得太远。', '第 5 句没有背景。', '第 3 句“好”：两人重叠。'],) * 2)
+        self.assertEqual((row['look']['count'], len(row['look']['said']), row['look']['saw'], card['look'] == row['look']), (14, 12, False, True), 'a dozen in words, of the rest how many')
+        self.assertNotIn('没有登场', self.session.data['told'])
+
+    def test_the_director_hears_what_the_author_wants_to_see(self):
+        self.plan({**JAM, 'staging': '两人整场隔着半个舞台。当晚收到罗晓发来的短信。'}, RAIN)
+        self.helper.memory.add('rule', '演出里不用震动')
+        self.helper.memory.add('rule', '台词不超过二十字')
+        self.order(keys=['jam'], wish=BRIEF + '，结尾轻松一些。镜头安静一点')
+        said = self.looks()[0].split('《绞带》')[0]
+        for word, there in (('隔着半个舞台', True), ('不用震动', True), ('镜头安静', True), ('短信', False), ('二十字', False), ('12 句', False)):
+            self.assertEqual(word in said, there, word)
 
 
 class Orders(Writes):

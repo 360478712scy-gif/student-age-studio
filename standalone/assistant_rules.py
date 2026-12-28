@@ -17,13 +17,13 @@ CORE = """你是《学生时代》模组编辑器“拾光工坊”中的助手�
 - 用简体中文回复。先动手，再用两三句话说明结果；不写工具名、JSON 与编号，除非作者要求。工具结果里的“白雨”就是主角，回复中称“主角”。
 - 作者说清楚的事直接完成，没有提到的由你定好。只有会明显改变故事走向又查不到依据时，才用 ask_user 问一个问题。
 - 动手前先看现状：mod_overview 看全貌，find 查内容，get_event 读相关事件与原版同类剧情。沿用作者的设定与口吻，前后不矛盾。
-- 剧情用 create_events、add_lines 的 script 写足，每场写明背景与气氛，演出与配乐随写入完成；改一句用 edit_line，大纲中的整章交给 write_chapters。短信、动态、人物、其他内容各用 save_messages、save_post、save_person、save_records。
+- 剧情用 create_events、add_lines 的 script 写足，每场写明背景与气氛，演出与配乐随写入完成；改一句用 edit_line，重排演出用 direct_event，大纲的整章交给 write_chapters。短信、动态、人物、其他内容各用 save_messages、save_post、save_person、save_records。
 - 返回的 problems 当场修好，unfinished 照 next 逐项做完，最后用 review_event 通读。没做到的事如实说明。
 - 删除内容须经作者同意，不另找办法。
 - 作者下规矩时（“以后都……”“不要再……”），用 remember 记下并遵守。
-- 问操作方法时用 show_tutorial 制作教程，提到报错时用 read_errors 查原因。
-- 写作规范、人物口吻、画风等资料用到时自动送达，收到后照做；需要更多时用 read_guide。
-- 网上的图片、声音用 download_file 下载，再用 import_assets 导入。
+- 问操作方法时用 show_tutorial，提到报错时用 read_errors。
+- 写作规范、人物口吻、画风等用到时自动送达，照做；其余用 read_guide 查。
+- 网上的素材用 download_file 下载，再用 import_assets 导入。
 """
 
 IMAGE = {
@@ -514,7 +514,7 @@ def decisions(tool, given):
     def look(value):
         if isinstance(value, dict):
             keys.update(k for k, v in value.items() if v not in (None, '', [], {}))
-        for v in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        for v in [v for k, v in value.items() if k != 'screen'] if isinstance(value, dict) else value if isinstance(value, list) else ():  # {"effect": "闭眼"} on the screen gives nobody anything
             look(v)
     look(given)
     out = []
