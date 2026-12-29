@@ -2,6 +2,7 @@
 without touching the author's work, conversations and keys are safe on disk, and what travels with a message stays small."""
 import contextlib
 import copy
+import errno
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import threading
 import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -187,6 +189,35 @@ class Assisted(Workspace):
     def leaks(self):
         """Files besides the key file itself in which the key can be read."""
         return [p.name for p in self.root.rglob('*') if p.is_file() and p.name != 'keys.json' and KEY.encode() in p.read_bytes()]
+
+
+class Looking(Assisted):
+    """The tools on this computer are looked for in the background, and the window waits until each has a state."""
+
+    def looked(self, **patches):
+        """(state and message of the one tool there is, what was thrown in a thread) after looking with these stand-ins."""
+        tool, thrown = {'id': 'own', 'name': '工具', 'kind': 'acp', 'command': ['tool']}, []
+        with patch.object(links, 'installed', lambda: [dict(tool)]), patch.object(threading, 'excepthook', lambda given: thrown.append(given.exc_type.__name__)), contextlib.ExitStack() as stack:
+            for where, name, stand_in in patches.values():
+                stack.enter_context(patch.object(where, name, stand_in))
+            self.helper.found = None
+            self.helper.connections()
+            self.helper.probing.join(10)
+            return (self.helper.found[0]['status'], self.helper.found[0].get('message')), thrown
+
+    # The thread died of it, and the window said “正在查找 AI 工具” for ever.
+    def test_a_full_disk_is_said_and_nobody_looks_for_ever(self):
+        mkdir, write, ready = Path.mkdir, assistant._write, {'status': 'ready', 'models': [{'id': 'm', 'name': 'm'}]}
+
+        def full(name, work):
+            def stand_in(path, *given, **more):
+                if path.name == name:
+                    raise OSError(errno.ENOSPC, 'No space left on device')
+                return work(path, *given, **more)
+            return stand_in
+        self.assertEqual(self.looked(folder=(Path, 'mkdir', full('probe', mkdir))), (('failed', '无法启动：磁盘空间不足。'), []))
+        self.assertEqual(self.looked(tool=(links, 'probe', lambda link, folder: ready), save=(assistant, '_write', full('models.json', write))), (('ready', ''), []), 'what was found counts, although it could not be kept')
+        self.assertEqual(self.looked(tool=(links, 'probe', lambda link, folder: ready)), (('ready', ''), []), 'and looking again helps once there is room')
 
 
 class Permission(Assisted):

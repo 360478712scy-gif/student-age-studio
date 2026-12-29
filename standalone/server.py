@@ -4081,6 +4081,15 @@ class StudioServer(ThreadingHTTPServer):
         threading.Thread(target=self.shutdown, daemon=True).start()
 
 
+    def _keep_display(self, saved):
+        """The author's settings, in the place of those that are there. What cannot be read is put aside first; where that is not possible nothing is written."""
+        from user_preferences import set_aside
+        try:
+            set_aside(self.display_path)
+        except OSError as error:
+            raise ApiError('无法读取用户设置，原文件已保留：' + wording.why(error) + '。', 500, 'settings_unreadable')
+        atomic_write(self.display_path, json_bytes(saved))
+
     def display_settings(self, payload=None):
         # Persist outside mods; each delta is applied to the latest saved choices.
         with self.display_lock:
@@ -4135,8 +4144,7 @@ class StudioServer(ThreadingHTTPServer):
                     saved['workshopFavorites'] = favorites
                 for key in ('showRecordIds', 'autoSave', 'saveOnExit', 'onboardingComplete'):
                     if key in payload: saved[key] = payload[key]
-                self.display_path.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write(self.display_path, json_bytes(saved))
+                self._keep_display(saved)
             shortcuts = saved.get('dialogueShortcuts', {})
             shortcuts = {key: shortcuts.get(key, default) if isinstance(shortcuts, dict) and isinstance(shortcuts.get(key, default), str) else default for key, default in [('previous', 'Alt+ArrowUp'), ('next', 'Alt+ArrowDown')]}
             return {'dialogueShortcuts': shortcuts, 'idCheckExcludedProjects': saved.get('idCheckExcludedProjects', []), 'theme': current_theme(saved.get('theme')), 'showRecordIds': saved.get('showRecordIds') is not False, 'autoSave': saved.get('autoSave') is True, 'workshopFavorites': favorites, 'saveOnExit': saved.get('saveOnExit', saved.get('autoSave',False)) is True, 'onboardingComplete': saved.get('onboardingComplete') is True}
@@ -4184,14 +4192,13 @@ class StudioServer(ThreadingHTTPServer):
                 activate = self.startup.get()['status'] == 'idle' and self.resources.state['status'] != 'running' and self.audio_resources.state['status'] != 'running'
                 old_override = os.environ.get('STUDIO_CACHE_ROOT')
                 saved['cachePath'] = str(target)
-                self.display_path.parent.mkdir(parents=True, exist_ok=True)
                 if activate:
                     old_store = self.store
                     try:
                         os.environ['STUDIO_CACHE_ROOT'] = str(target)
                         self.use_location({'mods': str(old_store.mods), 'workshop': str(old_store.workshop),
                                            'game': str(old_store.game), 'extraMods': list(map(str, old_store.extra_mods))}, migrate_cache=False)
-                        atomic_write(self.display_path, json_bytes(saved))
+                        self._keep_display(saved)
                     except Exception:
                         self.store = old_store
                         self.resources = ResourceJobs(old_store, self.web_root/'extract_game_assets.py')
@@ -4203,7 +4210,7 @@ class StudioServer(ThreadingHTTPServer):
                 else:
                     # Pin the old root before committing the preference.
                     os.environ['STUDIO_CACHE_ROOT'] = str(active)
-                    atomic_write(self.display_path, json_bytes(saved))
+                    self._keep_display(saved)
                 saved_cache_path.cache_clear()
                 previous = str(target)
             path = str(previous or '')

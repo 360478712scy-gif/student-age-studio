@@ -224,12 +224,15 @@ class Assistant:
             return self.found
 
     def _probe(self, waiting):
-        folder = self.root / 'work' / 'probe'
-        folder.mkdir(parents=True, exist_ok=True)
-        before = _load(self.root / 'models.json', {})
+        folder, before = self.root / 'work' / 'probe', _load(self.root / 'models.json', {})
 
         def one(link):
-            got = links.probe(self._keyed(link), folder)
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+                got = links.probe(self._keyed(link), folder)
+            except Exception as error:  # a full disk above all: whoever waits for this has to be told
+                wording.keep(error, 'AI 助手：连接 ' + link['name'])
+                got = {'status': 'failed', 'models': [], 'message': f'无法启动：{wording.why(error)}。'}
             if link['kind'] == 'api' and link.get('models') and all(isinstance(m, str) for m in link['models']):
                 got = {'status': 'ready', 'models': [{'id': m, 'name': m, 'images': True, 'efforts': []} for m in link['models']]}
             said = got.get('message', '')
@@ -248,7 +251,10 @@ class Assistant:
             known = _load(self.root / 'models.json', {})
             for link in waiting:
                 known[link['id']] = {'v': 2, 'command': link['command'], 'time': _now(), 'status': link['status'], 'models': link['models'], 'version': link.get('version', ''), 'said': link.get('said', '')}
-            _write(self.root / 'models.json', json.dumps(known, ensure_ascii=False).encode('utf-8'))
+            try:
+                _write(self.root / 'models.json', json.dumps(known, ensure_ascii=False).encode('utf-8'))
+            except OSError as error:  # they are looked up again at the next start
+                wording.keep(error, 'AI 助手：保存模型列表')
 
     def _keyed(self, link):
         return {**link, 'key': self.secrets.get(link['id'])} if link['kind'] == 'api' else link

@@ -57,6 +57,9 @@ def _refused(said, hint='', status=0, what='服务拒绝了请求', code='media_
     return _error(hint or assistant._cause(said, talk=False) or f'{"服务暂时不可用" if status >= 500 else what}{f"（错误 {status}）" if status else ""}。详细原因已写入错误日志。', code, said)
 
 
+HINTS = {401: '密钥无效或已过期。', 402: '账户余额不足。', 403: '该密钥没有使用此模型的权限，或模型尚未在控制台开通。', 404: '接口地址或模型名称不正确。', 429: '请求过于频繁，或额度已用完。'}
+
+
 def _why(raw, status):
     """The service's own words, shortened."""
     try:
@@ -65,7 +68,7 @@ def _why(raw, status):
         return re.sub(r'<[^<>]*>|\s+', ' ', raw).strip()[:200] or str(status)
     value = value[0] if isinstance(value, list) and value else value
     if isinstance(value, dict):
-        for found in (value.get('error'), value.get('message'), value.get('detail')):
+        for found in (value.get('error'), value.get('message'), value.get('detail'), value.get('msg'), (value.get('base_resp') or {}).get('status_msg') if isinstance(value.get('base_resp'), dict) else None):
             if isinstance(found, list):
                 found = '；'.join(str(d.get('msg') or d) if isinstance(d, dict) else str(d) for d in found)
             text = found.get('message') if isinstance(found, dict) else found
@@ -99,8 +102,7 @@ def _call(url, body=None, headers=None, timeout=600, method=None):
             return answer.read(), answer.headers
     except urllib.error.HTTPError as error:
         text = told(_why(error.read().decode('utf-8', 'replace'), error.code))
-        hint = {401: '密钥无效或已过期。', 402: '账户余额不足。', 403: '该密钥没有使用此模型的权限，或模型尚未在控制台开通。', 404: '接口地址或模型名称不正确。', 429: '请求过于频繁，或额度已用完。'}.get(error.code, '')
-        failed = _refused(text, hint, error.code)
+        failed = _refused(text, HINTS.get(error.code, ''), error.code)
         failed.status = error.code
         raise failed from None
     except TimeoutError:
@@ -364,17 +366,34 @@ def generated_files(h, a):
     return {'files': out[-20:][::-1]} if out else {'files': [], 'note': '本次对话尚未生成图片或音频。'}
 
 
+def _models(raw):
+    """Whether this is a list of models. Some services answer a wrong key with 200 and the complaint in it: that is raised like any other refusal."""
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        value = None
+    if isinstance(value, list):
+        return True
+    _answered(raw)  # a web page, or {"error": …}
+    base, code = value.get('base_resp') if isinstance(value.get('base_resp'), dict) else {}, str(value.get('code') or value.get('status') or '')
+    listed = any(isinstance(value.get(k), list) for k in ('data', 'models'))
+    fine = value.get('success') is True or str(value.get('code')).lower() in ('0', '200', 'ok', 'success') or base.get('status_code') == 0
+    if value.get('success') is False or not listed and not fine and (code.isdigit() or base or any(value.get(k) for k in ('message', 'detail', 'msg'))):
+        raise _refused(_why(raw.decode('utf-8', 'replace'), 200), HINTS.get(int(code), '') if code.isdigit() else '')
+    return listed
+
+
 def check(assistant, what):
     """Whether the key works, without generating anything."""
     spec, given, key, base, model = _setup(assistant, what, IMAGE if what == 'image' else AUDIO)
     head = {'x-goog-api-key': key} if given['provider'] == 'gemini' else {'xi-api-key': key} if given['provider'] == 'elevenlabs' else {'Authorization': 'Bearer ' + key}
+    unknown = {'ok': True, 'message': '已连接。该服务不提供检查接口，首次生成时确认密钥是否可用。'}
     try:
-        raw, _ = _call(base + ('/v1/models' if given['provider'] == 'elevenlabs' else '/models'), headers=head, timeout=20)
-        if not raw.lstrip()[:1] in (b'{', b'['):
-            _answered(raw)
+        if not _models(_call(base + ('/v1/models' if given['provider'] == 'elevenlabs' else '/models'), headers=head, timeout=20)[0]):
+            return unknown
     except Exception as error:
         if getattr(error, 'status', 0) in (404, 405):
-            return {'ok': True, 'message': '已连接。该服务不提供检查接口，首次生成时确认密钥是否可用。'}
+            return unknown
         wording.keep(error, '检查图片与音频接口')
         return {'ok': False, 'message': wording.told(error, '接口检查未完成。详细原因已写入错误日志。')}
     return {'ok': True, 'message': '密钥可用。'}

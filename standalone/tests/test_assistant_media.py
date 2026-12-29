@@ -318,6 +318,23 @@ class Checking(Service):
         self.answer({'error': {'code': 400, 'message': 'API key not valid. Please pass a valid API key.', 'status': 'INVALID_ARGUMENT'}}, 400)
         self.assertFalse(self.check('gemini'))
 
+    # Some services answer everything with 200 and say in the text that the key is wrong.
+    def test_a_refusal_that_comes_as_a_good_answer_is_noticed(self):
+        self.use('image', 'custom')
+        look = lambda said: (self.answer(said), media.check(self.h.assistant, 'image'))[1]
+        for said, words in (({'success': False, 'message': '无效的令牌'}, '无效的令牌'), ({'code': 401, 'message': 'Invalid token', 'data': None}, '密钥无效或已过期'), ({'code': 'InvalidApiKey', 'msg': 'Invalid API key'}, '密钥无效'), ({'error': {'message': '额度不足'}}, '额度不足'),
+                            ({'error': '无效的令牌', 'data': []}, '无效的令牌'), ({'detail': '尚未登录'}, '尚未登录'), ({'base_resp': {'status_code': 1004, 'status_msg': '登录失败'}}, '登录失败'), ({'code': '429', 'message': 'slow down'}, '额度已用完'), ({'success': False, 'data': []}, '')):
+            with self.subTest(str(said)):
+                got = look(said)
+                self.assertEqual((got['ok'], '密钥可用' in got['message']), (False, False))
+                self.assertIn(words, got['message']); self.assertNotRegex(got['message'].replace('API', ''), '[A-Za-z]{2}')
+        for said in ({'data': [{'id': 'm'}]}, {'object': 'list', 'data': [], 'message': 'ok'}, {'models': [{'name': 'm'}], 'error': None}, [{'model_id': 'm'}], [], {'code': 0, 'message': 'success', 'data': [{'id': 'm'}]}):
+            with self.subTest(str(said)):
+                self.assertEqual(look(said), {'ok': True, 'message': '密钥可用。'})
+        for said in ({'object': 'list'}, {'code': 0, 'message': 'success', 'data': {'list': []}}, {'success': True, 'msg': 'ok'}, {'base_resp': {'status_code': 0, 'status_msg': 'success'}}):
+            with self.subTest(str(said)):
+                self.assertIn('首次生成时确认', look(said)['message'], 'neither a list nor a complaint')
+
     def test_an_address_or_a_key_that_cannot_be_used_is_noticed(self):
         for given in ({'base': ''}, {'base': 'own.example/v1'}, {'key': '密钥sk-1'}):
             with self.subTest(given):
