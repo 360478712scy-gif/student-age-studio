@@ -572,9 +572,10 @@ def usages(store, project_id, table, ident, api):
 
 def talks(store, project_id, query, api):
     """Dialogue lines for the picker: by event, by text, around one line, or by exact IDs."""
-    from original_dialogue import _ids, option_links, talk_links
+    from original_dialogue import _ids, option_links, read_in_order, talk_links
     option = query.get('kind') == 'option'
-    limit = min(240, int(query['limit'])) if str(query.get('limit') or '').isdigit() else 240
+    most = 240 if query.get('q') else 1000  # an event is listed to its end; the longest one of the game has 526 lines
+    limit = min(most, int(query['limit'])) if str(query.get('limit') or '').isdigit() else most
     with store.lock, store.catalog_scope():
         project = store.project(project_id)
         local = {name: _live(store, project, name, api) for name in ('TalkCfg', 'OptionCfg')}
@@ -584,7 +585,8 @@ def talks(store, project_id, query, api):
     def rows(name, ids):
         ids = [str(i) for i in ids]
         found = {i: local[name][i] for i in ids if isinstance(local[name].get(i), dict)}
-        return {**store.original_dialogue.rows(name, [i for i in ids if i not in found]), **found}
+        original = [i for i in ids if i not in found]
+        return {**(store.original_dialogue.rows(name, original) if original else {}), **found}
 
     def show(ident, row):
         who = _plain(row.get('roleName')) or '、'.join(filter(None, (_plain((people.get(str(r)) or {}).get('name')) if r else '主角' for r in _whole(row.get('roleIds')))))
@@ -611,28 +613,18 @@ def talks(store, project_id, query, api):
         seeds = [int(query['near'])]
         if option:  # opened at a choice made earlier: start from the lines that offer it
             seeds = [int(k) for k, r in local['TalkCfg'].items() if seeds[0] in _whole(r.get('option'))] or [t for t in (_home_of(store, 'OptionCfg', seeds[0]),) if t]
-    out, queue, seen = [], list(dict.fromkeys(seeds)), set(seeds)
-    while queue and len(out) < limit:
-        batch, queue = queue[:200], queue[200:]
-        found = rows('TalkCfg', batch)
-        picks = rows('OptionCfg', [o for i in batch if str(i) in found for o in talk_links(found[str(i)])[1]])
-        for ident in batch:
-            row = found.get(str(ident))
-            if not row:
-                continue
+    lines, picks, ways, queue = {}, {}, {}, seeds
+    while queue:  # the whole event first: where its branches meet again shows only then
+        found = {int(i): row for i, row in rows('TalkCfg', queue).items()}
+        picks.update(rows('OptionCfg', [o for row in found.values() for o in talk_links(row)[1] if o not in CLOSING]))
+        for ident, row in found.items():
             following, options = talk_links(row)
-            if not option:
-                out.append(show(ident, row))
-            for o in options:
-                if str(o) in picks and o not in CLOSING:
-                    if option:
-                        out.append(show(o, picks[str(o)]))
-                    following = following + option_links(picks[str(o)])
-            for target in following:
-                if target not in seen:
-                    seen.add(target)
-                    queue.append(target)
-    return {'rows': out[:limit]}
+            ways[ident] = [t for o in options for t in option_links(picks.get(str(o)) or {})] + following
+        lines.update(found)
+        queue = list(dict.fromkeys(t for i in found for t in ways[i] if t not in lines))
+    order = read_in_order(seeds, ways.get)
+    listed = [(o, picks[str(o)]) for t in order for o in talk_links(lines[t])[1] if str(o) in picks] if option else [(t, lines[t]) for t in order]
+    return {'rows': [show(*x) for x in listed[:limit]]}
 
 
 def new_talk(store, payload, api):

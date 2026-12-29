@@ -67,6 +67,8 @@ python3 tools/build_knowledge.py --check                # 资料库是否已重�
 
 服装由登场时决定：妈妈与爸爸看当时的背景，其余人看本事件第一个有服装的背景。登场那一句指定的服装整个事件有效；在台上换的，只有动态立绘的人物记得，静态立绘退场或换场后恢复默认。静态立绘换装后用“原文件名_服装名”的图，只限服装表列出的人物（`scene.js` 的 `dressedName`、`stage_picture.Picture._ways`）。未指定学段时，预览按事件最早可能出现的回合取学段，原版各事件的回合由 `craft.first_rounds` 算出，随模组送到窗口（`nativeRounds`）。
 
+句子的排列有两种。选择对话的窗口与 AI 工具按剧本的读法（`original_dialogue.read_in_order`）：选项的一支读完再读下一支，最后是汇合后的句子。剧情页按 `editor-state.json` 的 `order`，用对话夹写的分支与前者一致，没有对话夹的沿第一支走到底，其余分支排在后面（`app.js` 的 `graphOrder`）。
+
 只随模组保存、不进入游戏的内容放在 `StudentAgeStudio/`：`event-folders.json` 剧情线、`event-notes.json` 状态与备注、`outlines.json` 大纲（`link` 为写成的事件，`marks` 为作者标记的写到哪一段、哪一句，两项均不交给助手；`helped` 表示助手参与过，此时才在标题栏显示“确认大纲”）、`audio-cues.json` 音乐范围、`editor-state.json` 顺序与前提。发布时不上传前三项。
 
 ## 未完成

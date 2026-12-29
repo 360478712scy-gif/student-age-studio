@@ -91,6 +91,26 @@ def option_links(row):
     return _ids(row.get('talkId')) + _ids(row.get('talkId2'))
 
 
+def read_in_order(starts, following):
+    """The lines as one reads a script: every branch of a choice to its end, one after the other, then where they meet again.
+
+    ``following`` gives the lines after one, or None where there is no such line.
+    """
+    order, seen, stack = [], set(), [(line, None) for line in starts]
+    while stack:  # everything a line leads to is done before the line itself; read backwards that is the script
+        line, ways = stack.pop()
+        if ways is None:
+            ways = None if line in seen else following(line)
+            if ways is None:
+                continue
+            seen.add(line)
+        if ways:
+            stack += [(line, ways[:-1]), (ways[-1], None)]
+        else:
+            order.append(line)
+    return order[::-1]
+
+
 class OriginalDialogue:
     """Lazy, read-only access; reopens when the file changes or the game moves."""
 

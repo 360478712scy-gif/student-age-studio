@@ -21,6 +21,7 @@ import assistant_rules
 import save_all
 import server
 from game_locator import GameLocations
+from original_dialogue import read_in_order
 from scoring import RESTORE
 
 NARRATOR, PROTAGONIST = -1, 0
@@ -873,20 +874,7 @@ class Studio:
         return self._read_in_order(doc, starts)
 
     def _read_in_order(self, doc, starts):
-        """The lines as one reads a script: every branch of a choice to its end, one after the other, then where they meet again."""
-        order, seen, stack = [], set(), [(t, None) for t in starts]
-        while stack:  # everything a line leads to is done before the line itself; read backwards that is the script
-            tid, ways = stack.pop()
-            if ways is None:
-                if tid in seen or str(tid) not in doc['talks']:
-                    continue
-                seen.add(tid)
-                ways = list(self._following(doc, tid))
-            if ways:
-                stack += [(tid, ways[:-1]), (ways[-1], None)]
-            else:
-                order.append(tid)
-        return order[::-1]
+        return read_in_order(starts, lambda tid: self._following(doc, tid) if str(tid) in doc['talks'] else None)
 
     # ── new numbers ──
     def _new_event_id(self, draft):

@@ -158,7 +158,7 @@ class Pages(World):
         self.assertEqual((links['lines'], links['who']), ({'901001': 4000}, {'901001': [7001]}))
         self.assertEqual([(g['id'], g['count']) for g in self.ask(bench_api.dialogues)['groups']], [(5000001, 2)])
         self.assertEqual({r['id']: r.get('lines') for r in self.ask(bench_api.timeline)['rows']}, {901001: 4000, 6001: None})
-        self.assertEqual(len(self.ask(bench_api.talks, {'near': '902000003'})['rows']), 240, 'the picker shows the beginning')
+        self.assertEqual(len(self.ask(bench_api.talks, {'near': '902000003'})['rows']), 1000, 'the picker shows the beginning')
         self.assertEqual([r['id'] for r in self.ask(bench_api.talks, {'near': '5000002', 'limit': '9'})['rows']], [5000002, 5000001])
 
     def test_a_bare_number_means_a_list_of_one(self):
@@ -413,12 +413,50 @@ class Story(World):
         self.assertEqual((rows(near='901001002'), rows(near='77'), rows()), ([last], [], []))
         self.assertEqual(rows(event='901001', kind='option'), [(90100101, '', '选它')])
 
+    def listed(self, ways, first=(1,), original=False, **query):
+        """Which lines the picker shows for an event, in its order. `ways`: what comes after each line; a tuple is what its options lead to."""
+        talks, options = {}, {}
+        for n, after in ways.items():
+            given = {90100000 + n * 10 + i: to for i, to in enumerate(after, 1)} if isinstance(after, tuple) else {}
+            options |= {o: {'id': o, 'content': f'选 {to}', 'talkId': [901001000 + to]} for o, to in given.items()}
+            more = after if isinstance(after, dict) else {} if given else {'nextTalk': after}
+            talks[901001000 + n] = line(901001000 + n, f'第 {n} 句', option=list(given), **{f: [901001000 + t for t in to] for f, to in more.items()})
+        events = {901001: event(901001, '分支', [901001000 + n for n in first])}
+        if original:
+            self.game(talks=talks, options=options, EvtCfg=events)
+        else:
+            for name, rows in (('EvtCfg', events), ('TalkCfg', talks), ('OptionCfg', options)):
+                self.write(name, rows)
+        return [r['id'] % 1000 for r in self.ask(bench_api.talks, {'event': '901001', **query})['rows']]
+
+    def test_the_picker_lists_an_event_in_the_order_it_is_read(self):
+        """One way of a choice to its end, then the next one, then where they meet again. The window shows no options, so the order alone has to say it."""
+        for name, ways, first in (
+                ('three ways which meet', {1: [2], 2: (3, 5, 7), 3: [4], 4: [9], 5: [6], 6: [9], 7: [8], 8: [9], 9: [10], 10: []}, [1]),
+                ('ways which end on their own', {1: (2, 4), 2: [3], 3: [], 4: [5], 5: []}, [1]),
+                ('a choice inside a choice', {1: (2, 6), 2: (3, 5), 3: [4], 4: [7], 5: [7], 6: [7], 7: []}, [1]),
+                ('a way without lines of its own', {1: (2, 4), 2: [3], 3: [4], 4: [5], 5: []}, [1]),
+                ('a question which is asked again', {1: [2], 2: (3, 5, 6), 3: [4], 4: [2], 5: [2], 6: [7], 7: []}, [1]),
+                ('a condition', {1: {'nextTalk': [2], 'nextTalk2': [4]}, 2: [3], 3: [6], 4: [5], 5: [6], 6: []}, [1]),
+                ('a beginning for each protagonist', {1: [2], 2: [5], 3: [4], 4: [5], 5: []}, [1, 3])):
+            with self.subTest(name):
+                self.assertEqual(self.listed(ways, first), sorted(ways))
+
+    def test_the_picker_lists_an_event_of_the_game_in_the_same_order(self):
+        self.assertEqual(self.listed({1: [2], 2: (3, 5), 3: [4], 4: [6], 5: [6], 6: []}, original=True), [1, 2, 3, 4, 5, 6])
+
+    def test_the_picker_lists_a_long_event_to_its_end(self):
+        way = lambda a, b, to: {n: [n + 1] if n < b else to for n in range(a, b + 1)}
+        self.assertEqual(self.listed({1: (2, 302, 602), **way(2, 301, [902]), **way(302, 601, [902]), **way(602, 901, [902]), 902: []}), list(range(1, 903)))
+        self.assertEqual(self.listed(way(1, 20, []), limit='8'), [1, 2, 3, 4, 5, 6, 7, 8])
+
     def test_the_option_picker_offers_choices_only_and_opens_at_the_chosen_one(self):
         self.game(options={1: {'id': 1, 'content': '确定'}})
         self.story(last={'option': [1]})
         rows = lambda **query: [r['id'] for r in self.ask(bench_api.talks, {'kind': 'option', **query})['rows']]
         self.assertEqual(rows(near='90100101'), [90100101])
         self.assertEqual(rows(event='901001'), [90100101])
+        self.assertEqual(self.listed({1: (2, 5), 2: [3], 3: (4,), 4: [6], 5: (6,), 6: []}, kind='option'), [11, 12, 31, 51], 'in the order of the lines')
 
     def test_a_reference_opens_the_event_the_dialogue_or_the_original_it_belongs_to(self):
         self.game(talks={1001001: line(1001001, '原版一')}, EvtCfg={1001: event(1001, '原版事件')})
