@@ -162,7 +162,8 @@ const together=names=>names.length<2?names[0]||'':names.slice(0,-1).join('、')+
 function apply(doc,prior,talk,grade=1,recordTrace=true) {
   if(globalThis.StudentAgeRemoteTalks?.nodeInfo(talk))talk=StudentAgeRemoteTalks.sceneRecord(talk);
   const state=copy({...prior,trace:[]}),half=(state.reference?.[0]||2560)/2;state.motions=[];state.positionTracks={};state.acts={};state.boxShakes=[];state.warnings=[];state.paperId=0;state.talkId=talk.id;state.grade=grade;state.trace=recordTrace?[...prior.trace,talk.id]:[];
-  // NewTalkView retains roleCloths independently of the visible cast.
+  // NewTalkView 单独记着换过的服装（roleCloths），退场、换背景后再登场仍穿着：登场那一句换的都记；在台上换的，只有动态立绘的人物才记。
+  // 没有记下的，每次登场都按背景重新决定
   state.roleCloths??={};state.cells??=[];state.spare??=[];state.seats??={};state.cast??=[];state.order??=[];
   const drop=id=>{const at=state.cells.indexOf(id);if(at>=0){state.cells[at]=null;state.spare.push(at);}state.cast=state.cast.filter(v=>v!==id);state.order=state.order.filter(v=>v!==id);delete state.roles[id];};
   for(const id of state.left||[])drop(id);state.left=[];
@@ -183,7 +184,7 @@ function apply(doc,prior,talk,grade=1,recordTrace=true) {
   if(state.cleared){Object.assign(state,{roles:{},motionStarts:{},cells:[],spare:[],seats:{},cast:[],order:[],talkingAxis:2});}
   // 通话中换了背景：另一半画面收起，通话还没有结束，之后登场的人都不显示，直到挂断
   if(state.phone&&bg>0&&changesScene)state.phone={...state.phone,hidden:true};
-  if(bg>0)state.background=bg;
+  if(bg>0&&doc.backgrounds?.[bg])state.background=bg;   // 编号不存在时不换，原来的画面和人物都留着
   if(bg>0&&!state.useCloth?.length){state.useCloth=list(doc.backgrounds?.[state.background]?.cloth);if(!state.useCloth.length)state.useCloth=[0];}
   // Character-page outfits are chosen by the map place where the player meets a character, never by a dialogue background:
   // in dialogue the game only follows explicit outfit changes and the event's own background rules, so the preview does too.
@@ -202,7 +203,7 @@ function apply(doc,prior,talk,grade=1,recordTrace=true) {
   const defaultAxis=state.talkingAxis===3?1:state.talkingAxis%2+1,fresh=new Set();
   for(const role of Object.values(state.roles)){const sx=role.sx??(role.flip?-1:1)*role.scale;cells[role.id]={x:role.x,y:role.y,z:role.depth||0,sx,sy:role.sy??role.scale,alpha:role.alpha??1,tone:toneOf(role,prior.highlightIds)};role.nativeTargetX??=role.x;role.nativeTargetY??=role.y;role.nativeTargetZ??=role.depth||0;role.home??=role.axis;role.hl??=0;}
   const make=id=>{let role=state.roles[id];if(role||!known(id))return role||null;role=state.roles[id]={id,unborn:true,visible:false,x:0,y:0,depth:0,nativeTargetX:0,nativeTargetY:0,nativeTargetZ:0,axis:-1,home:defaultAxis,layer:1,face:0,cloth:defaultCloth(id),hair:0,scale:1,flip:false,shadow:false,hl:0,grade,entryTalkId:talk.id,entryImplicit:!written,entryBlock:null};
-    state.roleCloths[id]=role.cloth;fresh.add(id);if(state.spare.length)state.cells[state.spare.pop()]=id;else state.cells.push(id);return role;};
+    fresh.add(id);if(state.spare.length)state.cells[state.spare.pop()]=id;else state.cells.push(id);return role;};
   const show=role=>{if(cells[role.id])return;cells[role.id]={x:-10000,y:0,z:-10*state.cast.length,sx:1,sy:1,alpha:0,tone:ids.includes(role.id)?role.shadow?0:1:DIM};state.cast.push(role.id);state.order=state.order.filter(v=>v!==role.id);state.order.push(role.id);};
   const inOrder=()=>state.cells.filter(id=>id!==null&&state.roles[id]).map(id=>state.roles[id]),lit=role=>cells[role.id].tone===(role.shadow?0:1);
   let talkers=silent?[]:ids.map(make).filter(Boolean);for(const role of talkers)role.hl=1;
@@ -270,7 +271,7 @@ function apply(doc,prior,talk,grade=1,recordTrace=true) {
     else if(code===3003){const by=has(0)?Number(row[2]):NaN;grow=window.STUDIO_WORKSHOP_NAV?.pluginEditing?.()&&Number.isFinite(by)?Math.max(0,by):by===0?0:1.1;role.hl=1;}
     else if(code===3004||code===3008){if(code===3004)dx=p(0);else dy=p(0);if(has(2))role.unrest=p(2);if(code===3004&&has(3))role.moveTime=p(3);role.hl=1;}
     else if(code===3005){role.turn=.05;role.hl=1;}else if(code===3007)role.turn=0;
-    else if(code===3006){role.cloth=p(0);role.manualCloth=true;state.roleCloths[id]=role.cloth;state.explicitCloths=unique([...(state.explicitCloths||[]),id]);}
+    else if(code===3006){const now=role.cloth;role.cloth=p(0);role.manualCloth=true;if(now!==role.cloth&&!flatFigure(doc,role))state.roleCloths[id]=role.cloth;state.explicitCloths=unique([...(state.explicitCloths||[]),id]);}
     else if(code===3014){role.hair=p(0);state.warnings.push(label(doc,id)+' 的发型变更仅在动态立绘中显示，静态立绘不含该发型。');}
     else if(code===3009)role.emoji=Math.trunc(p(0));
     else if(code===3012||code===3013){role.shadow=code===3012;role.shade=true;}
@@ -417,6 +418,9 @@ function reconstruct(doc,target,options={}) {
   if(!options.trace&&route.path.some((id,index)=>index<route.path.length-1&&routes(doc,doc.talks[id]).filter(r=>r.available).length>1))state.warnings.push('这句之前有分支；当前按可到达的路线还原。播放时可选择另一条路线。');
   return state;
 }
+/* 没有动态的立绘换装后用另一张图：原来的文件名加上服装的名字，只限服装表里列出的人物，模组自己的图不加（CfgExtension.GetRoleUrlName）。
+   服装表里的一行 { name, roles } 由 app.js 提供（clothOf） */
+const dressedName=(role,url)=>{const cloth=window.StudentAgeScene.clothOf(role.cloth);return url&&!url.startsWith('Mods')&&cloth?.name&&list(cloth.roles).includes(Number(role.id))?url+'_'+cloth.name:null;};
 function portraitSource(doc,role) {
   const person=doc.persons?.[role.id];if(!person)return {path:null,exact:false,missing:false};
   const index=Number(role.id)===0?protagonistGender(doc)-1:0;
@@ -427,13 +431,13 @@ function portraitSource(doc,role) {
   // the opposite grade field; do not silently substitute a different image.
   const exact=face&&(young?face.icon_xx:face.icon),expression=face?exact:base&&(young?base.icon:base.icon_xx);
   const models=role.grade===0?person.l2d:person.l2d2,hasModel=!!models?.some(value=>typeof value==='string'&&value.trim());
-  return {path:expression||(young?person.url?.[index]:person.url2?.[index])||null,exact:!!exact,hasModel,missing:!hasModel&&!exact&&(!!face||!!base||role.face!==0)};
+  const plain=(young?person.url?.[index]:person.url2?.[index])||null;
+  return {path:expression||plain,dressed:hasModel||expression?null:dressedName(role,plain),exact:!!exact,hasModel,missing:!hasModel&&!exact&&(!!face||!!base||role.face!==0)};
 }
 function portraitCandidates(doc,role) {
   const person=doc.persons?.[role.id];if(!person)return [];
-  const image=portraitSource(doc,role).path;
-  const models=role.grade===0?person.l2d:person.l2d2;
-  if(!models?.some(value=>typeof value==='string'&&value.trim()))return image?[image]:[];
+  const source=portraitSource(doc,role),image=source.path;
+  if(!source.hasModel)return unique([source.dressed,image].filter(Boolean));
   const cache=`portrait-cache/${portraitIdentity(doc,role.id)}-${role.grade}-${role.cloth}-${role.face}.png`;
   return unique(image&&/^(Mods|Textures|StudentAgeStudio)[\\/]/i.test(image)?[image,cache]:[cache,`portrait-cache/${portraitIdentity(doc,role.id)}-${role.grade}-${role.cloth}-0.png`,...(image?[image]:[])]);
 }
@@ -694,7 +698,8 @@ class Renderer {
         this.image(art,candidates,'',label(doc,role.id),retained=>{scheduleRetry();if(retained){setAssetNote(label(doc,role.id)+' 的所选外观暂未读取，已保留原立绘。','点击重试');return;}const missing=document.createElement('div');missing.className='scene-missing-person';missing.textContent=label(doc,role.id)+'\n立绘未缓存';art.append(missing);setAssetNote(label(doc,role.id)+' 的立绘尚未读取，可以重试。','点击重试');},path=>{
           node.sceneRetryCount=0;node.querySelector('.scene-asset-note').onclick=null;
           const person=doc.persons?.[role.id],face=doc.faces?.[role.id*1000+role.cloth*100+role.face],young=(role.grade===0&&person?.url?.length)||(role.grade===1&&!person?.url2?.length),exact=face&&(young?face.icon_xx:face.icon);
-          if(portraitSource(doc,role).missing)setAssetNote(label(doc,role.id)+' 的所选服装或学段缺少这张表情图片，当前按游戏备用规则显示。','表情图片缺失');else if(!path.startsWith('portrait-cache/')&&path!==exact&&(role.face!==0||role.cloth!==0))setAssetNote(label(doc,role.id)+' 当前显示默认立绘；正在读取所选表情或服装。','默认立绘');else setAssetNote('','');const current=this.state?.roles[role.id];if(current){this.position(node,current,this.state.reference);this.breathe(node,current);}
+          const source=portraitSource(doc,role),right=source.hasModel?exact:source.dressed||source.path;
+          if(source.missing)setAssetNote(label(doc,role.id)+' 的所选服装或学段缺少这张表情图片，当前按游戏备用规则显示。','表情图片缺失');else if(!path.startsWith('portrait-cache/')&&path!==right&&(role.face!==0||role.cloth!==0))setAssetNote(label(doc,role.id)+' 当前显示默认立绘；正在读取所选表情或服装。','默认立绘');else setAssetNote('','');const current=this.state?.roles[role.id];if(current){this.position(node,current,this.state.reference);this.breathe(node,current);}
         },(img,path)=>{
           if(this.options.portraitGeometryPending?.(path))return false;
           // The fallback illustration and the Live2D frame have different native
@@ -911,5 +916,5 @@ this.recordStart('choice');if(route.optionId!==undefined||route.conditional||rou
 }
 /* 每种大字体第一次量字、第一次画字都要十几毫秒。趁空闲各量一个，进剧本和开始预览时就不必再等 */
 const warm=()=>{const T=window.StudentAgePreviewText;return T?[()=>T.measure.width('字',SERIF,900),()=>T.measure.width('字',SANS,500),()=>T.measure.ink('。',SANS,500)]:[];};
-window.StudentAgeScene={warm,together,castLength,flatFigure,preserveImplicitEntries,planSceneDrag,nativePositionPlayer,nativePositionFrames,nativeRoleOrder,normalizeNativeMoves,staticPortraitSize,bubbleAssets,releaseBubbleAssets,bubbleY,bubbleGlyph,portraitBox,portraitCacheKey,portraitFrames,portraitSizes,protagonistGender,portraitIdentity,routes,pathTo,blank,apply,reconstruct,roleEntry,setRoleEntry,portraitSource,portraitCandidates,backgroundPath,Renderer,Player};
+window.StudentAgeScene={warm,together,castLength,flatFigure,preserveImplicitEntries,planSceneDrag,nativePositionPlayer,nativePositionFrames,nativeRoleOrder,normalizeNativeMoves,staticPortraitSize,bubbleAssets,releaseBubbleAssets,bubbleY,bubbleGlyph,portraitBox,portraitCacheKey,portraitFrames,portraitSizes,protagonistGender,portraitIdentity,routes,pathTo,blank,apply,reconstruct,roleEntry,setRoleEntry,portraitSource,portraitCandidates,backgroundPath,clothOf:()=>null,Renderer,Player};
 })();

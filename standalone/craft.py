@@ -125,17 +125,18 @@ def words(row):
 
 # ── the stage, as NewTalkView plays it (native-all.cs 83643-86834) ──
 class Role:
-    __slots__ = ('axis', 'aim', 'slot', 'x', 'y', 'face', 'pose', 'shadow', 'call', 'since', 'lit', 'placed', 'layer', 'turned')
+    __slots__ = ('axis', 'aim', 'slot', 'x', 'y', 'face', 'pose', 'shadow', 'call', 'since', 'lit', 'placed', 'layer', 'turned', 'worn')
 
     def __init__(self, aim):
-        self.axis, self.aim, self.slot, self.x, self.y, self.face, self.pose, self.shadow, self.call, self.since, self.lit, self.placed, self.layer, self.turned = -1, aim, None, 0, 0, 1, 0, False, 0, 0, False, False, 1, False
+        self.axis, self.aim, self.slot, self.x, self.y, self.face, self.pose, self.shadow, self.call, self.since, self.lit, self.placed, self.layer, self.turned, self.worn = -1, aim, None, 0, 0, 1, 0, False, 0, 0, False, False, 1, False, None
 
     def key(self):
-        return self.axis, self.slot, self.x, self.y, self.face, self.pose, self.shadow, self.call
+        return self.axis, self.slot, self.x, self.y, self.face, self.pose, self.shadow, self.call, self.worn
 
 
 class Stage:
     """step(row) plays one line and tells what happened; the object is the stage after that line. `face` 1 looks left, -1 right."""
+    moves = staticmethod(lambda who: True)  # whether somebody is a figure that moves by itself and not a still picture. Who knows the people here says so
 
     def __init__(self, bgs, bg=0):
         self.bgs, self.bg, self.cloth, self.wear, self.roles, self.slots = bgs, bg, None, {}, {}, {}
@@ -158,6 +159,12 @@ class Stage:
         """The clothes of everybody come from the first background with clothes and stay for the whole event."""
         if not self.cloth and self.n:
             self.cloth = tuple(ints((self.bgs.get(self.bg) or {}).get('cloth'))) or (0,)
+
+    def outfit(self, who):
+        """What somebody has on by order, or None for the usual clothes. `wear` lasts until the event is over: what a line has somebody come in, and what a figure that moves is given on the
+        stage. A still picture that is given other clothes there forgets them (`worn`) when it leaves or the scene changes."""
+        worn = self.roles[who].worn if who in self.roles else None
+        return self.wear.get(who) if worn is None else worn
 
     def make(self, who):
         if who not in self.roles:
@@ -203,7 +210,9 @@ class Stage:
         elif code == 3000:
             r.pose = int(p[0]) if p else 0
         elif code == 3006 and p:
-            self.wear[who] = int(p[0])
+            was, r.worn = self.outfit(who), int(p[0])
+            if self.moves(who) and r.worn != was:
+                self.wear[who] = r.worn
         elif code in (3012, 3013):
             r.shadow = code == 3012
         if r.axis != r.aim or r.layer != layer:        # another layer: the place is given back and the first free one taken
@@ -2123,10 +2132,55 @@ def holds(c, n):
     return None
 
 
+def _timed(row):
+    return tuple(tuple(c) for c in conditions(row) if len(c) > 2 and int(c[0]) in (1, 2))
+
+
 def rounds(row):
     """The rounds in which the time conditions of an event hold."""
-    timed_ = [c for c in conditions(row) if len(c) > 2 and int(c[0]) in (1, 2)]
+    timed_ = _timed(row)
     return [n for n in data()['times']['rounds'] if all(holds(c, n) is not False for c in timed_)]
+
+
+@lru_cache(4096)
+def _first(timed_):
+    return next((n for n in data()['times']['rounds'] if all(holds(c, n) is not False for c in timed_)), 1)
+
+
+def asked(c):
+    """(1 event | 2 option | 3 line | 30 line of this round, whether it has to have happened, [numbers]) of a condition about the story."""
+    if isinstance(c, list) and len(c) > 2 and c[0] == 3 and type(c[1]) in (int, float) and abs(c[1]) in (1, 2, 3, 30):
+        return int(abs(c[1])), c[1] > 0, [int(v) for v in c[2:4] if type(v) in (int, float) and v]
+    return None
+
+
+SENIOR = 27  # the first round of 初一
+
+
+def begins(event, row, homes, known, deep=0):
+    """The first round in which an event can come, by its own conditions and by everything it waits for, and that some people are not met before 初一. firstRound of app.js does the same for the
+    events of a mod, by their conditions alone, and takes what comes out here for those of the original. `row`(event): its record, or None; `homes`: (line → its event, option → its event);
+    `known`: what has been worked out."""
+    if event in known or deep > 200:
+        return known.get(event, 1)
+    known[event], mine, (line, option) = 1, row(event) or {}, homes
+    try:
+        at = _first(_timed(mine))
+    except (IndexError, KeyError, TypeError, ValueError):  # a condition that makes no sense
+        at = 1
+    met = (data()['times']['persons'].get(int(num(mine.get('npc')))) or {}).get('fromRound', 0)
+    at = max(at, SENIOR) if met >= SENIOR or int(num(mine.get('type'))) in (11, 21, 22, 42, 500, 520, 521, 522, 523) else at
+    for kind, happened, some in filter(None, map(asked, mine.get('condition') or [])):
+        some = [v if kind == 1 else option(v) if kind == 2 else line(v) for v in some] if happened else []
+        at = max(at, min((begins(e, row, homes, known, deep + 1) for e in some if row(e)), default=1))
+    known[event] = at
+    return at
+
+
+def first_rounds(events):
+    """{event: the first round in which it can come} for all events of the original, whose lines and options begin with the number of their event."""
+    known = {}
+    return {k: begins(int(k), lambda e: events.get(str(e)), (lambda t: t // 1000, lambda o: o // 100), known) for k in events if str(k).isdigit()}
 
 
 # 好感 most players have won with somebody by the beginning of a grade, meeting them twice in three rounds. LATE: with people one meets in 初一

@@ -38,6 +38,15 @@ test('protagonist gender uses distinct portraits and speech colour without chang
 test('native male/female exits retain their gender for preview selection',()=>{const d=json(doc);d.talks[20].nextTalk=[25,30];let r=Scene.routes(d,d.talks[20]);assert.deepEqual(json(r.map(r=>[r.id,r.gender,r.genderOnly])),[[25,1,true],[30,2,true]]);d.talks[20].check=[[1,2]];d.talks[20].nextTalk2=[30,40];r=Scene.routes(d,d.talks[20]);assert.deepEqual(json(r.filter(r=>r.gender===2).map(r=>[r.id,r.type])),[[30,'next'],[40,'alternate']]);assert(r.every(r=>r.conditional&&!r.genderOnly));});
 test('native scene change clears old cast before new entry, including occupied slots and flips',()=>{const d=json(doc);d.backgrounds[200]={id:200,url:'bg/classroom'};let s=Scene.apply(d,Scene.blank(),{id:1,bg:100,roles:[[3,1002,1,2],[4,1002,1,2],[3,3007]]});s=Scene.apply(d,s,{id:2,bg:200,roles:[[5,1002,1,3]]});assert.deepEqual(Object.keys(s.roles),['5']);s=Scene.apply(d,s,{id:3,roles:[[3,1002,1,2]]});assert.equal(s.roles[3].x,800);assert.equal(s.roles[3].flip,false);assert.equal(s.motionStarts[3].visible,false);});
 test('bg zero and repeated background retain actors; black -1 clears and -2 retains',()=>{let s=Scene.apply(doc,Scene.blank(),{id:1,bg:100,roles:[[3,1002,1,1],[3,3004,75]]});for(const bg of [0,100,-2]){s=Scene.apply(doc,s,{id:2,bg});assert.equal(s.roles[3].x,-725);assert.equal(s.background,100);}s=Scene.apply(doc,s,{id:3,bg:-1});assert.deepEqual(Object.keys(s.roles),[]);assert.equal(s.background,100);});
+test('a number that no background has changes nothing: the picture and everybody on it stay, and nothing is wiped',()=>{
+  // NewTalkView.RefreshTalk: bg != curBgId && BgCfgMap.TryGetValue(bg) decides, else only the clothes are looked up.
+  const d=json(doc);d.backgrounds[200]={id:200,url:'bg/other',cloth:[2]};d.backgrounds[100].cloth=[1];
+  let s=Scene.apply(d,Scene.blank(),{id:1,bg:100,roles:[[3,1002,1,1]]});s=Scene.apply(d,s,{id:2,bg:999,roles:[[4,1002,1,2]]});
+  assert.deepEqual([s.background,Scene.backgroundPath(d,s),s.transition,s.cleared],[100,'bg/room',null,false]);assert.deepEqual(Object.keys(s.roles),['3','4']);
+  s=Scene.apply(d,s,{id:3,bg:100});assert.deepEqual([s.cleared,Object.keys(s.roles).length],[false,2],'the picture was there all the time');
+  s=Scene.apply(d,s,{id:4,bg:200});assert.deepEqual([s.background,s.cleared],[200,true]);
+  s=Scene.apply(d,Scene.blank(),{id:5,bg:999,roleIds:[3]});assert.deepEqual([s.background,Scene.backgroundPath(d,s)],[0,null]);
+});
 test('scene change with implicit speaker re-enters from native default axis',()=>{const d=json(doc);d.backgrounds[200]={id:200};let s=Scene.apply(d,Scene.blank(),{id:1,bg:100,roleIds:[3],roles:[[3,1002,1,2],[3,3004,75],[3,3007]]});s=Scene.apply(d,s,{id:2,bg:200,roleIds:[3],roles:[]});assert.equal(s.roles[3].x,-800);assert.equal(s.roles[3].flip,false);assert.equal(s.motionStarts[3].visible,false);});
 test('CG and comic modes bypass cast clearing until their native exit',()=>{const d=json(doc);d.backgrounds[200]={id:200};for(const screen of [[4015,1],[4016,1,0]]){let s=Scene.apply(d,Scene.blank(),{id:1,bg:100,roles:[[3,1002,1,1]],screenEffect:screen});s=Scene.apply(d,s,{id:2,bg:200,screenEffect:[4017]});assert(s.roles[3].visible);s=Scene.apply(d,s,{id:3,bg:100});assert.deepEqual(Object.keys(s.roles),[]);}});
 test('phone keeps local cast, separates multiple remote slots and hides remote cast on hangup',()=>{let s=Scene.apply(doc,Scene.blank(),{id:1,bg:100,roleIds:[0],highlights:[0],roles:[[0,1002,1,2]],screenEffect:[4007,100,3,4]});assert.deepEqual(json(s.phone.local),[0]);assert(s.phone.localRight);assert.equal(s.roles[0].x,800);assert.equal(s.roles[3].x,-800);assert.equal(s.roles[4].x,-1100);s=Scene.apply(doc,s,{id:2,roleIds:[0],screenEffect:[4008]});assert.equal(s.phone,null);assert(!s.roles[3]);assert(!s.roles[4]);assert(s.roles[0].visible);});
@@ -67,7 +76,7 @@ test('built-in phone with protagonist as remote retains inherited local actor an
   assert.equal(JSON.stringify(d),before);
 });
 test('outfits persist through exit, scene changes and phone re-entry, reset at a new event',()=>{
-  const d=json(doc),before=JSON.stringify(d);d.backgrounds[200]={id:200,cloth:[0]};
+  const d=json(doc),before=JSON.stringify(d);d.backgrounds[200]={id:200,cloth:[0]};d.persons[4].l2d2=['model'];
   let s=Scene.apply(d,Scene.blank(),{id:1,bg:100,roles:[[4,1002,1,1],[4,3006,1]]});
   s=Scene.apply(d,s,{id:2,roles:[[4,2002]]});s=Scene.apply(d,s,{id:3,roles:[[4,1002,1,1],[4,3000,6]]});
   assert.equal(s.roles[4].cloth,1);assert.equal(s.roles[4].face,6);
@@ -76,6 +85,27 @@ test('outfits persist through exit, scene changes and phone re-entry, reset at a
   s=Scene.apply(d,s,{id:6,roles:[[4,3006,0],[4,2002]]});s=Scene.apply(d,s,{id:7,roles:[[4,1002,1,1]]});assert.equal(s.roles[4].cloth,0);
   assert.equal(Scene.apply(d,Scene.blank(),{id:8,bg:200,roleIds:[4]}).roles[4].cloth,0);
   assert.equal(JSON.stringify(doc),before);
+});
+test('a still portrait keeps an outfit it came on in, and forgets one put on it on the stage when it leaves or the scene changes',()=>{
+  // NewTalkView: OnRenderRole remembers the outfit of the line that brings somebody on; PlayRoleEffect remembers a later one for models alone.
+  const d=json(doc);d.backgrounds[100].cloth=[1];d.backgrounds[200]={id:200,url:'bg/other',cloth:[2]};const on=[4,1002,1,1],play=(...rows)=>rows.reduce((s,row,i)=>Scene.apply(d,s,{id:i+1,...row}),Scene.blank()).roles[4].cloth;
+  assert.equal(play({bg:100,roles:[on,[4,3006,7]]},{roles:[[4,2002]]},{roles:[on]}),7);assert.equal(play({bg:100,roles:[on,[4,3006,7]]},{bg:200,roles:[on]}),7);
+  assert.equal(play({bg:100,roles:[on]},{roles:[[4,3006,7]]},{roleIds:[4]}),7,'as long as they stay');
+  assert.equal(play({bg:100,roles:[on]},{roles:[[4,3006,7]]},{roles:[[4,2002]]},{roles:[on]}),1);assert.equal(play({bg:100,roles:[on]},{roles:[[4,3006,7]]},{bg:200,roles:[on]}),1);
+  d.persons[4].l2d2=['model'];assert.equal(play({bg:100,roles:[on]},{roles:[[4,3006,7]]},{bg:200,roles:[on]}),7);
+});
+test('the parents dress for the room they are in each time they come on; everybody else for the first room of the event',()=>{
+  const d=json(doc);d.backgrounds[100].cloth=[1,2,3];d.backgrounds[200]={id:200,url:'bg/other',cloth:[8,9]};const all=[3,1,5].map((id,i)=>[id,1002,1,i+1]);
+  let s=Scene.apply(d,Scene.blank(),{id:1,bg:100,roles:all});assert.deepEqual([3,1,5].map(id=>s.roles[id].cloth),[1,2,3]);s=Scene.apply(d,s,{id:2,bg:200,roles:all});assert.deepEqual([3,1,5].map(id=>s.roles[id].cloth),[1,9,0]);
+});
+test('a still portrait in another outfit is another picture, for those the outfit names, with the usual one behind it',()=>{
+  // CfgExtension.GetRoleUrlName: "_" and the name of the outfit after the name of the picture. Not for pictures of a mod, and never before a picture of ModFaceCfg.
+  const d=json(doc);d.persons[1]={id:1,url:['mum'],url2:['mum2'],l2d:[],l2d2:[]};d.persons[4]={id:4,url:['girl'],url2:['Mods/A/girl.png'],l2d:[],l2d2:[]};Scene.clothOf=id=>({1101:{name:'apron',roles:[1,4]},5:{name:'',roles:[1]}})[id];
+  const of=(id,cloth,grade=1,face=0)=>json(Scene.portraitCandidates(d,{id,cloth,grade,face}));
+  assert.deepEqual([of(1,1101),of(1,1101,0),of(1,0),of(1,5),of(3,1101)],[['mum2_apron','mum2'],['mum_apron','mum'],['mum2'],['mum2'],[]]);
+  assert.deepEqual([of(4,1101,0),of(4,1101)],[['girl_apron','girl'],['Mods/A/girl.png']]);
+  d.faces[111100]={id:111100,icon:'own',icon_xx:'own-young'};assert.deepEqual(of(1,1101),['own']);d.faces={};
+  d.persons[1].l2d2=['model'];assert(!of(1,1101).includes('mum2_apron'),'a model dresses by itself');Scene.clothOf=()=>null;
 });
 test('static face fallback follows native missing-row and empty-grade semantics',()=>{
   const d=json(doc);d.persons[4]={id:4,url:['young-body'],url2:['older-body'],l2d:[],l2d2:[]};

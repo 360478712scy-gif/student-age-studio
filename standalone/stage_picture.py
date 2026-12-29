@@ -89,6 +89,7 @@ class _Look:
     def __init__(self):
         self.x, self.y, self.z, self.sx, self.sy, self.alpha, self.goal, self.depth, self.scale = AWAY, 0, None, 1, 1, 0, (0, 0), 0, 1
         self.show, self.pace, self.rest, self.bubble, self.new, self.shadow, self.dyed, self.call = 1, 0, 0, None, True, False, False, 0  # dyed: made a shadow, or no shadow, before he came in
+        self.worn = None  # clothes given to him on the stage
         self.light, self.tone, self.turns = 0, None, []  # 1 or -1 when he is to be lit or to darken; how light he is; [(when, how light)] of a still picture, which changes slowly
 
     @property
@@ -115,13 +116,17 @@ class Stage(craft.Stage):
             super().make(who)
             self.looks[who] = _Look()
             self.cloth = self.cloth or (0,)
-            if who not in self.dressed:  # father and mother wear what the present background says, everybody else what the first one did
-                own = craft.ints((self.bgs.get(self.bg) or {}).get('cloth'))
-                self.dressed[who] = (own + [0, 0, 0])[2 if who == 5 else 1] if who in (1, 5) and self.bg in self.bgs else self.cloth[0]
+            own = craft.ints((self.bgs.get(self.bg) or {}).get('cloth'))  # father and mother wear what the present background says, each time they come in, everybody else what the first one did
+            self.dressed[who] = (own + [0, 0, 0])[2 if who == 5 else 1] if who in (1, 5) and self.bg in self.bgs else self.cloth[0]
             free = self.gone.pop() if self.gone else len(self.cells)
             self.cells[free:free + 1] = [who]
             self.order.append(who)
         return self.roles[who]
+
+    def outfit(self, who):
+        own = self.looks[who].worn if who in self.looks else None  # whoever leaves on this line is still to be seen, though no longer among the roles
+        own = super().outfit(who) if own is None else own
+        return self.dressed.get(who, 0) if own is None else own
 
     def effect(self, row, did, todo):
         says, lights, dyed = [w for w in craft.ints(row.get('roleIds')) if w >= 0], craft.ints(row.get('highlights')), {a[0] for a in acts(row) if a[1] in (3012, 3013)}
@@ -167,6 +172,7 @@ class Stage(craft.Stage):
         was = r.axis, r.layer
         if code:
             super().do(who, code, p)
+        self.looks[who].worn = r.worn
         self._act(who, code, p, *was)
 
     def step(self, row):
@@ -287,31 +293,8 @@ class Frames(list):
 
 def _grade(author, doc, event):
     """0 for the primary school and 1 for what comes after it: what the author has chosen for the preview, else by the first round in which the event can come, like the window."""
-    chosen = (doc.get('eventGrades') or {}).get(str(event))
-    return chosen if chosen in (0, 1) else int(_begins(author, doc, event, studio_plot.homes(doc), {}) >= SENIOR)
-
-
-SENIOR = 27  # the first round of 初一
-
-
-def _begins(author, doc, event, homes, known):
-    """The first round in which an event can come, by its own conditions and by everything it waits for: firstRound of app.js. That knows only the events of the mod. Here those of the
-    original it builds on count as well, and that some people are not met before 初一."""
-    if event in known or len(known) > 200:
-        return known.get(event, 1)
-    known[event], native = 1, author.store.catalog_rows('EvtCfg')
-    row, (line, option) = doc['events'].get(str(event)) or native.get(str(event)) or {}, homes
-    try:
-        at = min(craft.rounds(row), default=1)
-    except (IndexError, KeyError, TypeError, ValueError):  # a condition that makes no sense
-        at = 1
-    met = (craft.data()['times']['persons'].get(int(num(row.get('npc')))) or {}).get('fromRound', 0)
-    at = max(at, SENIOR) if met >= SENIOR or int(num(row.get('type'))) in (11, 21, 22, 42, 500, 520, 521, 522, 523) else at
-    for kind, happened, some in filter(None, map(studio_plot.asked, row.get('condition') or [])):
-        some = [v if kind == 1 else option(v) if kind == 2 else line(v) for v in some] if happened else []
-        at = max(at, min((_begins(author, doc, e, homes, known) for e in some if str(e) in doc['events'] or str(e) in native), default=1))
-    known[event] = at
-    return at
+    chosen, native = (doc.get('eventGrades') or {}).get(str(event)), author.store.catalog_rows('EvtCfg')
+    return chosen if chosen in (0, 1) else int(craft.begins(event, lambda e: doc['events'].get(str(e)) or native.get(str(e)), studio_plot.homes(doc), {}) >= craft.SENIOR)
 
 
 class _There:
@@ -348,11 +331,10 @@ def frames(author, project_id, doc, event, picks=None, gender=None, grade=None):
 def walk(out, instead=None, last=None):
     """Plays the lines of a way one after the other. To try something out: `instead`, {line: a row to be played in the place of the one in the story}, and `last`, how many lines are enough."""
     author, doc, cast = out.author, out.doc, out.cast
-    stage, scene, split = Stage(studio_craft._backgrounds(doc), cast.moves, doc['persons']), studio_stage.Scene(), False
+    stage, split = Stage(studio_craft._backgrounds(doc), cast.moves, doc['persons']), False
     called = lambda w: '旁白' if w < 0 else '主角' if w == 0 else author._person_name(doc, w)
     for line, choose in out.way[:last]:
         talk = (instead or {}).get(line) or doc['talks'][str(line)]
-        scene.step(doc, talk)
         did, says = stage.step(talk), ids(talk.get('roleIds')) or [-1]
         code = int(did.get('screen', [0])[0])
         split = bool(stage.phone) and (code == 4007 or split and did['cut'] in (None, 'same', 'hold'))
@@ -364,8 +346,7 @@ def walk(out, instead=None, last=None):
             continue
         figures, (_, speaker, text) = [], out.lines[-1]
         for who in _depth(stage, cast, there):
-            look, face, outfit = stage.looks[who], did['on'][who][4], (scene.people.get(who) or {}).get('outfit')
-            outfit = stage.dressed.get(who, 0) if outfit is None else outfit
+            look, face, outfit = stage.looks[who], did['on'][who][4], stage.outfit(who)
             figures.append({'who': who, 'name': called(who), 'x': round(look.x, 1), 'y': round(look.y, 1), 'scale': round(abs(look.sy), 3), 'looks': '左' if look.sx >= 0 else '右',
                             'face': face, 'look': _face(author, doc, who, face), 'outfit': outfit, 'shadow': look.tone == 0, 'lit': look.lit, 'bubble': look.bubble,
                             'front': len(figures), 'way': stage.ways[who], 'picture': cast.picture(who, outfit, face)})
@@ -577,12 +558,18 @@ class Picture:
         young = not person.get('url2') if cast.grade else bool(person.get('url'))
         row, usual = (faces.get(str(self.who * 1000 + self.outfit * 100 + f)) for f in (self.face, 0))
         exact = row and row.get('icon_xx' if young else 'icon')
-        still = exact or not row and usual and usual.get('icon' if young else 'icon_xx') or next(iter((person.get('url' if young else 'url2') or [])[int(girl):]), None) or ''  # GetExpressionIcon mixes the two up
+        drawn = exact or not row and usual and usual.get('icon' if young else 'icon_xx')  # GetExpressionIcon mixes the two up
+        still = drawn or next(iter((person.get('url' if young else 'url2') or [])[int(girl):]), None) or ''
         plainly, own = str(still).replace('\\', '/').lower(), []
         mine, self.bare = plainly.startswith(('mods/', 'textures/', 'studentagestudio/')), not still and not moves
         file = cast.file(still) if exact or mine or not moves or person.get('urlParm' if young else 'urlParm2') else None  # the still picture of a figure that moves often has no place
-        native = None if mine else cast.sizes.get(f'role_full/{plainly}') or cast.sizes.get(plainly) or ()
-        plain = [(file, self._still(person, young, girl, native), '表情' if self.face and moves and not exact else '')] if file else []
+        sized = lambda name: cast.sizes.get(f'role_full/{name}') or cast.sizes.get(name) or ()
+        native, lacks = None if mine else sized(plainly), '表情' if self.face and moves and not exact else ''
+        plain = [(file, self._still(person, young, girl, native), lacks)] if file else []
+        # Without a model other clothes are another picture: "_" and their name after its name, for the people they are made for (CfgExtension.GetRoleUrlName)
+        clothes = cast.row('ClothTypeCfg', self.outfit) if still and not (mine or moves or drawn) else {}
+        if clothes.get('name') and self.who in ids(clothes.get('roles')) and (dressed := cast.file(f'{still}_{clothes["name"]}')):
+            plain.insert(0, (dressed, self._still(person, young, girl, sized(f'{plainly}_{clothes["name"]}'.lower())), lacks))
         state = cast.sets.get((self.who, self.outfit)) or {}
         self.usual = bool(self.face) and not exact and (not moves or self.face not in (state.get('faces') or [self.face]) or self.face in (state.get('sameAsDefault') or ()))
         bounds, params = (state.get('frame') or {}).get('bounds'), next(iter((person.get('l2dParm2' if cast.grade else 'l2dParm') or [])[int(girl):]), None)

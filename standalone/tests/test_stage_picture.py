@@ -154,6 +154,40 @@ class Pictures(Tools):
         self.assertEqual(grade({**chain, 7013: row(7013, [3, 1, 7014, 7015]), 7014: row(7014, [1, 12, 1, 8]), 7015: row(7015)}), 0, 'the earlier of two that will do')
         self.assertEqual(grade({**chain, 7014: row(7014, [1, 12, 1, 8], [3, 1, 7000])}, eventGrades={'7000': 0}), 0, 'what the author has chosen')
 
+    def test_the_window_is_told_when_the_events_of_the_original_begin(self):
+        self.assertEqual(self.store.native_rounds(), {'1001': 27, '1002': 27}, 'an event that waits for another cannot come before it')
+        row = lambda n, *conditions: {'id': n, 'title': str(n), 'type': 2, 'npc': 0, 'mapId': 0, 'talkId': [], 'rate': 1, 'maxcount': 1, 'effect': [], 'condition': list(conditions), 'options': []}
+        self.write('EvtCfg', {n: row(n, c) for n, c in ((7000, [3, 1, 1002]), (7001, [3, 2, 100101]), (7002, [3, 3, 1002001]), (7003, [3, -1, 1002]))})
+        author = self.handler.studio
+        self.assertEqual([sp._grade(author, author._load(self.project.id)[1], n) for n in range(7000, 7004)], [1, 1, 1, 0], 'the same as the window finds out')
+
+    def test_clothes_change_with_the_room_and_last_as_long_as_in_the_game(self):
+        folder = f'Mods\\{self.project.package}\\Textures\\'
+        still = lambda n, picture: {'id': n, 'name': str(n), 'nicknames': ['', ''], 'gender': 2, 'init': [2], 'url': [folder + picture], 'url2': [folder + picture], 'urlParm': [0, 450, 1], 'urlParm2': [0, 450, 1], 'l2d': [], 'l2d2': []}
+        self.write('PersonCfg', {1: still(1, '900.png'), 5: still(5, '901.png'), 902: still(902, '902.png'), 903: {**still(903, '903.png'), 'l2d2': ['m']}})
+        self.write('BgCfg', {n: {'id': n, 'name': str(n), 'url': folder + 'day.png', 'cloth': cloth, 'gaozhongUrl': 0} for n, cloth in ((800, [1, 2, 3]), (801, [0, 4]))})
+        come, gone = lambda *who: [[w, 1002, 1, 1 + n % 3, 0] for n, w in enumerate(who)], [[w, 2002, 0] for w in (1, 5, 902, 903)]
+        with mock.patch.object(portraits, 'expression_status', lambda *a, **k: {'available': [], 'active': False}):
+            frames = self.staged({'bg': 800, 'roles': come(1, 5, 902, 903)}, {'roles': [[902, 3006, 7], [903, 3006, 7], [1, 3006, 7]]}, {'bg': 801, 'roles': come(1, 5, 902, 903)}, {'roles': gone},
+                                 {'roles': come(902) + [[902, 3006, 8]]}, {'roles': gone}, {'bg': 800, 'roles': come(902)}, grade=1)
+        self.assertEqual([{p['who']: p['outfit'] for p in f['people']} for f in frames if f['people']],
+                         [{1: 2, 5: 3, 902: 1, 903: 1}, {1: 7, 5: 3, 902: 7, 903: 7}, {1: 4, 5: 0, 902: 1, 903: 7}, {902: 8}, {902: 8}],
+                         'father and mother dress for the room; a still picture keeps what it came in with, and forgets what it was given on the stage; a figure that moves keeps both')
+
+    def test_a_still_picture_in_other_clothes_is_another_picture(self):
+        folder = self.project.path / 'Textures'
+        person = {'id': 1, 'name': '妈妈', 'nicknames': ['', ''], 'gender': 2, 'init': [2], 'url': ['mum'], 'url2': ['mum2'], 'urlParm': [0, 450, 1], 'urlParm2': [0, 450, 1], 'l2d': [], 'l2d2': []}
+        self.write('PersonCfg', {1: person, 900: {**person, 'id': 900}})
+        self.write('ClothTypeCfg', {1101: {'id': 1101, 'name': 'Apron', 'roles': [1]}})
+        rows = {'bg': 800, 'roles': [[1, 1002, 1, 1, 0], [1, 3006, 1101], [900, 1002, 1, 2, 0], [900, 3006, 1101]]},
+        with mock.patch.object(sp, '_sizes', lambda game: {'mum2': [500, 1100], 'mum2_apron': [500, 1100]}):
+            for there, seen in (({'mum2': '900.png', 'mum2_Apron': '901.png'}, GREEN), ({'mum2': '900.png'}, RED)):
+                with mock.patch.object(sp.Cast, 'file', lambda cast, path: folder / there[path] if path in there else self.store.asset(cast.pid, path) if str(path).startswith('Mods') else None):
+                    frames = self.staged(*rows, grade=1)
+                    im, _ = sp._paint(sp._Brush(frames.cast), frames[0], (1280, 720))
+                    self.shows(im, -800, 300, seen, sp.SHADE)  # without that picture the usual one
+                    self.shows(im, 800, 300, RED, sp.SHADE)    # these clothes are not made for him
+
     def test_what_a_line_holds_up_and_how_the_background_is_blurred(self):
         half = Image.new('RGB', (1600, 900), DAY)
         half.paste(NIGHT, (800, 0, 1600, 900))
@@ -363,7 +397,7 @@ console.log(JSON.stringify(out));'''
         rows = lambda: [{'id': n + 1, 'content': '……', 'roleIds': lots.choice([[-1], [lots.choice(people)], [lots.choice(people)]]), 'bg': 0 if n and lots.random() < .85 else lots.choice([800, 801]), 'highlights': [lots.choice(people)] if lots.random() < .1 else [],
                          'roles': [[lots.choice(people), *map(pick, lots.choice(moves))] for _ in range(lots.choice((0, 0, 1, 1, 2, 3)))]} for n in range(8)]
         call = lambda: {'screenEffect': lots.choice([[4007, 801, lots.choice(people[1:])], [4007, 800, *lots.sample(people[1:], 2)]])} if lots.random() < .5 else {'screenEffect': [4008]}
-        bgs = {n: {'id': n, 'url': 'a', 'cloth': [n % 2, 2, 3]} for n in (800, 801)}
+        bgs = {n: {'id': n, 'url': 'a', 'cloth': [n % 2, 2 + n % 2, 4 + n % 2]} for n in (800, 801)}
         doc = {'persons': {w: {'id': w, 'name': str(w), 'url2': ['a'], 'l2d2': ['m'] if w in (0, 3) else []} for w in people}, 'backgrounds': bgs, 'faces': {}, 'cgs': {}, 'talks': {}, 'events': {}, 'options': {}, 'branchFolders': {}}
         stories, times = [rows() for _ in range(150)] + [[{**r, **(call() if n and lots.random() < .4 else {})} for n, r in enumerate(rows())] for _ in range(250)], [.05, .13, .4, .9]
         done = subprocess.run([NODE, '-e', self.CODE, str(HERE)], input=json.dumps({'doc': doc, 'stories': stories, 'times': times}), capture_output=True, text=True, encoding='utf-8', timeout=60)
@@ -376,7 +410,7 @@ console.log(JSON.stringify(out));'''
                 mine = {}
                 for who, (_, _, _, _, face) in [(w, v) for w, v in did['on'].items() if w in stage.ways]:
                     look, way = stage.looks[who], sp.along(stage.ways[who], times)
-                    mine[str(who)] = [look.x, look.y, look.sx, look.sy, stage.wear.get(who, stage.dressed[who]), face, look.lit, who in did['after'], [[m[k] for k in ('x', 'y', 'sx', 'sy', 'alpha', 'ox', 'oy')] for m in way]]
+                    mine[str(who)] = [look.x, look.y, look.sx, look.sy, stage.outfit(who), face, look.lit, who in did['after'], [[m[k] for k in ('x', 'y', 'sx', 'sy', 'alpha', 'ox', 'oy')] for m in way]]
                 flat = lambda v: [y for x in v for y in flat(x)] if isinstance(v, list) else [float(v)]
                 self.assertEqual(sorted(mine), sorted(theirs), (story, row))
                 for who in mine:

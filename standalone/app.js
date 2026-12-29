@@ -18,7 +18,7 @@ const injected = window.STUDIO_TOKEN;
 const token = injected && injected !== '__STUDIO_TOKEN__' ? injected : (fragment.startsWith('token=') ? fragment.slice(6) : fragment);
 const S = {projects:[],project:null,doc:null,revision:null,localIds:{},catalogAvailable:false,selected:null,event:'all',
   order:[],premises:{},pinned:{talks:new Set(),options:new Set(),events:new Set()},catalogAll:{},branchFolders:{},folderOpen:{},activeFolder:null,undo:[],redo:[],coalesce:null,saved:'',savedOwners:null,dirty:false,saving:false,deleted:[],replacements:{},search:'',listStart:0,listAnchor:null,
-  previewRole:null,face:0,cloth:0,grade:0,previewCG:false,connected:false,audios:[],audioLoading:false,bgmDraft:null,catalogIds:{},idMappings:{},autoRenumber:true};
+  previewRole:null,face:0,cloth:0,grade:0,previewCG:false,connected:false,audios:[],audioLoading:false,bgmDraft:null,catalogIds:{},idMappings:{},autoRenumber:true,nativeRounds:{}};
 try { localStorage.removeItem('studentAgeStudio.settings'); } catch (_) {}
 const originalFetch=window.fetch.bind(window);
 window.fetch=async function(input,options){
@@ -955,7 +955,7 @@ async function readAhead(id,data){
 }
 /* 把读到的内容放进 S。只做同步的事，不画界面 */
 function installProject(id,data,preserve,oldSelection,oldEvent){
-  S.project=data.project;S.deferredProject=false;S.referenceResolution=data.referenceResolution||[2560,1440];S.revision=data.revision;S.localIds=data.localIds||{};S.catalogAvailable=!!data.catalogAvailable;
+  S.project=data.project;S.deferredProject=false;S.referenceResolution=data.referenceResolution||[2560,1440];S.revision=data.revision;S.localIds=data.localIds||{};S.catalogAvailable=!!data.catalogAvailable;S.nativeRounds=data.nativeRounds||{};
   S.goalImageIds=data.goalImageIds||[];const made=data.made||{doc:readTables(id,data)};S.doc=made.doc;
   S.premises=clone(data.premises||{});S.branchFolders=clone(data.branchFolders||{});S.folderOpen={};S.activeFolder=null;if(!made.shown){S.doc.talkOwners=data.talkOwners||{};made.shown=StudentAgeEventOwnership.sync(S.doc,S.branchFolders);}const shownOwners=made.shown;seedOwnershipSnapshot(S.doc.talkOwners);S.savedOwners=S.doc.talkOwners;seedOwnershipDisplay(shownOwners);S.doc.audioCues=data.audioCues||{version:1,sfx:{},bgm:[]};
   const computedOrder=made.order||initialOrder();const storedOrder=ids(data.order).filter(id=>id in S.doc.talks);S.order=[...new Set([...storedOrder,...computedOrder])];S.event=preserve&&(oldEvent==='all'||S.doc.events[oldEvent])?oldEvent:(values(S.doc.events)[0]?.id || 'all');
@@ -1293,7 +1293,7 @@ async function giveNames(named){
  updateDirty();
 }
 /* 只换内容，正在看的位置、选中的对话和输入焦点都不动 */
-const CONTENT=['project','referenceResolution','revision','localIds','catalogAvailable','goalImageIds','doc','premises','branchFolders','savedOwners','order','segmentSearch','pinned','catalogAll','catalogTalkIds','catalogIds','idMappings','deleted','replacements','saved','saves','saveCount'];
+const CONTENT=['project','referenceResolution','revision','localIds','catalogAvailable','nativeRounds','goalImageIds','doc','premises','branchFolders','savedOwners','order','segmentSearch','pinned','catalogAll','catalogTalkIds','catalogIds','idMappings','deleted','replacements','saved','saves','saveCount'];
 let touched=0,catalogTimer=null;addEventListener('studio-story-change',()=>{touched++;});
 async function doRebase(){
  const id=S.project?.id;if(!id||!S.doc)return;await storyQuiet();const load=projectLoadSequence,same=()=>S.doc&&S.project?.id===id&&projectLoadSequence===load;
@@ -1464,12 +1464,21 @@ function configurePhone(e,caller=Number(e.npc)||0,bg=e.studioPhoneBackground||ph
  // 首句的说话人或高亮中有主角时，游戏才会把主角放进通话画面；由对方先开口的来电也按原版写成高亮
  if(!ids(entry.highlights).includes(0))entry.highlights=[0,...ids(entry.highlights)];
 }
-/* 未指定学段时按最早可能出现的回合推算：时间条件与前置事件取较晚的一个，恋爱与高中的事件不早于初一。第 27 回合起为初中 */
+/* 未指定学段时按最早可能出现的回合推算：时间条件与前置剧情取较晚的一个，恋爱与高中的事件不早于初一。第 27 回合起为初中。
+   原版各事件的最早回合由后端算好，随模组一起读入（nativeRounds） */
 function firstRound(id,memo=new Map()){
- if(memo.has(id))return memo.get(id);const e=S.doc?.events?.[id];if(!e)return 1;memo.set(id,1);const rows=(e.condition||[]).filter(Array.isArray),w=window.Desk?.when?.(rows);let at=w?.timed&&w.rounds.length?w.rounds[0]:1;
+ if(memo.has(id))return memo.get(id);const e=S.doc?.events?.[id];if(!e)return S.nativeRounds?.[id]||1;memo.set(id,1);const rows=(e.condition||[]).filter(Array.isArray),w=window.Desk?.when?.(rows);let at=w?.timed&&w.rounds.length?w.rounds[0]:1;
  if([11,21,22,42,500,520,521,522,523].includes(Number(e.type)))at=Math.max(at,27);
- for(const r of rows)if(Number(r[0])===3&&Number(r[1])===1){const from=ids(r.slice(2)).filter(x=>S.doc.events[x]);if(from.length)at=Math.max(at,Math.min(...from.map(x=>firstRound(x,memo))));}
+ for(const r of rows)if(Number(r[0])===3){const from=storiesBefore(r,memo);if(from.length)at=Math.max(at,Math.min(...from.map(x=>firstRound(x,memo))));}
  memo.set(id,at);return at;
+}
+/* 一条条件要求先发生的事件，本模组与原版的都算。条件可以写事件、选项或对话，后两种的编号以事件编号开头；
+   本模组中编号不合这一规律的，按对话归属和引出选项的对话查找，一次推算只整理一遍 */
+function storiesBefore(r,memo){
+ const kind=Number(r[1]),events=S.doc.events,line=t=>ids(S.doc.talkOwners?.[t]).find(x=>events[x])||Math.floor(t/1000);if(![1,2,3,30].includes(kind))return [];
+ const asker=o=>(memo.askers??=(()=>{const rows=S.doc.talks||{},remote=Remote.info(rows),out=new Map(),add=(t,list)=>{for(const x of ids(list))if(!out.has(x))out.set(x,Number(t));};if(remote)for(const t of remote.keys())add(t,remote.read(t,'option'));else for(const t of values(rows))add(t.id,t.option);return out;})()).get(o);
+ const option=o=>{const by=Math.floor(o/100),t=S.doc.options?.[o]&&!events[by]?asker(o):0;return t?line(t):by;};
+ return ids(r.slice(2)).map(kind===1?x=>x:kind===2?option:line).filter(x=>events[x]||S.nativeRounds?.[x]);
 }
 const eventStage=id=>firstRound(Number(id))>=27?1:0;
 function currentEventGrade(){if(externalSession)return externalSession.grade??S.doc?.externalDialogueFolders?.[externalSession.folder]?.grade??0;return eventGradeOverrides.get(S.project?.id+':'+S.event)??S.doc?.eventGrades?.[S.event]??eventStage(S.event);}
@@ -2050,6 +2059,11 @@ function scenePlayerRender(state,flags) {
   if(flags.ended)stageAudio?.stop();else if(sceneMode==='play'&&flags.animate)stageAudio?.enter(state.talkId,state.trace);
 }
 const sceneOptions=more=>({grade:()=>S.grade,portraitGeometryPending:path=>portraitSizePending.has(S.project?.id+':'+path),portraitModelPending:scenePortraitModelPending,itemOf:id=>{const store=window.Desk.docStore(S.project),row=noteItem(id);if(!row&&!store.refs.ItemCfg)store.need('ItemCfg','BookCfg').then(()=>{if(largeScene?.state&&!storyPreview)largeScene.draw(S.doc,largeScene.state,{edit:largeScene.edit});}).catch(()=>{});return row;},assetUrl,emojiAtlas:'/api/social-emojis?token='+encodeURIComponent(token),talkUi:{manifest:'/api/talk-ui?token='+encodeURIComponent(token),resource:name=>'/api/talk-ui?resource='+encodeURIComponent(name)+'&token='+encodeURIComponent(token)},...more});
+/* 服装的名字第一次用到才读，读好之后只换立绘 */
+StudentAgeScene.clothOf=id=>{
+ if(!S.project)return null;const store=window.Desk.docStore(S.project),row=store.ref('ClothTypeCfg',id);if(row||store.refs.ClothTypeCfg)return row;
+ store.need('ClothTypeCfg').then(()=>{for(const v of [largeScene,...sideStages])if(v?.state){prepareSceneExpressions(v.state,v.doc);v.refreshPortraits();}}).catch(()=>{});return null;
+};
 /* 另开一块只看的舞台：助手的工作画面用它演出刚写好的对话。文档由对方给，不碰当前选中的事件 */
 window.STUDIO_SIDE_STAGE=host=>{
  window.StudentAgePreviewUI?.load();const view=new StudentAgeScene.Renderer(host,sceneOptions({canEditDialogue:()=>false,onBeforeInteract:()=>false}));let last=null;sideStages.add(view);

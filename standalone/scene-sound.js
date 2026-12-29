@@ -31,7 +31,7 @@ class AudioPlayer {
      沿着经过的对话推算此刻该放什么。空白对话不算；第一句没有指定声音时，从事件配乐里随机放。
      end（-1）不起曲也不停曲，只记下剧情结束后立即换回平时音乐，直到又有一句起曲；与换场同在一句时，曲目随转场停下 */
   step(plan, id) {
-    const l = this.line(id); if (l.blank) return plan; const moves = !plan.covered && (l.bg === -1 || l.bg === -2 || l.bg > 0 && l.bg !== plan.bg && !!(this.options.getScene?.(l.bg) ?? true)), next = { ...plan, first: false, covered: [4015, 4016, 4019].includes(l.fx) || plan.covered && l.fx !== 4017, end: l.end || (l.music?.start ? false : plan.end) }, cut = moves && !plan.first && l.loud; if (cut) next.music = null; if (l.bg > 0) next.bg = l.bg;
+    const l = this.line(id); if (l.blank) return plan; const known = l.bg > 0 && (!this.options.getScene || !!this.options.getScene(l.bg)), moves = !plan.covered && (l.bg === -1 || l.bg === -2 || known && l.bg !== plan.bg), next = { ...plan, first: false, covered: [4015, 4016, 4019].includes(l.fx) || plan.covered && l.fx !== 4017, end: l.end || (l.music?.start ? false : plan.end) }, cut = moves && !plan.first && l.loud; if (cut) next.music = null; if (known) next.bg = l.bg;
     if (l.music && !(cut && l.end && !l.music.start)) next.music = l.music; else if (plan.first && !l.loud) next.music = { group: true, key: 'group' }; return next;
   }
   follow(id, trace) { const path = trace?.length ? trace : [...(this.path || []), id], done = this.path || [], more = this.plan && path.length === done.length + 1 && done.every((v, i) => v === path[i]); let plan = more ? this.plan : { first: true, music: null, bg: 0, end: false }; for (const t of more ? path.slice(-1) : path) plan = this.step(plan, t); if (!(more || path.join() === done.join() && this.plan)) this.plan = null; this.path = path.slice(); return this.plan = plan; }

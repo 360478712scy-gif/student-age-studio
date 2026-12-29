@@ -11,6 +11,7 @@ import uuid
 
 import references
 import server
+from craft import asked
 from plain import clone, same
 from studio_agent import ENTRY, EXIT, AgentError, acts, choices, ids, speaker_of
 from studio_logic import ALWAYS, NEEDS_CONDITION, NEVER, grade_of, is_time, season_of, span_text, when
@@ -24,13 +25,6 @@ LIGHTS = {(50, 1): (2, 4), (50, 100): (2, 3), (50, 4): (2, 3), (50, 10): (3, 4),
 
 
 # ── conditions ──
-def asked(c):
-    """(1 event | 2 option | 3 line | 30 line of this round, whether it has to have happened, [numbers]) of a condition about the story."""
-    if isinstance(c, list) and len(c) > 2 and c[0] == 3 and type(c[1]) in (int, float) and abs(c[1]) in (1, 2, 3, 30):
-        return int(abs(c[1])), c[1] > 0, [int(v) for v in c[2:4] if type(v) in (int, float) and v]
-    return None
-
-
 def favor(c):
     """Whether this row asks for a person's 好感."""
     return isinstance(c, list) and len(c) > 3 and c[:2] == [7, 1]

@@ -586,6 +586,7 @@ class StudioStore:
         self._catalog_stamp = None
         self._core_catalog_source = None
         self._catalog_cache = {}
+        self._native_rounds = None, {}  # (state of the original tables, what native_rounds has worked out from them)
         # Startup preparation, location polling and asset requests may all ask for
         # the catalog at once; one load at a time keeps the memory peak single.
         self._catalog_lock = threading.RLock()
@@ -903,6 +904,14 @@ class StudioStore:
         alias = next((key for key, filename in TABLES.items() if filename == table + ".json"), None)
         rows = catalog.get(alias, {}) if alias else {}
         return rows if isinstance(rows, dict) else {}
+
+    def native_rounds(self):
+        """{event of the original: the first round in which it can come}. The school stage of a preview goes by it: firstRound in app.js."""
+        native, stamp = self.catalog_rows('EvtCfg'), self.table_stamp()
+        if self._native_rounds[0] != stamp:
+            import craft
+            self._native_rounds = stamp, craft.first_rounds(native)
+        return self._native_rounds[1]
 
     def api_romance(self, project):
         data = read_json(safe_path(project.path,'StudentAgeStudio/character-romance.json'), {})
@@ -4614,7 +4623,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     data['indexedTalks'] = {'version': 1, 'rows': [[key, json.dumps(row, ensure_ascii=False, separators=(',', ':'))] for key, row in data.pop('talks', {}).items()]}
                 if repair_warning:data.setdefault('warnings',[]).append(repair_warning)
                 data.setdefault('warnings', []).extend(condition_warnings)
-                return self.send_json(data)
+                return self.send_json({**data, 'nativeRounds': self.server.store.native_rounds()})
             if route == "/api/workshop":
                 project_id = query.get('projectId', [''])[0]
                 condition_warnings = self.native_condition_warnings(project_id)
