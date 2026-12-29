@@ -2167,8 +2167,10 @@ def rounds(row):
 
 
 @lru_cache(4096)
-def _first(timed_):
-    return next((n for n in data()['times']['rounds'] if all(holds(c, n) is not False for c in timed_)), 1)
+def _span(timed_):
+    """The first and the last round in which these time conditions hold. Those that never do say nothing about it."""
+    open_ = [n for n in data()['times']['rounds'] if all(holds(c, n) is not False for c in timed_)] or [1, SENIOR]
+    return open_[0], open_[-1]
 
 
 def asked(c):
@@ -2182,18 +2184,18 @@ SENIOR = 27  # the first round of 初一
 
 
 def begins(event, row, homes, known, deep=0):
-    """The first round in which an event can come, by its own conditions and by everything it waits for, and that some people are not met before 初一. firstRound of app.js does the same for the
-    events of a mod, by their conditions alone, and takes what comes out here for those of the original. `row`(event): its record, or None; `homes`: (line → its event, option → its event);
-    `known`: what has been worked out."""
+    """The first round in which an event can come, by its own conditions and by everything it waits for, and that some people are not met before 初一, unless its own time is over by then: a mod
+    may tell of them earlier. firstRound of app.js does the same for the events of a mod, and takes what comes out here for those of the original. `row`(event): its record, or None;
+    `homes`: (line → its event, option → its event); `known`: what has been worked out."""
     if event in known or deep > 200:
         return known.get(event, 1)
     known[event], mine, (line, option) = 1, row(event) or {}, homes
     try:
-        at = _first(_timed(mine))
+        at, last = _span(_timed(mine))
     except (IndexError, KeyError, TypeError, ValueError):  # a condition that makes no sense
-        at = 1
+        at, last = 1, SENIOR
     met = (data()['times']['persons'].get(int(num(mine.get('npc')))) or {}).get('fromRound', 0)
-    at = max(at, SENIOR) if met >= SENIOR or int(num(mine.get('type'))) in (11, 21, 22, 42, 500, 520, 521, 522, 523) else at
+    at = max(at, SENIOR) if min(met, last) >= SENIOR or int(num(mine.get('type'))) in (11, 21, 22, 42, 500, 520, 521, 522, 523) else at
     for kind, happened, some in filter(None, map(asked, mine.get('condition') or [])):
         some = [v if kind == 1 else option(v) if kind == 2 else line(v) for v in some] if happened else []
         at = max(at, min((begins(e, row, homes, known, deep + 1) for e in some if row(e)), default=1))

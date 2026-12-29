@@ -1465,10 +1465,11 @@ function configurePhone(e,caller=Number(e.npc)||0,bg=e.studioPhoneBackground||ph
  if(!ids(entry.highlights).includes(0))entry.highlights=[0,...ids(entry.highlights)];
 }
 /* 未指定学段时按最早可能出现的回合推算：时间条件与前置剧情取较晚的一个，恋爱与高中的事件不早于初一。第 27 回合起为初中。
+   陈心慈与谢辰晖初一才认识，两人的事件同样不早于初一，自身时间只在小学的除外。推算规则与 craft.begins 一致。
    原版各事件的最早回合由后端算好，随模组一起读入（nativeRounds） */
 function firstRound(id,memo=new Map()){
- if(memo.has(id))return memo.get(id);const e=S.doc?.events?.[id];if(!e)return S.nativeRounds?.[id]||1;memo.set(id,1);const rows=(e.condition||[]).filter(Array.isArray),w=window.Desk?.when?.(rows);let at=w?.timed&&w.rounds.length?w.rounds[0]:1;
- if([11,21,22,42,500,520,521,522,523].includes(Number(e.type)))at=Math.max(at,27);
+ if(memo.has(id))return memo.get(id);const e=S.doc?.events?.[id];if(!e)return S.nativeRounds?.[id]||1;memo.set(id,1);const rows=(e.condition||[]).filter(Array.isArray),w=window.Desk?.when?.(rows),own=w?.timed?w.rounds:[];let at=own[0]||1;
+ if([11,21,22,42,500,520,521,522,523].includes(Number(e.type))||[103,204].includes(Number(e.npc))&&!(own.at(-1)<27))at=Math.max(at,27);
  for(const r of rows)if(Number(r[0])===3){const from=storiesBefore(r,memo);if(from.length)at=Math.max(at,Math.min(...from.map(x=>firstRound(x,memo))));}
  memo.set(id,at);return at;
 }

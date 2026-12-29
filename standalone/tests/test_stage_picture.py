@@ -154,6 +154,12 @@ class Pictures(Tools):
         self.assertEqual(grade({**chain, 7013: row(7013, [3, 1, 7014, 7015]), 7014: row(7014, [1, 12, 1, 8]), 7015: row(7015)}), 0, 'the earlier of two that will do')
         self.assertEqual(grade({**chain, 7014: row(7014, [1, 12, 1, 8], [3, 1, 7000])}, eventGrades={'7000': 0}), 0, 'what the author has chosen')
 
+    def test_whoever_is_met_in_middle_school_is_shown_there_unless_the_story_is_set_before(self):
+        row = lambda n, npc, *conditions: {'id': n, 'title': str(n), 'type': 2, 'npc': npc, 'mapId': 0, 'talkId': [], 'rate': 1, 'maxcount': 1, 'effect': [], 'condition': list(conditions), 'options': []}
+        self.write('EvtCfg', {n: row(n, *more) for n, more in enumerate(((103,), (204, [1, 99, 1]), (101,), (103, [2, 0, 5]), (204, [1, 12, -1, 6]), (103, [2, 4, 1]), (0, [3, 1, 7003]), (0, [3, 1, 7000])), 7000)})
+        author = self.handler.studio
+        self.assertEqual([sp._grade(author, author._load(self.project.id)[1], n) for n in range(7000, 7008)], [1, 1, 0, 0, 0, 1, 0, 1], 'first-round.cjs has the same for the window')
+
     def test_the_window_is_told_when_the_events_of_the_original_begin(self):
         self.assertEqual(self.store.native_rounds(), {'1001': 27, '1002': 27}, 'an event that waits for another cannot come before it')
         row = lambda n, *conditions: {'id': n, 'title': str(n), 'type': 2, 'npc': 0, 'mapId': 0, 'talkId': [], 'rate': 1, 'maxcount': 1, 'effect': [], 'condition': list(conditions), 'options': []}
