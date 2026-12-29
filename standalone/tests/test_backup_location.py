@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from workspace import shut
 import server
 import backups
 
@@ -58,5 +59,31 @@ class BackupLocationTests(unittest.TestCase):
         # Changing another setting keeps the choice.
         self.assertTrue(manager.configure({'autoCleanup':False})['autoBackup'])
         with self.assertRaises(Exception):manager.configure({'autoBackup':'yes'})
+
+    # Any other switch wrote the usual folder in the place of the one that could not be read, and the usual choices in the place of the author's.
+    def test_a_folder_that_cannot_be_read_is_only_replaced_by_another_folder(self):
+        manager=self.store.backups;manager.fixed_root=None;place=manager.location_path=self.root/'user/backup-location.json'
+        first,second=self.root/'甲',self.root/'乙';manager.configure({'path':str(first)});before=place.read_bytes()
+        def start():
+            with patch.object(backups,'settings_path',return_value=self.root/'user/game.json'),patch.dict(os.environ,{'STUDIO_BACKUP_ROOT':''}):return backups.ModBackups(self.store,manager.api)
+        with shut(place):blind=start();blind.configure({'autoBackup':True})
+        self.assertEqual((blind.root,place.read_bytes(),start().root),(self.root/'user/ModBackups',before,first))
+        with shut(place,moves=False),self.assertRaisesRegex(server.ApiError,'^无法读取备份位置，原文件已保留：没有访问权限。$'):blind.configure({'path':str(second)})
+        self.assertEqual((blind.root,place.read_bytes(),(second/'settings.json').exists()),(self.root/'user/ModBackups',before,False),'nothing is written at all')
+        with shut(place):blind.configure({'path':str(second)})
+        self.assertEqual((start().root,place.with_name(place.name+'.damaged').read_bytes()),(second,before))
+
+    def test_no_backup_goes_while_nobody_can_read_whether_it_may(self):
+        manager=self.store.backups;manager.configure({'autoCleanup':False});choices=manager.root/'settings.json';before=choices.read_bytes()
+        kept=lambda:len(manager.status(self.project.id)['backups'])
+        for n in range(6):manager.create({'projectId':self.project.id,'requestId':f'backup_{n}'})
+        with shut(choices,moves=False):
+            manager.create({'projectId':self.project.id,'requestId':'backup_6'});self.assertEqual((kept(),manager.settings()['autoCleanup']),(7,False))
+            with self.assertRaisesRegex(server.ApiError,'^无法读取备份设置，原文件已保留：没有访问权限。$'):manager.configure({'autoBackup':True})
+        self.assertEqual(choices.read_bytes(),before)
+        with shut(choices):manager.configure({'autoBackup':True})
+        now=manager.settings();self.assertEqual((now['autoBackup'],now['autoCleanup'],kept(),choices.with_name('settings.json.damaged').read_bytes()),(True,False,7,before))
+        choices.write_bytes(b'{"autoCleanup": fal');self.assertFalse(manager.settings()['autoCleanup'],'a damaged file does not say it either')
+        choices.unlink();self.assertTrue(manager.settings()['autoCleanup'],'without a file the usual choice counts')
 
 if __name__=='__main__':unittest.main()

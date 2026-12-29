@@ -4083,11 +4083,8 @@ class StudioServer(ThreadingHTTPServer):
 
     def _keep_display(self, saved):
         """The author's settings, in the place of those that are there. What cannot be read is put aside first; where that is not possible nothing is written."""
-        from user_preferences import set_aside
-        try:
-            set_aside(self.display_path)
-        except OSError as error:
-            raise ApiError('无法读取用户设置，原文件已保留：' + wording.why(error) + '。', 500, 'settings_unreadable')
+        from user_preferences import latest
+        latest(self.display_path, sys.modules[__name__], '用户设置')
         atomic_write(self.display_path, json_bytes(saved))
 
     def display_settings(self, payload=None):

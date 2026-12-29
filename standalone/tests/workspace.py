@@ -5,10 +5,24 @@ import os
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
 import server as api
+
+
+@contextmanager
+def shut(path, moves=True):
+    """A file that does not open, because of its rights or because another program holds it. `moves`: whether it can still be put aside."""
+    def unless(done, held=True):
+        def does(one, *more, **named):
+            if held and Path(one) == path:
+                raise PermissionError(13, 'locked')
+            return done(one, *more, **named)
+        return does
+    with patch.object(Path, 'read_bytes', unless(Path.read_bytes)), patch.object(Path, 'read_text', unless(Path.read_text)), patch.object(os, 'rename', unless(os.rename, not moves)):
+        yield
 
 
 class Workspace(unittest.TestCase):

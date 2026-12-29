@@ -47,10 +47,11 @@ class ModBackups:
 
     def settings(self):
         from user_preferences import read
-        config = read(self.root / 'settings.json') or {}
+        config = read(self.root / 'settings.json')
+        config = {'autoCleanup': True} if config is None else config
         # Backing up on every open copies the whole mod (hundreds of MB with art), which dominated open time;
-        # it is opt-in. Manual backups are unaffected.
-        return {'path': str(self.root), 'autoCleanup': config.get('autoCleanup', True) is not False,
+        # it is opt-in. Manual backups are unaffected. Nothing is cleaned up by settings that cannot be read: they may forbid it.
+        return {'path': str(self.root), 'autoCleanup': config.get('autoCleanup', False) is not False,
                 'autoBackup': config.get('autoBackup', False) is True, 'limit': 5}
 
     def entries(self, folder):
@@ -136,10 +137,14 @@ class ModBackups:
                     probe.unlink(missing_ok=True)
                 self.root = target
                 with self.locked():
-                    self.settings()
-                    self.api.atomic_write(target / 'settings.json', self.api.json_bytes({'autoCleanup': enabled, 'autoBackup': auto_backup}))
-                    if not self.fixed_root:
-                        self.api.atomic_write(self.location_path, self.api.json_bytes({'path': str(target)}))
+                    from user_preferences import latest
+                    files = {target / 'settings.json': ('备份设置', {'autoCleanup': enabled, 'autoBackup': auto_backup})}
+                    if 'path' in payload and not self.fixed_root:  # another switch says nothing about the folder, which may only be out of sight
+                        files[self.location_path] = '备份位置', {'path': str(target)}
+                    for file, (what, _) in files.items():
+                        latest(file, self.api, what)
+                    for file, (_, content) in files.items():
+                        self.api.atomic_write(file, self.api.json_bytes(content))
                     removed = 0
                     # Moving location never cleans up existing snapshots in either folder.
                     if enabled and target == previous:

@@ -21,7 +21,7 @@ def _release_open_files(store, project):
 
 def _hide_subscribed(store, project):
     prefs=store.project_preferences
-    saved,ignored=prefs.prepare({'ignoredProjectIds':[*prefs.ignored,project.id],'defaultProjectId':prefs.saved.get('defaultProjectId','') if prefs.saved.get('defaultProjectId')!=project.id else ''})
+    saved,ignored=prefs.prepare({'ignoredProjectIds':[*prefs.ignored,project.id]})
     prefs.apply(saved,ignored)
     return {'ok':True,'hidden':True,'name':project.name,'projects':[p.public() for p in store.projects()]}
 

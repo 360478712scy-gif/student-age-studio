@@ -4,6 +4,8 @@ import os
 import shutil
 from pathlib import Path
 
+import wording
+
 
 def load(path):
     path = Path(path)
@@ -22,41 +24,42 @@ def read(path):
     """A settings file as a dictionary, None when there is none.
 
     A damaged one never keeps the editor closed: it counts as empty and a copy stays beside it before it is written again."""
-    path = Path(path)
     try:
-        data = json.loads(path.read_text(encoding='utf-8-sig'))
-        if isinstance(data, dict):
-            return data
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError, RecursionError):
-        pass
-    try:
-        set_aside(path, move=False)
+        return _read(path, False)
     except OSError:
-        pass
-    return {}
+        return {}
 
 
-def set_aside(path, move=True):
-    """Before a settings file is written: what stands there and cannot be read stays beside it as .damaged, .damaged-2, … One that does not even open is
-    renamed, if it may be. OSError when neither is possible: then nothing may be written in its place."""
+def latest(path, api, what):
+    """The same for whoever is about to write it. What cannot be read is put aside first; where that is not possible the window says so, and nothing may be written."""
+    try:
+        return _read(path, True)
+    except OSError as error:
+        raise api.ApiError(f'无法读取{what}，原文件已保留：{wording.why(error)}。', 500, 'settings_unreadable')
+
+
+def _read(path, move):
+    """None without a file, {} for one that cannot be read. What stands in it stays beside it as .damaged, .damaged-2, …: a copy, or the file itself when it
+    does not even open and `move` allows it. OSError when that is not possible."""
     path = Path(path)
     try:
         raw = path.read_bytes()
     except FileNotFoundError:
-        return
+        return None
     except OSError:
         if not move:
             raise
-        return os.rename(path, _free(path))
+        os.rename(path, _free(path))
+        return {}
     try:
-        if isinstance(json.loads(raw.decode('utf-8-sig')), dict):
-            return
+        data = json.loads(raw.decode('utf-8-sig'))
+        if isinstance(data, dict):
+            return data
     except (ValueError, RecursionError):
         pass
     if not any(_same(kept, raw) for kept in path.parent.glob(path.name + '.damaged*')):
         shutil.copyfile(path, _free(path))
+    return {}
 
 
 def _free(path):

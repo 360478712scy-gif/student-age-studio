@@ -1,4 +1,5 @@
 """Ignored subscriptions never enter data paths; defaults and cache cleanup persist."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from workspace import shut
 import server as b
+import project_removal
 from media_warmup import MediaWarmup
 from project_preferences import RequestGate, update
 from storage_paths import auxiliary_cache, cache_root
@@ -102,6 +105,29 @@ class ProjectPreferenceTests(unittest.TestCase):
         self.assertIn(mod.id,reloaded.project_preferences.ignored)
         self.assertNotIn('cleanupPending',b.read_json(policy.path))
         self.assertTrue((mod.path/'picture.png').exists())
+
+    # What could not be read when the editor started was gone with the next change.
+    def test_settings_that_could_not_be_read_at_the_start_are_there_again_at_the_next(self):
+        path,(one,two,three)=self.store.project_preferences.path,[m.id for m in self.mods]
+        def start(blind=False):
+            with shut(path) if blind else contextlib.nullcontext():self.server.store=self.store=self.make_store()
+            now=self.store.project_preferences.public();return now['ignoredProjectIds'],now['defaultProjectId']
+        self.change(ignoredProjectIds=[one],defaultProjectId=self.local)
+        self.assertEqual(start(blind=True),([],''),'the window opens all the same')
+        self.change(ignoredProjectIds=[two]);self.assertEqual(start(),([two,one],self.local),'a mod more')
+        start(blind=True);self.change(ignoredProjectIds=[two]);self.change(ignoredProjectIds=[]);self.assertEqual(start(),([one],self.local),'one less, as chosen')
+        start(blind=True);token=project_removal.remove(self.store,{'projectId':three},b)['confirmation'];project_removal.remove(self.store,{'projectId':three,'confirmation':token},b)
+        self.assertEqual(start(),([three,one],self.local),'taken from the list')
+        start(blind=True);self.change(defaultProjectId=one);self.assertEqual(start(),([three],one),'what is chosen now is not left out')
+
+    def test_settings_that_do_not_open_are_put_aside_or_left_alone(self):
+        path=self.store.project_preferences.path;self.change(ignoredProjectIds=[self.mods[0].id]);before=path.read_bytes()
+        with shut(path,moves=False):
+            self.server.store=self.store=self.make_store()
+            with self.assertRaisesRegex(b.ApiError,'^无法读取模组设置，原文件已保留：没有访问权限。$'):self.change(defaultProjectId=self.local)
+        self.assertEqual(path.read_bytes(),before)
+        with shut(path):self.server.store=self.store=self.make_store();self.change(defaultProjectId=self.local)
+        self.assertEqual((b.read_json(path)['defaultProjectId'],path.with_name(path.name+'.damaged').read_bytes()),(self.local,before))
 
     def test_gate_drains_readers_and_keeps_normal_requests_parallel(self):
         gate=RequestGate();entered=threading.Event();finish=threading.Event();write=threading.Event()

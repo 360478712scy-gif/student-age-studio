@@ -58,14 +58,20 @@ class ProjectPreferences:
         self.store, self.api = store, api
         self.path = store.asset_catalog.settings_path.with_name('project-preferences.json')
         from user_preferences import read
-        self.saved = read(self.path) or {}
-        self.ignored = {}
-        for row in self.saved.get('ignoredProjects') if isinstance(self.saved.get('ignoredProjects'), list) else []:
+        saved = read(self.path)
+        self.unread, self.saved = saved == {}, saved or {}  # unread: there is a file, and it could not be read
+        self.ignored = self._ignored(self.saved)
+        self._refresh_roots()
+
+    @staticmethod
+    def _ignored(saved):
+        ignored = {}
+        for row in saved.get('ignoredProjects') if isinstance(saved.get('ignoredProjects'), list) else []:
             if not isinstance(row, dict) or not isinstance(row.get('path'), str): continue
             path = Path(row['path'])
             if path.is_absolute() and row.get('id') == project_id(path):
-                self.ignored[row['id']] = row
-        self._refresh_roots()
+                ignored[row['id']] = row
+        return ignored
 
     def _refresh_roots(self):
         self.roots = {os.path.normcase(os.path.abspath(r['path'])) for r in self.ignored.values()}
@@ -83,6 +89,10 @@ class ProjectPreferences:
 
     def prepare(self, payload):
         if not isinstance(payload, dict): raise self.api.ApiError('模组设置无效。')
+        saved = self.saved
+        if self.unread:
+            from user_preferences import latest
+            saved = latest(self.path, self.api, '模组设置') or saved
         ids = payload.get('ignoredProjectIds', list(self.ignored))
         if not isinstance(ids, list) or len(ids) > 10000 or any(not isinstance(i, str) for i in ids):
             raise self.api.ApiError('请选择要忽略的订阅模组。')
@@ -93,12 +103,14 @@ class ProjectPreferences:
             p = available.get(ident)
             if not p or not p.readonly: raise self.api.ApiError('只能忽略已发现的订阅模组。')
             ignored[ident] = {'id': p.id, 'path': str(p.path), 'name': p.name, 'packageId': p.package}
-        default = payload.get('defaultProjectId', self.saved.get('defaultProjectId', ''))
+        default = payload.get('defaultProjectId', saved.get('defaultProjectId', ''))
         if not isinstance(default, str): raise self.api.ApiError('默认模组无效。')
         if default in ignored: default = ''
-        if default and default != self.saved.get('defaultProjectId') and default not in available and default not in self.ignored:
+        if default and default != saved.get('defaultProjectId') and default not in available and default not in self.ignored:
             raise self.api.ApiError('默认模组不存在，请刷新列表。')
-        return dict(self.saved, ignoredProjects=list(ignored.values()), defaultProjectId=default), ignored
+        # What the file alone knows stays in it and counts from the next start on: the mods are open here, and nobody has seen that they were ignored.
+        late = [row for ident, row in self._ignored(saved).items() if ident not in self.ignored and ident not in ignored and ident != default]
+        return dict(saved, ignoredProjects=[*ignored.values(), *late], defaultProjectId=default), ignored
 
     def apply(self, saved, ignored):
         cleanup = bool(set(ignored) - set(self.ignored)) or self.saved.get('cleanupPending', False)
