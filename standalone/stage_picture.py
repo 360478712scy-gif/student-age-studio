@@ -423,7 +423,8 @@ def _changes(author, doc, stage, did, talk, called, there):
                 out.append({**one, **_strides(far, high)})
             if code == 3001:
                 times = next(s['jump'][0] for s in steps if 'jump' in s)
-                out.append({**one, 'what': CALLED[code], 'how': f'{CALLED[code]} {times} 次', 'times': times})
+                name = studio_stage.bob(author, doc, next(a for a in acts(talk) if a[:2] == [who, code]), talk)
+                out.append({**one, 'what': CALLED[code], 'how': f'{name} {times} 次' if name == CALLED[code] or times > 1 else name, 'times': times})
             elif code in (3002, 3003, 3005) or code == 3007 and came is None:
                 out.append({**one, 'what': CALLED[code], 'how': CALLED[code]})
             here = goal or here

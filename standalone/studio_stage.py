@@ -18,7 +18,7 @@ MOVES = {'滑入': 1001, '直接登场': 1001, '登场': 1002, '渐显': 1002, '
          '换装': 3006, '服装': 3006, '更换服装': 3006, '翻转': 3007, '垂直移动': 3008, '竖直移动': 3008, '坐下': 3008, '蹲下': 3008, '起身': 3008, '站起': 3008, '气泡': 3009, '气泡表情': 3009,
          '黑影': 3012, '剪影': 3012, '取消黑影': 3013, '显露': 3013, '发型': 3014, '纸条': 5001,
          '走来': 1001, '跑来': 1001, '走进来': 1001, '离开': 2002, '离场': 2002, '下场': 2002, '走开': 2001, '跑开': 2001, '晃动': 3002}
-SAID = ('登场', '滑入', '从下方登场', '退场', '滑出', '表情', '换装', '气泡', '跳跃', '摇晃', '转身', '移动', '垂直移动', '坐下', '起身', '黑影', '取消黑影', '翻转', '调整大小', '发型')
+SAID = ('登场', '滑入', '从下方登场', '退场', '滑出', '表情', '换装', '气泡', '跳跃', '点头', '鞠躬', '摇晃', '转身', '移动', '垂直移动', '坐下', '起身', '黑影', '取消黑影', '翻转', '调整大小', '发型')
 REST = {1001: [1, 3, 0], 1002: [1, 3, 0], 1003: [1, 3, 0], 2001: [0, 0], 2002: [0], 3001: [1, 0, 0], 3002: [.4, 0], 3003: [1.1, 0], 3005: [0], 3007: [0], 3012: [], 3013: []}  # what follows a movement nobody says more about
 HEIGHT = {'坐下': -100, '蹲下': -100, '起身': 100, '站起': 100}
 ASIDE = {w: n for n, words in ((1, '左 左侧 左边 向左 往左 left'), (2, '右 右侧 右边 向右 往右 right'), (3, '中 中间 中央 middle'), (4, '上 向上 往上 up'), (5, '下 向下 往下 down')) for w in words.split()}
@@ -185,10 +185,18 @@ def paper(doc, ident):
     return {'id': ident, 'text': row.get('content') or '', **({'name': row['name']} if row.get('name') else {})}
 
 
-def movement(author, doc, pid, action):
-    """One movement in words, with everything somebody needs to write it down again."""
+def bob(author, doc, action, row=None):
+    """跳跃, 点头 or 鞠躬: what a 3001 is on this line. The words tell, then the numbers; not on a line of the original, where they mean something else."""
+    more, ident = [*action[2:], 0, 0, 0][:3], str((row or {}).get('id') or 0)
+    written = next((name for name, (times, _, deep) in craft.BOBS.items() if (more[0], more[2]) == (times, deep)), None)
+    theirs = lambda: not author._own(doc, 'talks', ident) and author.store.original_dialogue.rows('TalkCfg', [ident])
+    return craft.bobbed(row) or (written if written and not theirs() else ACTION_NAMES[3001])
+
+
+def movement(author, doc, pid, action, row=None):
+    """One movement in words, with everything somebody needs to write it down again. `row`: the line it is on."""
     code, more = int(action[1]), action[2:]
-    text, value = f'{author._person_name(doc, action[0])} {ACTION_NAMES.get(code, "动作 " + str(code))}', more[0] if more else None
+    text, value = f'{author._person_name(doc, action[0])} {bob(author, doc, action, row) if code == 3001 else ACTION_NAMES.get(code, "动作 " + str(code))}', more[0] if more else None
     if code in ENTRY and len(more) > 1:
         return text + f'（{AXIS_NAMES.get(more[1], more[1])}）'
     if code == 2001 and value in (1, 2):
@@ -284,7 +292,7 @@ def reader(author, pid, doc, chain, name):
         if tid in only:
             line['onlyIf'] = only[tid]
         moves = acts(talk)
-        if (staged := [movement(author, doc, pid, a) for a in moves if a[1] != 5001]):
+        if (staged := [movement(author, doc, pid, a, talk) for a in moves if a[1] != 5001]):
             line['stage'] = staged
         notes = [paper(doc, int(a[2])) for a in moves if a[1] == 5001 and len(a) > 2]
         if notes:
@@ -358,7 +366,7 @@ def moves(author, doc, pid, value, present=None, notes=None):
     out = []
     for given in value:
         said, more = given[1], [float(v) if isinstance(v, str) and re.fullmatch(r'-?\d*\.\d+', v) else int(v) if is_number(v) else v for v in given[2:]]
-        code = int(said) if is_number(said) or isinstance(said, float) and said == int(said) else MOVES.get(str(said).strip())
+        code = int(said) if is_number(said) or isinstance(said, float) and said == int(said) else 3001 if str(said).strip() in craft.BOBS else MOVES.get(str(said).strip())
         if code is not None and code // 1000 == 4:
             raise AgentError(f'{code}（{SHOW.get(code, "屏幕效果")}）是屏幕效果，写在人物动作里不起作用。请写在 {"cg" if code in (4015, 4017) else "screen"} 中。')
         if code is None or code not in ACTION_NAMES and code != 5001:
@@ -367,7 +375,7 @@ def moves(author, doc, pid, value, present=None, notes=None):
         if who < 0 and code != 5001:
             raise AgentError('旁白没有立绘，动作的第一项应为人物。')
         word = f'“{author._person_name(doc, who)} {ACTION_NAMES.get(code, "纸条")}”'
-        more = [HEIGHT[said], *more, 0][:2] if said in HEIGHT and not more else more
+        more = [HEIGHT[said], *more, 0][:2] if said in HEIGHT and not more else more or craft.BOBS.get(str(said).strip(), more)
         aside, rest = ASIDE.get(str(more[0]).strip().casefold()) if more and isinstance(more[0], str) else None, more[1:]
         far = lambda usual: abs(rest[0]) if rest and isinstance(rest[0], (int, float)) and abs(rest[0]) > 5 else usual  # a distance, or only how long to wait
         if code == 1001 and len(more) > 1 and isinstance(more[1], str) and ASIDE.get(more[1].strip()) in (1, 2):  # to a place, from a side
@@ -705,7 +713,7 @@ def _line(author, doc, pid, name, at, talk, scene, was, notes):
         entry['background'] = name('BgCfg', scene.bg)
     if (shown := over(author, doc, pid, scene, name)) or over(author, doc, pid, was, name):
         entry['screen'] = shown or '恢复正常'
-    if (acting := [movement(author, doc, pid, a) for a in acts(talk) if a[1] in (3001, 3002, 3004, 3005, 3008, 3009, 5001)]):
+    if (acting := [movement(author, doc, pid, a, talk) for a in acts(talk) if a[1] in (3001, 3002, 3004, 3005, 3008, 3009, 5001)]):
         entry['moves'] = acting
     if len(text) > WIDTH:
         notes.append(f'对话 {at} 有 {len(text)} 字，超出对话框，宜拆成两句。')

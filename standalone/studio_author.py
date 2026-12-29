@@ -314,8 +314,8 @@ class Author(studio_agent.Studio):
         if found:
             return found
         other = {'condition': 'effect', 'effect': 'condition'}[kind]
-        if not lost and logic().read(other, text):
-            raise AgentError(f'{about}“{text}”是{"条件" if other == "condition" else "效果"}，不能写在这里。', code='invalid')
+        if not lost and (turned := logic().read(other, text)):
+            raise AgentError(f'{about}“{text}”是{"条件" if other == "condition" else "效果"}，不能写在这里。' + logic().instead(kind, turned), code='invalid')
         close = '；'.join(f'{logic().shape({**r, "parameters": r["params"]})} {json.dumps(r["template"])}' for r in logic().guess(kind, text, 3))
         raise lost or AgentError(f'{about}“{text}”无法识别。写成数组，或照抄工具给出的文字，如{"“「智力」达到 130”" if kind == "condition" else "“「心情」 +5”"}。相近的写法：{close}。', code='invalid')
 
@@ -1276,14 +1276,14 @@ class Author(studio_agent.Studio):
         return number(value, 'times（最多触发次数）', 1)
 
     def _liked(self, doc, value, npc, blank=False):
-        """[[7, 1, person, 好感]]: a number for whoever the event is about, {person: number} for others."""
+        """[[7, 1, person, 好感]]: a number for whoever the event is about, {person: number} for others. `blank`: those as well who are only to lose the one they have (“无”)."""
         if value is None or value in ('', '无', 0) and not blank:
             return []
         if not isinstance(value, dict):
             if npc <= 0:
                 raise AgentError('favor 需要互动人物。请写 who，或写成 {"人物": 好感}。')
             value = {npc: value}
-        return [[7, 1, self._speaker(doc, p), v if v in ('', '无', 0) else number(v, 'favor（好感要求）', -100000, 100000)] for p, v in value.items()]
+        return [[7, 1, self._speaker(doc, p), v if v in ('', '无', 0) else number(v, 'favor（好感要求）', -100000, 100000)] for p, v in value.items() if blank or v not in (None, '', '无', 0)]
 
     def delete_event(self, mod, event_id):
         """An event of this mod with the lines only it plays; whoever waited for it waits for what it waited for. An original event
@@ -1540,12 +1540,12 @@ class Author(studio_agent.Studio):
         return studio_lines.delete(self, mod, talk_ids)
 
     # ── reading a story ──
-    def _described(self, doc, actions):
+    def _described(self, doc, actions, row=None):
         out = []
         import studio_stage
         for action in actions or []:
             if isinstance(action, list) and len(action) > 1 and isinstance(action[1], (int, float)):
-                out.append({'text': studio_stage.movement(self, doc, (doc.get('project') or {}).get('id'), action), 'raw': action})
+                out.append({'text': studio_stage.movement(self, doc, (doc.get('project') or {}).get('id'), action, row), 'raw': action})
         return out
 
     def _native(self, doc, event):

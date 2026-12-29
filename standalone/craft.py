@@ -772,16 +772,38 @@ def performed(w, name, clause, text, at, people, side='narr'):
     return None
 
 
+# The game has one movement (3001) for a jump, a nod and a bow: somebody sinks by so many times ten units and comes up again. 0 and 1 are the same there. Of these three the tools and
+# the director of the window write the numbers below; the original writes [1, 0, 0] for all of them.
+BOBS = {'点头': [1, 0, 1], '鞠躬': [1, 0, 15]}
+
+
+def bobbed(row):
+    """点头 or 鞠躬 when the words of a line say so: all that is told, but of what somebody says only what stands in brackets."""
+    text = words(row or {})
+    if ints((row or {}).get('roleIds')) not in ([], [-1]):
+        text = '，'.join(re.findall(r'[（(]([^（）()]*)[）)]', text))
+    return next((name for name in ('鞠躬', '点头') if re.search(data()['verbs'][name]['words'], text)), None)
+
+
 # ── who is there ──
 COME = re.compile(r'(?:走了?(?:过|进|上|出|回)?来|跑了?(?:过|进|上|出|回)?来|赶(?:了)?(?:过)?来|冲了?(?:过|进|上|出)来|凑了?(?:过|上)来|围了?(?:过|上)来|迎了?(?:过|上)来|走进|推门|推开门|出现|回来|现身|冒了?出来|钻了?出来|探出|来到|到来|传来|响起|身后|背后|忽然|突然|打断)')
 CAME = r'(?:走了?(?:过|进|上|出|回)?来|跑了?(?:过|进|上|出|回)?来|赶(?:了)?(?:过)?来|冲了?(?:过|进|上|出)来|凑了?(?:过|上)来|围了?(?:过|上)来|迎了?(?:过|上)来|走进|推门|推开门|出现在|回来了|现身|冒了?出来|钻了?出来|探出|来到你)'
-GONE = r'(?:离开了|走了出去|走远|跑远|跑开了|跑了出去|离去|转身离开|转身就走|转身走|扬长而去|先走了|走开了|头也不回|消失在|夺门而出|匆匆离开|跑走了|走掉)'
-# The same of somebody who then says nothing for three lines. Of a hundred of them the original takes off the stage, on this line or the next: 走了 91, 跑远 93, 离开 88,
-# 转身进去 88, 被叫走 88, 回…去了 83, 走出去 80, 出门去了 74; of 回房 and 告辞 all 26, of 上车 and 上船 3 of 4.
-LEFT = re.compile('|'.join((GONE, '(?<![带拉拿叫赶])(?:走|跑|溜|离开|撤|闪|滚|散)了$', '(?:走|跑|冲|溜|钻)?出了?(?:家|房|院|店|后|前|大)?门(?:去|外)?了?$|[走跑冲溜钻赶奔]了?出去$|出去了$', '(?:回|进)了?(?:自己的?|[他她]的?)?(?:房间?|里?屋里?|卧室|厨房|书房|洗手间|厕所|浴室|后厨|办公室)里?去?了?$',
-                            '告辞|告别|道别|挥手再见', '被[^，。]{0,8}[拉拖拽带叫喊架扶接](?:走|出去|进|回)', '转身[^，。]{0,6}[走跑离进出上下回]', '[走跑冲溜滑骑飘踱晃挪逃][^，。]{0,3}[开远掉](?:了|$)', '[走跑冲溜钻奔追挤滑骑踱晃挪逃]了?出(?:去|了|[^，。来]{1,6}$)',
-                            '(?<![憋收缩咽吞塞放推送退抽拿])回(?:家|宿舍|教室|座位|班里|班上|学校|老家)?去了$|回(?:了|到)?(?:教室|座位)[里上]?$|[走跑冲溜赶奔][^，。]{0,6}去了$',
-                            '一溜烟|扬长|逃之夭夭|落荒', '往外[走跑冲]', '离开(?!了?你)', '[上进]了?[^，。你]{0,4}(?:车|船|巴士|校门)了?$')))
+# Words with which somebody goes off the stage, and what only looks like it. Of the narrations of the original with one of them 5 of 6 take the person off on this line or the next, or change the
+# picture; of 转身 with any verb behind it (转身写下、转身走到黑板前) 3 of 5, of 往外走 2 of 11, of 挤出 (一个笑容、一句话) hardly any.
+GONE = r'(?:走了出去|走远|跑远|跑开了|跑了出去|离去|扬长而去|先走了|走开了|消失在|夺门而出|跑走了|走掉)'
+SOME = '(?:一|两|三|几|半|好几|满|个|点|些|许多|不少)'  # “跑出一身汗”, “走出两步”
+LEFT = re.compile('|'.join((GONE, '(?<![带拉拿叫赶])(?:走|跑|溜|离开|撤|闪|滚|散)了$', '(?<![探伸露看望送迎])出了?(?:家|房|院|店|后|前|大)?门(?:去|外)?了?$|[走跑冲溜钻赶奔]了?出去$|出去了$',
+                            '(?:回|进)了?(?:自己的?|[他她]的?)?(?:房间?|里?屋里?|卧室|厨房|书房|洗手间|厕所|浴室|后厨|办公室)里?去?了?$',
+                            '转身(?:[就便又也]|[慢快匆急默悄独][^，。]{0,3}?地?|小|大步|径直|直接|头也不回地?){0,2}(?:[走跑](?![到向近上过])|离开|溜|逃|[进回]了?(?!到?座位|[头身过想答忆应报])|[走跑]?[出进]了?(?![^，。]{0,2}' + SOME + ')|[上下]了?[楼车船])',
+                            '头也不回地?[^，。坐站写看说答应道问]{0,4}[走跑离去冲奔出进上下钻逃]|头也不回$', '告辞|告别(?!的|[^，。]{0,4}[那时])|道别|挥手再见',
+                            '被[^，。]{0,8}[拉拖拽带叫喊架扶接](?:走|出去|[进回](?!了?(?:现实|思绪|神|怀|座位|来)))', '[走跑冲溜滑骑飘踱晃挪逃](?!不)[^，。]{0,3}[开远掉](?:了|$)(?!' + SOME + ')',
+                            '[走跑冲溜钻奔追滑骑踱晃挪逃退]了?出(?:去|了(?!' + SOME + ')|(?!了?' + SOME + ')[^，。来]{1,6}$)|挤出了?[^，。]{0,3}(?:人群|人堆|人流|队伍|门|教室|车)',
+                            '(?<![憋收缩咽吞塞放推送退抽拿坐躺转扭翻挂别插盖叠折贴靠摆搬装扔丢递搁拧锁合])回(?:家|宿舍|教室|班里|班上|学校|老家)?去了$|(?<!到)回(?:家|宿舍|教室|学校)了?$|[走跑冲溜赶奔][^，。]{0,6}去了$',
+                            '(?:朝|往|向)(?:门?外|校外|楼[上下]|山下|远处|大门|校门|门口|车站)[^，。]{0,3}[走跑冲奔]去$|[走跑钻挤溜混][进入]了?[^，。]{0,3}(?:人群|人流|人海|夜色|黑暗|雨里|雨中|雾)', '一溜儿?烟|扬长|逃之夭夭|落荒',
+                            '离开(?!了?你|过|了?(?:自己的?)?(?:座位|位子|位置|沙发|床|椅子|凳子|桌边|窗边|黑板|琴键|画面))', '[上进]了?[^，。你]{0,4}(?:车|船|巴士|校门)了?$')))
+HERE = re.compile('(?:没有?|不(?:想|愿意?|肯|敢|能|会|让|准|许|再|急着?|忍心?|打算|舍得)?|未|舍不得|别|作势|就要|正要|刚要|快要|马上要|即将|打发|[看望]着|目送|等)(?<!头也不)[^，。地]{0,4}(?:离开|走|跑|回|出)|'
+                  '(?:目光|眼神|视线|眼睛|手指?|身子|嘴唇)[^，。]{0,6}离开|跟着[^，。]{0,6}进了?')  # not gone, about to go, or only a look that wanders
+STOPS = re.compile('停(?:下|住)|回过?[头身]|(?:折|走|跑|又)了?回|转过身|来到|走来|[朝冲对向]你|看着你|[站坐蹲]在')  # said behind it: “走出两步，又停了下来”
 PARTED = re.compile('(?:[客来]人|亲戚|[他她]们|大家|众人|人群|其他人|别人|家长|同学们?|[两三四五几]人|俩)[^，。]{0,6}(?:走后|走了|离开|散去|散了|告辞|回去了|走光|走远)|送走了?')  # somebody has gone, and it does not say who
 WALKS = re.compile('走(?!廊|神|运|红|漏|私|调|样|眼|失)|跑|冲(?!动)|赶|奔')
 COUNTED = re.compile('[三四五六七八九十几]个?人|们[三四五六七八九十几]个?|大家|所有人|众人|一行人|齐[声刷齐]')  # three and more of them are still there
@@ -976,12 +998,14 @@ def subject(text, pattern, people, names):
 
 
 def leavers(text, some, people, last=None):
-    """Whoever goes away in a narration while the protagonist stays, with those they take along: “甲带着乙走了”."""
+    """Whoever goes away in a narration while the protagonist stays, with those they take along: “甲带着乙走了”. Not who is left: “只留下你和乙”."""
     out = []
     for w in some:
-        for c in doing(text or '', w, [0, *some], people, last) if w else ():
-            if LEFT.search(c) and not UNREAL.search(c) and not re.search('你们|[将把送接请叫]你|[跟和陪拉带拽拖扯]着?你|一起|一同|有人|若|^[让叫请等]|目送|不肯|不走', c):
-                out += [w, *[v for v in some if v not in (0, w) and any(re.search(f'[带拉领扶牵拽拎抱背推和跟同][着上起了]?(?:[^，。]{{0,5}}的)?{re.escape(n)}', text) for n in (people.get(v) or {}).get('names') or ())]]
+        own = doing(text or '', w, [0, *some], people, last) if w else []
+        at = [n for n, c in enumerate(own) if LEFT.search(c) and not UNREAL.search(c) and not HERE.search(c) and not re.search('你们|[将把送接请叫领扶]你|[跟和陪拉带拽拖扯领扶]着?你|一起|一同|有人|若|^[让叫请等]|目送|不肯|不走', c)]
+        if at and not any(STOPS.search(c) for c in own[at[-1] + 1:]):
+            near = [c for c in own[max(0, at[0] - 1):at[-1] + 1] if not re.search('[留剩撇丢抛]下?', c)]
+            out += [w, *[v for v in some if v not in (0, w) and any(re.search(f'(?<!你)[带拉领扶牵拽拎抱背推和跟同][着上起了]?(?:[^，。]{{0,5}}的)?{re.escape(n)}', c) for c in near for n in (people.get(v) or {}).get('names') or ())]]
     return list(dict.fromkeys(out))
 
 
@@ -1556,8 +1580,8 @@ def staged(event, talks, options, bgs, *, people, sex=None, background=True, tal
                 if w and w not in on and n.next and not any(int(a[0]) == w and int(a[1]) in ENTER for _, k in ahead(n, 1) for a in acts(k.row)):
                     say('写了到来却没有登场', n, f'旁白写到“{called(w)}”到来，台上没有出现此人。', {'cast': {w: free(on)}}, w)
                 for w in [w for w in leavers(n.text, [w for w in on if w], people, next((w for w in (before(n) or n).who if w), None)) if w in after]:
-                    way = ahead(n, 3, lambda k: bool(k.did['cut']))
-                    if [1 for k, _ in way if k == 3] and not any(k.did['cut'] or w in k.who or any(e[0] == w for e in k.did['leave']) for _, k in way):
+                    way, others = ahead(n, 3, lambda k: bool(k.did['cut'])), [v for v in on if v]
+                    if [1 for k, _ in way if k == 3] and not any(k.did['cut'] or w in k.who or any(e[0] == w for e in k.did['leave']) or k.narr and doing(k.text, w, [0, *others], people) for _, k in way):  # or is still told of
                         say('写了离开却留在台上', n, f'旁白写到“{called(w)}”离开，立绘却一直留在台上。', {'exit': [w]}, w)
                 for w in [w for w in on if w and w in d['before'] and w not in d['cleared']]:
                     m = next((m for x in names.get(w, ()) for m in re.finditer(f'(?:{FOUND})了?(?:正在)?[^，。]{{0,4}}{re.escape(x)}', n.text)), None)

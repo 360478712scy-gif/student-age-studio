@@ -1006,6 +1006,21 @@ class Lines(Tools):
         self.ask('edit_line', talk_id=two, exit={'罗晓': '右'}); self.assertEqual([a for a in self.talk(two)['roles'] if a[1] in (2001, 2002)], [[101, 2001, 2, 0]]); self.assertIn('“左”或“右”', self.refused('edit_line', talk_id=two, exit={'罗晓': '上'}))
         self.assertIn('已经面向右侧', self.ask('edit_line', talk_id=two, actions=[['罗晓', '转身', '右']])['notes'][0]); self.assertIn('可写时长秒数', self.refused('edit_line', talk_id=two, actions=[['罗晓', '摇晃', '左']]))
 
+    # The game has one movement for a jump, a nod and a bow: somebody sinks and comes up again.
+    def test_a_bow_and_a_nod_are_called_what_they_are(self):
+        move = lambda *what: {'actions': [['罗晓', *what]]}
+        event, lines = self.event({'speaker': '罗晓', 'text': '大家好。', 'background': 202172}, {'text': '罗晓深深地鞠了一躬。', **move('跳跃')}, {'speaker': '罗晓', 'text': '（点头）就这样。', **move('跳跃')}, {'speaker': '罗晓', 'text': '谢谢大家！', **move('鞠躬')},
+                                  {'speaker': '罗晓', 'text': '是的。', **move('点头')}, {'speaker': '罗晓', 'text': '还记得那次鞠躬吗？', **move('跳跃', 2)})
+        names = ['罗晓 鞠躬', '罗晓 点头', '罗晓 鞠躬', '罗晓 点头', '罗晓 跳跃']
+        self.assertEqual([[m for m in line['moves'] if '罗晓' in m] for line in self.ask('play_event', event=event)['lines'][1:]], [[n] for n in names], 'what somebody only speaks of is not done')
+        self.assertEqual([next(m for m in line['stage'] if '罗晓' in m) for line in self.ask('get_event', event=event)['lines'][1:]], names)
+        self.assertEqual([next(a for a in self.talk(i)['roles'] if a[1] == 3001) for i in lines[3:]], [[101, 3001, 1, 0, 15], [101, 3001, 1, 0, 1], [101, 3001, 2]])
+        import stage_picture, studio_stage
+        author = self.handler.studio
+        frames = stage_picture.frames(author, self.project.id, author._load(self.project.id)[1], event)
+        self.assertEqual([c['how'] for f in frames for c in f['changes'] if c['what'] == '跳跃'], ['鞠躬', '点头', '鞠躬', '点头', '跳跃 2 次'])
+        self.assertEqual(studio_stage.bob(author, author._load(self.project.id)[1], [101, 3001, 1, 0, 15], TALKS['1001002']), '跳跃', 'in the original so deep a one is a start')
+
     def test_an_entrance_that_was_written_is_kept_where_ways_meet(self):
         event, lines = self.event({'speaker': '罗晓', 'text': '一', 'enter': '右'}, {'text': '问', 'options': [{'text': '甲', 'lines': [{'speaker': '罗晓', 'text': '走了。', 'exit': True}]}, {'text': '乙'}]}, {'speaker': '罗晓', 'text': '我回来了。', 'enter': '右', 'expression': '高兴'})
         self.assertIn((101, 1002), self.codes(lines[-1])); self.assertEqual([s for _, s in self.stage(event, '甲')][-1], {'罗晓': '右（高兴）'})
@@ -1631,6 +1646,26 @@ class Wishes(Tools):
         self.ask('save_outline', title='线', events=[{'key': 'a', 'title': '甲', 'when': '社交时', 'who': '罗晓', 'plot': '……', 'condition': ['「智力」达到 30', '已触发剧情「开学」']}]); self.assertEqual(self.side('outlines.json')['1']['events'][0]['condition'], [[4, 1, 1, 30], [3, 1, '开学']])
         self.assertIn('是效果', self.refused('update_event', event=event, add_condition=['「智力」 +2'])); self.assertIn('草莓', self.refused('edit_line', talk_id=line, effect='获得「草梅」 ×1')); self.assertIn('无法识别', self.refused('edit_line', talk_id=line, effect='开心一点'))
 
+    # {"梁超": "无"} was written into the event as it stands: a condition the game cannot read.
+    def test_the_favor_of_one_of_two_people_can_be_taken_back(self):
+        event, _ = self.event({'text': '一'}, favor={'梁超': 20})
+        self.assertEqual(self.ask('update_event', event=event, favor={'梁超': '无', '罗晓': 30})['condition'], ['「罗晓」的好感达到 30'])
+        self.assertEqual(self.terms(event), [[7, 1, 101, 30]])
+        self.ask('update_event', event=event, favor={'罗晓': '无'}); self.assertEqual(self.terms(event), [])
+
+    # “智力 +5” among the conditions: “没有名为‘智力 +’的属性”.
+    def test_an_effect_among_the_conditions_is_told_apart_and_so_is_a_condition_among_the_effects(self):
+        event, (line,) = self.event({'text': '一'})
+        for text, instead in (('智力 +5', '「智力」达到 60'), ('智力+5', '「智力」达到 60'), ('智力 -2 份', '「智力」达到 60'), ('罗晓好感 +5', '「罗晓」的好感达到 30'), ('罗晓的好感 +1 份', '「罗晓」的好感达到 30')):
+            with self.subTest(text):
+                self.assertIn(f'“{text}”是效果，不能写在这里。条件写需要达到的数值，如“{instead}”。', self.refused('update_event', event=event, add_condition=[text]))
+        for text, instead in (('智力达到 60', '「智力」 +5'), ('智力低于 30', '「智力」 +5'), ('罗晓好感达到 30', '「罗晓」的好感 +5')):
+            with self.subTest(text):
+                self.assertIn(f'“{text}”是条件，不能写在这里。效果写增减的数值，如“{instead}”。', self.refused('edit_line', talk_id=line, effect=text))
+        self.assertIn('“获得雨伞”是效果，不能写在这里。', self.refused('update_event', event=event, add_condition=['获得雨伞']))
+        said = self.refused('update_event', event=event, add_condition=['智力大于 60']); self.assertIn('无法识别', said); self.assertNotIn('智力大于”', said)
+        self.ask('update_event', event=event, add_condition=['智力低于 30', '智力 60']); self.assertEqual(self.terms(event), [[4, 2, 1, 30], [4, 1, 1, 60]])
+
     def test_a_difficulty_is_found_by_its_name(self):
         for word in ('判定', '普通难度', '智力 检定'):
             found = self.ask('list_commands', kind='condition', query=word)['items'][0]; self.assertEqual(found['template'][:2], [4, 44], word); self.assertIn('1 普通', str(found['params']))
@@ -2140,6 +2175,20 @@ class Scripts(Tools):
                 self.assertEqual(studio_script.read(text), [line])
         self.assertIn('（惊讶）：（', studio_script.FORM); self.assertIn('【气氛：', studio_script.FORM)
 
+    def test_of_several_who_speak_at_once_each_has_a_face_of_their_own(self):
+        """“甲（惊讶）、乙、丙：不是我！” was read out by the narrator, brackets and all."""
+        for text, line in (('罗晓（惊讶）、梁超、我：不是我！', {'speaker': ['罗晓', '梁超', '主角'], 'expressions': {'罗晓': '惊讶'}, 'text': '不是我！'}),
+                           ('罗晓（惊讶，左）、梁超（生气，摇晃）和主角（右）：不是我！', {'speaker': ['罗晓', '梁超', '主角'], 'cast': {'罗晓': '左', '主角': '右'}, 'expressions': {'罗晓': '惊讶', '梁超': '生气'}, 'actions': [['梁超', '摇晃']], 'text': '不是我！'}),
+                           ('罗晓（齐声）、梁超（齐声）：不是我！', {'speaker': ['罗晓', '梁超'], 'text': '（齐声）不是我！'}), ('罗晓、梁超：不是我！', {'speaker': ['罗晓', '梁超'], 'text': '不是我！'}),
+                           ('桌上放着苹果（红的）、梨（青的）、香蕉：都是给你的。', {'text': '桌上放着苹果（红的）、梨（青的）、香蕉：都是给你的。'}), ('他说（笑）、罗晓也笑，两人都说：好。', {'text': '他说（笑）、罗晓也笑，两人都说：好。'})):
+            with self.subTest(text):
+                self.assertEqual(studio_script.read(text), [line])
+        event, (line,) = self.event({'text': 'x'})
+        self.ask('add_lines', event=event, after=line, script='罗晓（高兴，左）、梁超（右）：不是我！')
+        shown = self.ask('play_event', event=event)['lines'][-1]
+        self.assertEqual((shown['speaker'], shown['text'], shown['onStage']), ('罗晓、梁超', '不是我！', {'罗晓': '左（高兴）', '梁超': '右'}))
+        self.assertIn('后面没有台词', self.refused('add_lines', event=event, script='罗晓（惊讶）、梁超：'))
+
     def test_a_sign_out_of_place_never_cuts_a_choice_in_two(self):
         """A row with nothing but signs that stood further out than its branch ended the branch: the next option hung on the line behind it, and nobody was told."""
         ways = lambda text: [[option['text'], [{k: v for k, v in line.items() if k != 'text'} | {'said': line['text']} for line in option.get('lines') or []], option.get('rejoin')] for option in studio_script.read(text)[0]['options']]
@@ -2643,6 +2692,25 @@ class Habits(Tools):
         people = {0: {'names': [], 'gender': None}, 7: {'names': ['小林'], 'gender': 2}}
         self.assertEqual([craft.leavers(t, [7], people) for t in ('小林上车了。', '你看着小林，没有离开。', '小林拉着你跑了。', '小林打算走了。')], [[7], [], [], []])
         self.assertEqual((craft.doing('你听不见，只看见她哥哥弯下腰，替她捡帽子。', 7, [0, 7], people), craft.low('你推开窗。麻雀蹲在电线上。', [0, 7], people)), ([], {}), 'it is about somebody else')
+
+    # “转身写下最后一步”, “挤出一个笑容” and “只留下你和小林” were all taken for somebody who goes.
+    def test_whoever_stays_is_not_said_to_leave(self):
+        import craft
+        people = {0: {'names': [], 'gender': None}, 7: {'names': ['小林'], 'gender': 2}, 8: {'names': ['阿杰'], 'gender': 1}}
+        gone = lambda text: craft.leavers(text, [7, 8], people)
+        for text in ('挤出一个笑容', '转身写下最后一步', '转身走到黑板前', '转身从柜子里取出两只杯子', '头也不回地写着作业', '一直没离开座位', '舍不得离开', '坐回去了', '离开座位，走到讲台前', '被上课铃拉回了现实', '跑出一身汗', '背上包就要离开', '的目光离开了黑板', '走出两步，又停了下来',
+                     '回到座位上', '挤出人群，来到你面前', '跑掉了一只鞋', '把头探出门', '说起告别的那天', '领着你走出了小卖部'):
+            with self.subTest(text):
+                self.assertEqual(gone(f'小林{text}。'), [])
+        for text in ('转身离开', '转身就走', '头也不回地走了', '走出教室', '转身进了屋', '转身上楼', '转身朝楼下走去', '被老师叫走了', '一溜烟跑没影了', '离开了教室', '挤出人群不见了', '回教室了', '钻进人群', '不情不愿地离开'):
+            with self.subTest(text):
+                self.assertEqual(gone(f'小林{text}。'), [7])
+        self.assertEqual([gone(t) for t in ('阿杰飘走了，只留下你和小林面面相觑。', '阿杰走了。你和小林都没有说话。', '阿杰带着小林走了。', '阿杰和小林说说笑笑地走了。')], [[8], [8], [8, 7], [8, 7]])
+
+    def test_somebody_who_is_still_told_of_has_not_left(self):
+        told = lambda *lines: [p for p in self.problems(self.event({'text': '你和罗晓站在教室里。', 'cast': {'罗晓': '右', '主角': '左'}, 'background': 202011}, *({'text': t} for t in lines), {'speaker': '主角', 'text': '走吧。'}, time='初一', title=lines[2])[0]) if '离开' in p]
+        self.assertEqual(told('罗晓跑出了教室。', '你追到走廊。', '罗晓停在窗边，背对着你。', '风很大。'), [])
+        self.assertEqual(len(told('罗晓跑出了教室。', '你追到走廊。', '走廊里没有人。', '风很大。')), 1)
 
     def test_the_first_words_and_the_time_of_an_event_agree(self):
         event, _ = self.event({'text': '初三寒假，街上冷冷清清。', 'background': 202011}, {'speaker': '罗晓', 'text': '外面好冷。'}, {'text': '你把手缩进袖子里。'}, {'speaker': '主角', 'text': '走快点。'}, when='必选事件按钮', who=None, time='2010年春')

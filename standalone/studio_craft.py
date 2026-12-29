@@ -263,7 +263,7 @@ def suggest(author, mod, event=None, draft=None, feelings=None, apply=None, repl
                 continue
             if t in free and speaker_of(line) == NARRATOR:
                 line['highlights'] = _spotlit(doc, line)
-        shown = {t: {**({'stage': [a['text'] for a in author._described(doc, roles)]} if roles else {}), **{k: v for k, v in _edit(author, doc, made.get(t), {}).items() if k == 'screen'}} for t, roles in changed.items()}
+        shown = {t: {**({'stage': [a['text'] for a in author._described(doc, roles, doc['talks'].get(str(t)))]} if roles else {}), **{k: v for k, v in _edit(author, doc, made.get(t), {}).items() if k == 'screen'}} for t, roles in changed.items()}
         done = [{'talk_id': t, **what} for t, what in shown.items() if what]
         answer.update(changed=done[:MOST], **({'more': len(done) - MOST} if len(done) > MOST else {}))
         return author._save(work, _closing({**answer, **ask, **grounds}, ident, bool(changed or opens)))

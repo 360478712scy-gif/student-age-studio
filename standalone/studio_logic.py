@@ -324,7 +324,7 @@ class Logic:
                 labels = [str(o[1] if isinstance(o, list) else o.get('label')) for o in p.get('options') or []]
                 table = (p.get('range') or {}).get('table')
                 pattern += '[「“"]?(' + ('[^「」]+?' if table else '|'.join(map(re.escape, sorted(labels, key=len, reverse=True))) if labels else r'[+＋\-－−]?\s*\d+(?:\.\d+)?') + ')[」”"]?' + ('' if table or labels else '[%％]?') + r'\s*'
-                places.append((int(index), form, 'name' if table else 'label' if labels else 'number'))
+                places.append((int(index), form, ('attribute' if table == 'PersonAttrCfg' else 'name') if table else 'label' if labels else 'number'))
             out.append((fixed, re.compile(r'\s*' + pattern + '[。，；]?\\s*'), t, places))
         return sorted(out, key=lambda f: -f[0])
 
@@ -339,6 +339,17 @@ class Logic:
                       (r'(?:持有|拥有|带着|有)(?:物品|书籍|道具)?\s*「?(.+?)」?', r'已持有物品「\1」'), (r'(?:没有|未持有|不持有)(?:物品|书籍|道具)?\s*「?(.+?)」?', r'未持有物品「\1」'),
                       (r'「?(.+?)」?\s*(?:达到|不低于|至少|大于等于|≥|>=)?\s*(\d+)', r'「\1」达到 \2'), (r'「?(.+?)」?\s*(?:低于|小于|不到|<|＜)\s*(\d+)', r'「\1」低于 \2'))}
 
+    # “心情 +” is no attribute, and neither is “心情达到”: that is an effect among the conditions, or the other way round
+    NO_NAME = re.compile('(?:[+＋\\-−－<>＜＞=≤≥]|达到|大于|小于|高于|低于|超过|多于|少于|至少|不到)\\s*$')
+    INSTEAD = {'condition': ('条件写需要达到的数值', {(1, 1): '「{0}」达到 60', (1, 22): '「{0}」达到 60', (7, 1): '「{0}」的好感达到 30', (20, 1): '「{0}」的好感达到 30', (20, 22): '「{0}」的好感达到 30'}),
+               'effect': ('效果写增减的数值', {(4, 1): '「{0}」 +5', (4, 2): '「{0}」 +5', (7, 1): '「{0}」的好感 +5', (7, -1): '「{0}」的好感 +5'})}
+
+    def instead(self, kind, rows):
+        """How to put into a condition what was written as an effect, or the other way round. `rows`: what it was read as."""
+        rule, said = self.INSTEAD[kind]
+        found = next((said[tuple(r[:2])].format(r[2]) for r in sorted(rows, key=lambda r: r[0] in (1, 4)) if tuple(r[:2]) in said and isinstance(r[2], str)), None)  # “罗晓好感” is no attribute
+        return f'{rule}，如“{found}”。' if found else ''
+
     def read(self, kind, text):
         """The rows a sentence can stand for when it is written the way the tools write it: “「智力」达到 130” is [4, 1, "智力", 130]. Whoever is
         called by name still is; the most literal reading comes first."""
@@ -346,7 +357,7 @@ class Logic:
         usual = [re.sub(r' ×$', ' ×1', hit.expand(as_the_tools_say)) for pattern, as_the_tools_say in self.EVERYDAY[kind] for hit in [re.fullmatch(pattern, said_so)] if hit]
         for pattern, t, places, words in [(p, t, places, w) for w in dict.fromkeys([said_so, *usual]) for _, p, t, places in self._forms(kind)]:
             hit = pattern.fullmatch(words)
-            if not hit:
+            if not hit or any(sort == 'attribute' and self.NO_NAME.search(said) for (_, _, sort), said in zip(places, hit.groups())):
                 continue
             row = [int(v) if isinstance(v, float) and v == int(v) else v for v in t['template']]
             for (index, form, sort), said in zip(places, hit.groups()):

@@ -27,6 +27,7 @@ ME = {'我', '你', '主人公', '玩家', '男主', '女主', '男主角', '女
 NOBODY = {'旁白', '叙述', '画面', '场景'}
 SAYS = '说道问答着想喊叫是写字下起有了到出成'  # “他说：”, “黑板上写着：”: the narrator goes on after such a word
 WHO = re.compile(r'([^：:（()）【】「」“”"，。！？!?、…\s]{1,12}(?:、[^：:（()）【】「」“”"，。！？!?、…\s]{1,12})*)\s*(?:[（(]([^（）()]*)[）)])?\s*[：:]\s*(.*)', re.S)
+ONE = re.compile(r'([^：:（()）【】「」“”"，。！？!?、…\s]{1,12})\s*(?:[（(]([^（）()]*)[）)])?')
 SIGN = re.compile(r'【\s*([^：:【】]+?)\s*(?:[：:]\s*([^【】]*?)\s*)?】')
 CHOICE = re.compile(r'(?:[-*•‣>＞]|选项\s*[：:])\s*(\S.*)', re.S)
 FAILED = re.compile(r'(?:【\s*失败\s*】|失败\s*[：:])\s*(.*)', re.S)
@@ -184,8 +185,30 @@ def listed(name):
     return any(len(n) > 8 for n in each) or len(name) > 8 and any(len(n) > 4 and re.search('[着了是有在]', n) for n in each)
 
 
+def several_at_once(text):
+    """([(name, what stands in brackets behind it)], the words) of “甲（惊讶）、乙、丙（左）：不是我！”, or None. Brackets behind the last name alone are no such case."""
+    names, _, said = re.sub('[：:]', '：', text, count=1).partition('：')
+    each = [ONE.fullmatch(part.strip()) for part in re.split(r'、|(?<=[）)])\s*[和与]', names)]
+    return ([(m[1], m[2] or '') for m in each], said.strip()) if all(each) and any(m[2] for m in each[:-1]) and not listed('、'.join(m[1] for m in each)) else None
+
+
 def spoken(text, line):
     """One line: who says it and how, or the narrator."""
+    many = several_at_once(text)
+    if many and many[1]:
+        who, aside = [], []
+        for name, given in many[0]:  # each by name: `expression` and `enter` by themselves are about the first of them
+            name, own = speakers(name)[0], {}
+            who.append(name)
+            aside.append(manner(name, given, own))
+            for alone, others in (('enter', 'cast'), ('expression', 'expressions')):
+                if alone in own:
+                    line[others] = {**line.get(others, {}), name: own[alone]}
+            for key in ('exit', 'actions'):
+                if key in own:
+                    line[key] = [*line.get(key, []), *own[key]]
+        aside = ''.join(dict.fromkeys(aside))
+        return {'speaker': who, **line, 'text': ('' if many[1].startswith(aside) else aside) + many[1]}
     text = re.sub(r'^([^：:（(【“"，。]{1,24}[（(][^：:（()）]*)[）)]\s*[（(](?=[^：:（()）]*[）)]\s*[：:])', r'\1，', text)  # “梁超杰（惊讶）（小声）：”
     lead = re.fullmatch(r'[（(]([^（）()]{1,20})[）)]\s*(.+)', text, re.S)  # “（小声）梁超杰：嗯。”
     named = WHO.fullmatch(lead[2]) if lead else None
@@ -257,7 +280,9 @@ def block(rows, option=None, near=()):
             wait = together(wait, line)
             continue
         line, wait = spoken(rest, together(wait, line)), {}
-        silent = WHO.fullmatch(rest)
+        silent, many = WHO.fullmatch(rest), several_at_once(rest)
+        if many and not many[1]:
+            raise AgentError(f'“{rest[:30]}”后面没有台词。人物与台词写在同一行：“{rest[:30].rstrip("：:")}：……”。')
         if silent and not silent[3].strip() and (silent[2] or silent[1] in near or silent[1] in ME - {'你'} | {'主角'}):
             raise AgentError(f'“{rest[:30]}”后面没有台词。人物与台词写在同一行：“{silent[1]}：……”。')
         near += [w for w in [line.get('speaker')] if isinstance(w, str) and w != '主角']

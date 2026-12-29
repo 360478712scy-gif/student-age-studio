@@ -1590,10 +1590,10 @@ def _staging(author, draft, tid, given, base, was, replaced, notes):
         kept = [a for a in roles if a[1] in own and (a[0], kind(a)) not in named or a[1] == 5001 and not any(b[1] == 5001 for b in new)]
         lost = [a for a in roles if a not in kept and a not in new]
         if lost:
-            replaced.append(f'原有动作“{SEVERAL(movement(author, doc, pid, a) for a in lost)}”已去掉。')
+            replaced.append(f'原有动作“{SEVERAL(movement(author, doc, pid, a, row) for a in lost)}”已去掉。')
         elif not new and kept and not {'enter', 'cast', 'expression', 'expressions', 'exit', 'outfit', 'paper'} & set(given):  # somebody wants to be rid of what has a word of its own
             word = lambda a: 'exit="无"' if a[1] in EXIT else 'paper="无"' if a[1] == 5001 else next((f'{alone}="无"' if a[0] == who and alone else f'{others}={{"{name(a[0])}": "无"}}' for code, alone, others in ((3000, 'expression', 'expressions'), (3006, '', 'outfit'), (0, 'enter', 'cast')) if a[1] == code or not code and a[1] in ENTRY), '')
-            notes.append('actions 只包括跳跃、摇晃、移动、转身与气泡，这句没有这些动作，没有改动。这句的' + '；'.join(f'“{movement(author, doc, pid, a)}”用 {word(a)} 去掉' for a in kept if word(a)) + '。')
+            notes.append('actions 只包括跳跃、摇晃、移动、转身与气泡，这句没有这些动作，没有改动。这句的' + '；'.join(f'“{movement(author, doc, pid, a, row)}”用 {word(a)} 去掉' for a in kept if word(a)) + '。')
         entering = {a[0] for a in kept if a[1] in ENTRY}
         roles = [*[a for a in kept if a[1] in (*ENTRY, 3007) or a[0] in entering and a[1] in BRINGS], *[a for a in new if a[1] in ENTRY], *[a for a in kept if not (a[1] in (*ENTRY, 3007) or a[0] in entering and a[1] in BRINGS)], *[a for a in new if a[1] not in ENTRY]]
     people = lambda key, like, own: [*[(author._speaker(doc, p), v) for p, v in (author._by_name(given[key], key, like) if given.get(key) not in (*NOTHING, {}) else ())], *([(who, given[own])] if own in given and who >= 0 else [])]
@@ -2327,7 +2327,7 @@ def delete(author, mod, talk_ids):
             mine = [a for a in acts(row) if a[1] in (3000, 3001, 3002, 3004, 3005, 3008, 3009, 5001) and not any(b[0] == a[0] and b[1] == a[1] for b in acts(to))]
             to['roles'], twins[t] = [*acts(to), *mine], [('talks', heir)]
             if mine:
-                also.append(f'{SEVERAL(movement(author, doc, draft.id, a) for a in mine)}移到了{_named(doc, heir)}。')
+                also.append(f'{SEVERAL(movement(author, doc, draft.id, a, row) for a in mine)}移到了{_named(doc, heir)}。')
             if (doc.get('audioCues') or {}).get('sfx', {}).get(str(t)) and not doc['audioCues']['sfx'].get(str(heir)):
                 draft.cues()['sfx'][str(heir)] = clone(doc['audioCues']['sfx'][str(t)])
     for t in gone:  # things given and music that starts

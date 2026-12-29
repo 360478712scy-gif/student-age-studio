@@ -502,7 +502,7 @@ VERBS = {'come': '走来 跑来 走进来 跑进来 进来 滑入 走进 跑进 
          'rise': '起身 站起来 站起 站直', 'nod': '点头', 'bow': '鞠躬 弯腰', 'hop': '跳动 跳跃 跳起 跳', 'shake': '摇晃 发抖 晃动 颤抖 摇头', 'look': '换表情 表情', 'bubble': '气泡', 'cancel': '取消 去掉 删除', 'spread': '站开 散开 分开站', 'quake': '震动 抖动', 'flash': '闪白'}
 SPOKEN = {word: verb for verb, words in VERBS.items() for word in words.split()}
 LONGEST = sorted(SPOKEN, key=len, reverse=True)
-SMALL = {'nod': [3001, 1, 0, 0], 'hop': [3001, 1, 0, 4], 'bow': [3001, 1, 0, 15], 'shake': [3002, .4, 0]}
+SMALL = {'nod': [3001, *craft.BOBS['点头']], 'hop': [3001, 1, 0, 4], 'bow': [3001, *craft.BOBS['鞠躬']], 'shake': [3002, .4, 0]}
 CLASSES = {'动作': (3001, 3002, 3003, WALKS, TURNS, SITS), '表情': (FACES,), '气泡': (BUBBLE,), '登场': (*ENTER, FLIPS), '退场': LEAVE}
 KIND = {'come': '登场', 'show': '登场', 'go': '退场', 'fade': '退场', 'look': '表情', 'bubble': '气泡'}  # “取消 走来” is said for “取消 登场”; whatever is no such thing is a movement
 COMES, UPDOWN = ('come', 'show', 'near', 'beside', 'to'), ('sit', 'crouch', 'fall', 'rise')  # orders that can bring somebody in; that make them lower or higher
