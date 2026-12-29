@@ -7,6 +7,7 @@ what the editor puts down by itself count as none.
 """
 import json
 import re
+from collections import Counter
 
 import craft
 import mod_advice
@@ -653,7 +654,7 @@ def review(author, mod, event=None, storyline=None):
         import studio_chapter
         found += [{'where': f'剧情线“{shelf.get("name")}”' if shelf else '这几个事件', 'problem': f['say'], 'fix': f['how'], 'weight': 4} for f in studio_chapter.across([(e, doc['events'][str(e)].get('title'), studio_chapter.heard(author, doc, e)[0]) for e in events])]
     if len(events) > 1:
-        courted = _courted(author, doc, events)
+        courted = _courted(author, doc, events, (shelf or {}).get('name') or '')
         done = {title for some, _, _ in courted for e in some for title in [f'“{doc["events"][str(e)].get("title")}”的触发设置']}
         found = [f for f in found if f['where'] not in done] + [{'where': f'剧情线“{shelf.get("name")}”' if shelf else '这几个事件', 'problem': what, 'fix': fix, 'weight': 7} for _, what, fix in courted]
         found += _together(doc, events, author)
@@ -1071,7 +1072,56 @@ class _Line:
                 break
 
 
-def _met(author, doc, events, whom=None, still=()):
+def _lent(author, doc, events, strangers, lit, whom, still, texts, title):
+    """(person, chapters that are to be theirs, what is said) for a story about somebody that comes only when the player meets other people, else None. All 34 lines of three chapters and more
+    of the original in which one person says most have chapters of their own. Whom it is about: the only one its title names, else whoever says most in two chapters of three, or is named
+    most in `texts`, {event: what is to happen in it}, where nothing is written yet."""
+    row, people = lambda e: doc['events'][str(e)], _people(doc)
+    can = [w for w, p in people.items() if w > 0 and w not in strangers and p['names']]
+    told = [e for e in events if _kind(row(e)) in (*MEETS, *PRESSED) and e not in lit]
+    if len(told) < 3:
+        return None
+    share, by = {}, {e: int(craft.num(row(e).get('npc'))) or (_partner(author, doc, e) if whom is None else whom.get(e, 0)) for e in told}
+    for e in told:
+        said = [speaker_of(doc['talks'][str(t)]) for t in author._chain(doc, e)] if e not in (texts or {}) else ()
+        share[e] = {w: n for w in can for n in [said.count(w) if said else max(texts[e].count(name) for name in people[w]['names']) if e in (texts or {}) else 0] if n}
+    most = Counter(w for some in share.values() for w in some if some[w] == max(some.values())).most_common(2)
+    named = [w for w in can if any(name in (title or '') for name in people[w]['names'])]
+    lead = named[0] if len(named) == 1 else most[0][0] if most and most[0][1] != (most[1:] or [(0, 0)])[0][1] else 0
+    mine = [e for e in told if share[e].get(lead) and (len(named) == 1 or share[e][lead] == max(share[e].values()))]
+    if not lead or lead in by.values() or 3 * len(mine) < 2 * len(told):
+        return None
+    called, titled = lambda w: f'“{author._person_name(doc, w)}”', lambda e: f'“{row(e).get("title")}”'
+    take = [e for e in mine if e not in still and share[e][lead] == max(share[e].values())] or [e for e in mine if e not in still]
+    others = '、'.join(f'{called(w)} {n} 章' for w, n in Counter(w for w in by.values() if w).most_common(4))
+    return lead, take, (f'这条剧情线讲的是{called(lead)}，{len(told)} 章却都由别人引出' + (f'（{others}）' if others else '') + f'，玩家与{called(lead)}社交时一章也不会出现。原版 34 条讲某个人物的剧情线都有由本人引出的章节。' +
+                        (f'{"、".join(map(titled, take))}主要是{called(lead)}的戏，改由{called(lead)}引出。' if take else ''))
+
+
+def _met(author, doc, events, whom=None, still=(), texts=None, title=''):
+    """[(events, what, {event: fields of update_event})] for a story of three chapters and more with one person that only others bring up (_lent), or that is not met as the
+    stories of the original are (_paced). Both are one finding: about how the chapters of somebody are met nothing is left to say once it has been followed."""
+    import studio_plot
+    lent = _lent(author, doc, events, _mod(author, doc)['strangers'], _lit(doc), whom, still, texts, title)
+    if not lent:
+        return _paced(author, doc, events, whom, still)
+    who, take, what = lent
+    rows, given = {}, {}
+    for e in take:  # the 好感 a chapter asks for goes over to its new person
+        row = doc['events'][str(e)]
+        other, terms = row.get('npc'), [c for c in row.get('condition') or [] if isinstance(c, list)]
+        asked = max(studio_plot.liked(row, other), studio_plot.liked(row, who))
+        rows[str(e)] = {**row, 'npc': who, 'condition': [*[c for c in terms if not (studio_plot.favor(c) and c[2] in (other, who))], *[[7, 1, who, asked]] * bool(asked)]}
+        given[e] = {'who': _name(author, doc, who), **({'favor': {str(_name(author, doc, other)): '无', str(_name(author, doc, who)): asked}} if studio_plot.liked(row, other) else {})}
+    found = _paced(author, {**doc, 'events': {**doc['events'], **rows}}, events, whom, still)
+    more = next((f for f in found if set(f[0]) & set(take)), ([], '', {}))
+    fields = {e: {**given.get(e, {}), **more[2].get(e, {})} for e in dict.fromkeys([*take, *more[0]])}
+    for e in [e for e in take if 'favor' in given[e] and 'favor' in more[2].get(e, {})]:
+        fields[e]['favor'] = {**given[e]['favor'], str(given[e]['who']): more[2][e]['favor']}
+    return [(list(fields), what + more[1], fields), *[f for f in found if f is not more]]
+
+
+def _paced(author, doc, events, whom=None, still=()):
     """[(events, what, {event: fields of update_event})] for a story of three chapters and more with one person that mostly buttons bring up, or
     that never asks how well the two know each other: of 399 chapters of the ten main people 372 come when the player meets them, 314 of those
     ask for 好感. `still`: chapters that cannot be changed from here."""
@@ -1188,9 +1238,9 @@ def _calls(fields):
     return '；'.join(mod_advice.call('update_event', event=e, **given) for e, given in fields.items())
 
 
-def _courted(author, doc, events):
-    """[(events, problem, the calls)]: `_met` in the words of the tools."""
-    return [(some, what, _calls(fields) or '改写开头几句，去掉那一天的字眼，再用 update_event 写 when="社交时" 与 time。') for some, what, fields in _met(author, doc, events)]
+def _courted(author, doc, events, title=''):
+    """[(events, problem, the calls)]: `_met` in the words of the tools. `title`: the name of the storyline."""
+    return [(some, what, _calls(fields) or ('改写其中几章，让本人出场，再用 update_event 的 who 改为由本人引出。' if '由别人引出' in what else '改写开头几句，去掉那一天的字眼，再用 update_event 写 when="社交时" 与 time。')) for some, what, fields in _met(author, doc, events, title=title)]
 
 
 SMS = re.compile('(?:发来|收到|发了|传来|回了?)[^，。]{0,6}(?:短信|消息|信息)|短信|手机[^，。]{0,6}(?:震|响|亮|弹)')
@@ -1287,7 +1337,7 @@ def unfinished(author, pid, doc, events, storyline=None, added=(), left=None, st
                 wrong.append((e, f"{f['where']}：{f['problem']} 修复：{f['fix']}"))
     shelf = next((f for f in author._side(pid, 'EventFolderCfg').values() if events[0] in ids(f.get('events'))), {})  # chapters are often written two at a time; how they are met shows in all of them
     line = [e for e in ids(shelf.get('events')) if str(e) in doc['events'] and author._own(doc, 'events', e)]
-    courted = [] if added else [c for c in _courted(author, doc, line if set(events) <= set(line) else events) if c[0]]  # what only another plot can mend is said about the outline and by review_event
+    courted = [] if added else [c for c in _courted(author, doc, *((line, shelf.get('name') or '') if set(events) <= set(line) else (events,))) if c[0]]  # what only another plot can mend is said about the outline and by review_event
     settled = {e for some, _, _ in courted for e in some}
     out += [f'{what} 修复：{fix}' for _, what, fix in courted] + [text for e, text in wrong if e not in settled or '开头写着' in text]
     out += [] if added else _unasked(author, pid, doc, events)

@@ -1068,8 +1068,8 @@ def waiting(events, links, begun=(), first=None):
     """{event: why it can never come}: events that wait for each other, and those whose own time is over before what they wait for.
 
     events: {key: row}, links: what bench_api.event_links found, begun: events that something starts directly, whatever they ask for.
-    `first` is filled with the first round in which each event can come."""
-    from studio_logic import round_text, when
+    `first` is filled with the first round in which each event can come. One that is switched off never does, and that is no fault of its own."""
+    from studio_logic import NEVER as OFF, round_text, when
     from studio_plot import OPENING
     asks, users = {}, {}
     for l in links:
@@ -1088,6 +1088,7 @@ def waiting(events, links, begun=(), first=None):
     # What is chosen when a round begins has to wait for the next round. Something of this mod that came first in round 1 may do so.
     after = lambda k: 1 if kind(k) in OPENING else 0
     spans = {k: when(r.get('condition') if isinstance(r, dict) and isinstance(r.get('condition'), list) else []) for k, r in events.items()}
+    off = {k for k, r in events.items() if isinstance(r, dict) and OFF in _list(r.get('condition')) and k not in begun}
 
     def known(froms):
         """The first round in which one of these has come; events of the original game are taken to come."""
@@ -1096,6 +1097,8 @@ def waiting(events, links, begun=(), first=None):
     queue = collections.deque(events)
     while queue:
         key = queue.popleft()
+        if key in off:
+            continue
         rounds, timed = spans[key]
         needs = [] if key in begun else [known(froms) for froms in asks.get(key, {}).values()]
         if None in needs:
@@ -1105,7 +1108,7 @@ def waiting(events, links, begun=(), first=None):
         if got and got < first.get(key, 99):
             first[key] = got
             queue.extend(users.get(key, ()))
-    lost = {k: [froms for froms in asks[k].values() if known(froms) is None] for k in asks if k not in first and (spans[k][0] or not spans[k][1])}
+    lost = {k: [froms for froms in asks[k].values() if known(froms) is None] for k in asks if k not in first and k not in off and (spans[k][0] or not spans[k][1])}
     holds = {k: {f for froms in steps for f in froms} for k, steps in lost.items()}
 
     def behind(key):
@@ -1122,7 +1125,7 @@ def waiting(events, links, begun=(), first=None):
         if ring:
             out[key] = '与' + '、'.join(map(title, sorted(ring, key=lambda k: k not in holds[key])[:3])) + '互相等待，都不会触发。'
         elif lost[key]:
-            out[key] = '要等' + '或'.join(map(title, sorted(lost[key][0])[:3])) + '先发生，而该事件不会触发。'
+            out[key] = '要等' + '或'.join(map(title, sorted(lost[key][0])[:3])) + ('先发生，而该事件已停用。' if lost[key][0] <= off else '先发生，而该事件不会触发。')
         else:
             late = max(asks[key].values(), key=lambda froms: known(froms))
             same = known(late) in (spans[key][0] if spans[key][1] else range(1, 62))
@@ -1134,6 +1137,36 @@ def _waiting(ctx, links, first=None):
     events, began = {k: r for k, r in ctx.rows('EvtCfg').items() if isinstance(r, dict)}, ctx.brought()
     begun = began['shown'] | {i for i in began['queued'] if _amount((events.get(str(i)) or {}).get('type')) not in QUEUED}
     return waiting(events, links, begun, first) if first is not None or waiting(events, links) else {}
+
+
+def _held_up(ctx, found, links, first):
+    for key, text in _waiting(ctx, links, first).items():
+        found('bad', 'EvtCfg', key, text, kind='ring' if '互相等待' in text else 'too_late' if '最早在' in text else 'waits_in_vain')
+
+
+NEVER = {'time_clash', 'own_event', 'clash', 'no_chance', 'no_turn', 'no_condition', 'crowded', 'ring', 'too_late', 'waits_in_vain', 'either'}  # an event of which one of these is said never comes
+
+
+def never(store, project_id, api, changes):
+    """What the check would say about events that never come if this were written: [issue]. `changes`: {table: {'set': {number: row}, 'remove': [numbers]}}."""
+    import bench_api
+    issues = []
+
+    def found(level, table, ident, problem, **more):
+        if table == 'EvtCfg' and more.get('kind') in NEVER:
+            issues.append({'level': level, 'table': table, 'id': str(ident), 'name': label(ctx.rows(table).get(str(ident)) or {}), 'problem': problem, **more})
+    with store.lock, store.catalog_scope():
+        project = store.project(project_id)
+        ctx, story = Context(store, project, api), bench_api._story(store, project, api, changes)
+        ctx.local.update(story[0])
+        ctx.load()
+        ctx.home = {int(k): str(v[0]) for k, v in story[2].items() if v and str(k).isdigit()}
+        first, links = {}, bench_api.links_of(store, project_id, api, story)['links']
+        _demands(ctx, found)
+        _coming(ctx, found)
+        _held_up(ctx, found, links, first)
+        _entangled(ctx, found, links, first)
+    return issues
 
 
 def _entangled(ctx, found, links, first):
@@ -1428,8 +1461,7 @@ def _run(store, project_id, api):
         _without_phone(ctx, found)
         import bench_api
         first, links = {}, bench_api.event_links(store, project_id, api)['links']
-        for key, text in _waiting(ctx, links, first).items():
-            found('bad', 'EvtCfg', key, text, kind='ring' if '互相等待' in text else 'too_late' if '最早在' in text else 'waits_in_vain')
+        _held_up(ctx, found, links, first)
         _entangled(ctx, found, links, first)
         alike = _alike(files)
         for table, key, field, text in [*lost, *loose][:LIMIT]:

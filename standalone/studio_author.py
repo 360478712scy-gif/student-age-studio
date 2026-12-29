@@ -1088,9 +1088,9 @@ class Author(studio_agent.Studio):
         done = studio_lines.add(self, mod, event, lines, after, before, move)
         return {**done, **self._unfinished(self._project(mod)['id'], [done['eventId']], added=done['lineIds'])} if lines and len(done.get('lineIds') or ()) > 2 and done.get('eventId') else done
 
-    def update_event(self, mod, event, **given):
+    def update_event(self, mod, event, unasked=None, **given):
         """When, where, to whom and how often an event happens, in the same words create_events uses; and what it follows, shuts out,
-        hands over to or takes in."""
+        hands over to or takes in. `unasked`(marks): those nobody has been asked about in this conversation, see _stranded."""
         import studio_plot
         draft = self._draft(mod)
         doc, given = draft.doc, dict(given)
@@ -1144,9 +1144,11 @@ class Author(studio_agent.Studio):
             shelf = self._shelve(draft.id, [side], [event], None, [studio_plot.direct(doc, event)], tables.get('EventFolderCfg'))
             tables['EventFolderCfg'] = shelf['EventFolderCfg'] if side.get('storyline') else tables.get('EventFolderCfg') or shelf['EventFolderCfg']
             tables['EventNoteCfg'] = {**shelf['EventNoteCfg'], 'remove': (tables.get('EventNoteCfg') or {}).get('remove', [])}
-        row = doc['events'][str(event)]
+        row, how = doc['events'][str(event)], {'when', 'who', 'place', 'time', 'favor', 'gender', 'chance', 'times', 'condition', 'add_condition', 'remove_condition', *WAITS} & set(given) or not all(v is None for v in (then, exclude, merge))
+        if how:
+            self._stranded(draft, unasked)
         notes += map(Fault, self._one_sided(row) if {'after', 'condition', 'add_condition'} & set(given) else ())
-        notes += self._untimely(draft, [event]) if {'when', 'who', 'place', 'time', 'favor', 'gender', 'chance', 'times', 'condition', 'add_condition', 'remove_condition', *WAITS} & set(given) or then is not None or exclude is not None else ()
+        notes += self._untimely(draft, [event]) if how else ()
         now = row.get('condition') or []
         dropped = [c for c in gone if c not in now and c != ALWAYS]
         remark = ((tables.get('EventNoteCfg') or {}).get('set') or {}).get(str(event)) or {}

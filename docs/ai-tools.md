@@ -8,6 +8,7 @@
 - `create_events` 与 `add_lines` 写入后由 `studio_finish.py` 接着处理：编排站位、表情、动作与开场背景，修好只涉及画面的问题，按剧本中的【气氛】配乐（仅限新事件），再试播到每个选项至少选中一次（最多 12 种走法），结果写在 `staged`。编辑器外的程序一次写入多个事件时，全部演出一次保存。不足 8 句、状态为“草稿”或写了 `staging: "manual"` 的事件保持原样，已有的演出不改动。写入成功后，编排出错不会使写入失败。
 - 需要由编写者处理的内容列入 `unfinished`（篇幅、触发设置、没有情绪的剧本、旁白的写法、只用台词转述的短信与动态等），按先后排列，每项附可直接使用的调用，其中的“……”须先填写，原样提交时退回一次（`studio_script.filled`）；`next` 为接下来要做的一项（`studio_craft.unfinished`）；编辑器外的程序按大纲写作时，`next` 末尾附取得下一章资料的 `get_outline` 调用，直到各章写完。状态为“草稿”的事件不列。
 - 重复提交同一内容时返回 `code: exists` 与已有的编号，不写第二份：事件（标题、开头台词与选项相同，且不在另一条剧情线）、事件外对话、短信、动态、大纲（同名）与内容相同的记录。确实需要第二份事件时写 `copy_of`。
+- `update_event` 的修改会使原本能触发的事件不再触发（互相等待、时间已过、所等的事件已停用等）时，先退回一次并逐个说明原因，原样再次提交即写入（`studio_agent._stranded`，依据 `mod_check.never`）。主动停用的事件本身不在此列。
 - 较长的调用（`studio_mcp.LONG`）被退回时，内容保留在本次会话中。再次调用同一工具只写 `retry: {"原文片段": "改为"}`，其余沿用上次提交的内容，另写的参数替换原来的；成功写入后不再保留。
 - 一次写入多句时，人物没有的表情按原版改用最接近的画面，并在 `notes` 中写明；`edit_line` 改单句时直接拒绝并列出可用的表情。
 - `suggest_staging` 的 `event` 可为数组，一次编排多个事件，`feelings` 的键为完整的句编号。`offStage` 为旁白写到却不在台上的人，`parted` 为有人离开而没有写明是谁的句子，两者由助手决定。写 `orders` 时按指令逐句导演，见“看着画面排演出”。
@@ -124,7 +125,7 @@ python3 standalone/ai_guide.py --write
 
 `suggest_staging` 与 `review_event` 依据原版的统计：`tools/build_craft.py` 读取已安装的游戏与 `tools/craft-cases.json`，写出 `standalone/craft.json`；加 `--check` 逐次留出五分之一的剧情，输出与原版的一致率和误报率（需要 numpy）。游戏更新后重新运行。
 
-触发时机与好感要求的建议分在四处，说法一致：`craft.timed`（单个事件）、`studio_plot.climb` 与 `risen`（整条线的好感）、`studio_craft._met` 与 `_when`（已写成的事件）、`studio_outline.habits`（大纲中尚未写成的章，各以一句占位的事件代入）。每条建议给出之前先在记录上试算，照做一次后不再出现同类建议。大纲的建议由 `save_outline` 与 `propose` 返回，每份大纲只说一次。`update_event`、`order_events` 改动触发时机、时间或条件后，本事件仍不妥之处写在 `problems`，附现成的调用。规律的出处与误报率由 `test_outline.Counted` 用原版表格重新计数（`STUDIO_TABLES`）。
+触发时机与好感要求的建议分在四处，说法一致：`craft.timed`（单个事件）、`studio_plot.climb` 与 `risen`（整条线的好感）、`studio_craft._met` 与 `_when`（已写成的事件，`_lent` 指出讲某个人物却全由别人引出的剧情线）、`studio_outline.habits`（大纲中尚未写成的章，各以一句占位的事件代入）。每条建议给出之前先在记录上试算，照做一次后不再出现同类建议。大纲的建议由 `save_outline` 与 `propose` 返回，每份大纲只说一次。`update_event`、`order_events` 改动触发时机、时间或条件后，本事件仍不妥之处写在 `problems`，附现成的调用。规律的出处与误报率由 `test_outline.Counted` 用原版表格重新计数（`STUDIO_TABLES`）。
 
 编辑器内另有 `propose`、`write_chapters`、`direct_event`、`remember`、`show_tutorial`、`read_errors`、图片与音频生成等工具，见 `assistant_tools.py`。
 

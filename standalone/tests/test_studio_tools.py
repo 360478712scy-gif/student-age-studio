@@ -1255,6 +1255,28 @@ class Records(Tools):
         self.ask('order_events', events=[a, b, c, d]); self.assertEqual(self.ask('check_mod')['problems'], [])
         self.ask('update_event', event=a, time={'from': 40}); self.assertRegex(self.ask('update_event', event=b, time={'to': 10})['problems'][0], '晚于本事件的触发时间')
 
+    # The change was written, and what it broke was said behind “saved”.
+    def test_a_change_that_leaves_events_that_never_come_is_turned_back_once(self):
+        e = self.chain('甲', '乙', '丙'); a, b, c = e.values()
+        self.ask('update_event', event=a, time={'from': 40})
+        said = self.another(); said.told = set()
+        for given, why in (({'event': a, 'after': c}, '甲.*互相等待'), ({'event': b, 'time': {'to': 10}, 'condition': '无', 'after': 1002}, None), ({'event': b, 'time': {'to': 10}}, '乙.*晚于本事件的触发时间'), ({'event': a, 'times': 0}, '乙.*要等“甲”先发生，而该事件已停用')):
+            with self.subTest(given), mock.patch('assistant_rules.first_time', return_value=''):
+                before = self.files()
+                wrong, answer = self.call('update_event', given, said)
+                if why:
+                    self.assertEqual((wrong, answer['code'], self.files()), (True, 'read_first', before))
+                    self.assertRegex(answer['error'], '(?s)尚未写入。这样修改后，以下事件不会触发：.*' + why); self.assertIn('原样再次提交', answer['error']); self.assertNotIn('事件 甲：', answer['error'] if given.get('times') == 0 else '')
+                    wrong, answer = self.call('update_event', given, said)
+                self.assertFalse(wrong, answer); self.assertNotEqual(self.files(), before)
+                for path, data in before.items():  # as it was, for the next one
+                    (self.project.path / path).write_bytes(data)
+                for path in set(self.files()) - set(before):
+                    (self.project.path / path).unlink()
+        with mock.patch('assistant_rules.first_time', return_value=''):
+            self.ask('update_event', event=a, after=c)  # without a conversation there is nobody to ask
+            self.assertFalse(self.call('update_event', {'event': b, 'favor': 30}, said)[0], 'they never came before this change either')
+
     def test_marking_an_event_by_name_keeps_its_note(self):
         event, _ = self.event({'text': '一'}, note='还差结尾')
         self.ask('organize_events', events={'天台': {'state': '已完成'}})

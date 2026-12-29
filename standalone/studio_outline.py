@@ -1526,7 +1526,7 @@ def _spread(author, doc, fresh, whom, line, spoken):
     return out
 
 
-def _settings(author, doc, chapters, fresh, whom, line, spoken=''):
+def _settings(author, doc, chapters, fresh, whom, line, spoken='', title=''):
     """What the settings of these chapters would be told once they are events, as `habits` gives it. Each piece of advice counts as followed from there
     on: the next one is said about what is left, until nothing is."""
     import craft
@@ -1540,7 +1540,7 @@ def _settings(author, doc, chapters, fresh, whom, line, spoken=''):
         old = mend.setdefault(fresh[n]['key'], {})
         old.update(given, **({'add_condition': [*old.get('add_condition', []), *given['add_condition']]} if 'add_condition' in given else {}))
         liked = {'favor': {author._speaker(doc, w): v for w, v in given['favor'].items()}} if isinstance(given.get('favor'), dict) else {}
-        doc['events'][str(n)] = studio_craft._turned({**doc['events'][str(n)], **({'npc': whom[n]} if 'who' in given else {})}, {**given, **liked})
+        doc['events'][str(n)] = studio_craft._turned({**doc['events'][str(n)], **({'npc': author._speaker(doc, given['who'])} if 'who' in given else {})}, {**given, **liked})
     span, dated = lambda n: craft.rounds(doc['events'].get(str(n)) or {}) or [1, 61], []
     for n, e in fresh.items():  # “初中连载，全班传看”, and nothing about when that is
         first = '，'.join(re.split('[，。！？；…]+', e.get('plot') or '')[:2])
@@ -1558,7 +1558,7 @@ def _settings(author, doc, chapters, fresh, whom, line, spoken=''):
     bare = {}
     for turn in range(5):
         before = json.dumps(mend)
-        for some, what, fields in studio_craft._met(author, doc, line, whom, still):
+        for some, what, fields in studio_craft._met(author, doc, line, whom, still, {n: _wording(e) for n, e in fresh.items()}, title):
             for n, given in fields.items():
                 follow(n, given)
             if not any(x.split('”')[0] == what.split('”')[0] for x in told):  # once for a person
@@ -1626,7 +1626,7 @@ def habits(author, pid, row):
     row = clean(row)
     doc, fresh, whom, line = _stood(author, pid, row)
     chapters = {e['key']: e for e in row['events']}
-    return [*_settings(author, doc, chapters, fresh, whom, line, f"{row['title']}。{row['premise']}"), *_telling({e['key']: chapters[e['key']] for e in fresh.values()})]
+    return [*_settings(author, doc, chapters, fresh, whom, line, f"{row['title']}。{row['premise']}", row['title']), *_telling({e['key']: chapters[e['key']] for e in fresh.values()})]
 
 
 def patches(found, row):

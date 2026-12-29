@@ -697,10 +697,21 @@ def _home_of(store, table, ident):
     return next((int(k) for k, r in talks.items() if int(ident) in _whole(r.get('option'))), 0)
 
 
-def _story(store, project, api):
-    """Local dialogue with its event owners, read without building the whole story document. For reading only."""
+def _with(rows, change):
+    """These rows as they would be with a change that is not written yet: {'set': {number: row}, 'remove': [numbers]}."""
+    if not change:
+        return rows
+    fresh, gone = {str(k): v for k, v in (change.get('set') or {}).items()}, {str(k) for k in change.get('remove') or ()}
+    out = Rows(((k, v) for k, v in rows.items() if k not in gone), (rows, {*fresh, *gone}))
+    out.update(fresh)
+    return out
+
+
+def _story(store, project, api, changes=None):
+    """Local dialogue with its event owners, read without building the whole story document. For reading only. `changes`: {table: a change} that is not
+    written yet and counts as if it were."""
     from event_ownership import ownership
-    rows = {n: _live(store, project, n, api) for n in ('TalkCfg', 'OptionCfg', 'EvtCfg')}
+    rows = {n: _with(_live(store, project, n, api), (changes or {}).get(n)) for n in ('TalkCfg', 'OptionCfg', 'EvtCfg')}
     path = api.safe_path(project.path, 'StudentAgeStudio/editor-state.json')
     try:
         stamp = file_fingerprint(path)
@@ -715,6 +726,8 @@ def _story(store, project, api):
     folders = state.get('branchFolders') if isinstance(state.get('branchFolders'), dict) else {}
     previous = state.get('talkOwners') if isinstance(state.get('talkOwners'), dict) else {}
     owners = ownership(rows['EvtCfg'], rows['TalkCfg'], rows['OptionCfg'], folders, previous)
+    if changes:
+        return rows, state, owners
     with _index_lock:
         _stories.clear()
         _stories[str(project.path)] = (stamp, rows, state, owners)
@@ -883,13 +896,17 @@ def timeline(store, project_id, api):
 
 @kept
 def event_links(store, project_id, api):
-    """How this mod's events lead to one another, read from their conditions and from the effects of their dialogue.
+    return links_of(store, project_id, api)
+
+
+def links_of(store, project_id, api, story=None):
+    """How this mod's events lead to one another, read from their conditions and from the effects of their dialogue. `story`: what `_story` has found, of rows that are not written yet.
 
     Every link says where it is written (`at`: table, record, field and the exact step), so removing it touches that and nothing else.
     """
     with store.lock, store.catalog_scope():
         project = store.project(project_id)
-        rows, state, owners = _story(store, project, api)
+        rows, state, owners = story or _story(store, project, api)
         switch = {k: v['name'] for k, v in _switch_rows(store, project, {}, api).items()}
         turns = _live(store, project, 'ToggleCfg', api)
         native = store.catalog_rows('EvtCfg')

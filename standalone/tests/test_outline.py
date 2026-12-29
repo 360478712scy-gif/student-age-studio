@@ -617,6 +617,30 @@ class Advice(Tools):
         self.assertIn('第 2 章“第b章”', now['nextChapter'])
         self.assertNotIn('differs', now['events'][0], 'a chapter that is no event yet shuts nothing out')
 
+    # “罗晓的磁带”, and 梁超 stood in `who` of every chapter: whoever met 罗晓 saw nothing of it, and nobody was told.
+    def test_a_story_about_somebody_that_only_others_bring_up_is_said_once(self):
+        by = lambda *whom, **more: [{**e, 'who': who, **more} for e, who in zip(line(('a', MEET, '初二', 20, FORK), ('b', MEET, '初三', 40, {'after': 'a', **FORK}), ('c', MEET, '高一', 60, {'after': 'b', **FORK})), whom)]
+        told = lambda title: [p for p in self.ask('review_event', storyline=title).get('problems', ()) if '由别人引出' in p['problem']]
+        for n, title in enumerate(('罗晓的磁带', '旧磁带'), 1):  # her name in the title, or only in what happens
+            with self.subTest(title):
+                saved = self.ask('save_outline', title=title, events=by('梁超', '梁超', 102))
+                said = [a for a in saved['advice'] if '由别人引出' in a]
+                self.assertEqual(len(said), 1)
+                for words in ('讲的是“罗晓”，3 章却都由别人引出（“梁超” 2 章、“林老师” 1 章）', '改由“罗晓”引出'):
+                    self.assertIn(words, said[0])
+                self.follow(saved['fix'])
+                row = self.side('outlines.json')[str(n)]
+                self.assertEqual([e['who'] for e in row['events']], ['罗晓'] * 3)
+                self.assertEqual([f for f in studio_outline.habits(self.handler.get_studio(), self.project.id, row) if f[2]], [], 'followed once, and nothing is left to say')
+                events = self.written(title, by('梁超', '梁超', 102))
+                (found,) = told(title)
+                self.assertIn('玩家与“罗晓”社交时一章也不会出现', found['problem'])
+                self.follow(found['fix'])
+                self.assertEqual(([self.read('EvtCfg')[str(e)]['npc'] for e in events], self.left(title)), ([101] * 3, []))
+        for title, whom, more in (('甲', ('罗晓', '梁超', '梁超'), {}), ('乙', ('梁超',) * 3, {'plot': PLOT.replace('罗晓', '梁超')}), ('梁超的琴', ('梁超',) * 3, {}), ('丙', ('梁超',) * 3, {'plot': PLOT.replace('主角在', '梁超在')})):
+            with self.subTest(title):  # one chapter is hers; it is about him; about both
+                self.assertNotIn('由别人引出', str(self.ask('save_outline', title=title, events=by(*whom, **more)).get('advice')))
+
     # The person stood in the title, the story and the list of people, the chapters only said “she”: no advice at all.
     def test_an_outline_about_one_person_need_not_say_so_in_every_chapter(self):
         self.assertNotIn(102, [p for p in self.read('PersonCfg')])

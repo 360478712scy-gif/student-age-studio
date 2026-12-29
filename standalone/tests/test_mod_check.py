@@ -334,6 +334,13 @@ class Check(World):
         self.write('PersonGrowCfg', {})
         self.assertEqual([(i['table'], i['id']) for i in self.run_check()['issues']], [('PersonCfg', '7001')], 'the list of people cannot be opened')
 
+    def test_what_waits_for_an_event_that_is_switched_off_is_named(self):
+        """It can never come, and the event it waits for is not at fault."""
+        rows = {'EvtCfg': (event(901003, '毕业照', [901003001], condition=[[999, 999]]), event(901004, '洗照片', [901004001], condition=[[3, 1, 901003]])), 'TalkCfg': (line(901003001, '看镜头。'), line(901004001, '照片洗好了。'))}
+        for name, some in rows.items():
+            self.write(name, {**self.tables[name], **{r['id']: r for r in some}})
+        self.assertEqual([(i['name'], i['problem']) for i in self.run_check()['issues'] if i.get('table') == 'EvtCfg'], [('洗照片', '要等“毕业照”先发生，而该事件已停用。')])
+
     def test_what_a_story_puts_in_its_place_asks_for_no_moment_of_its_own(self):
         self.game()
         does = lambda *effect: ('TalkCfg', {'id': 901001005, 'effect': [list(effect)]})

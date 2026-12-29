@@ -354,7 +354,6 @@ class Studio:
         after = self._faults(pid) if before is not None else None
         if not after:
             return []
-        import mod_advice
         sort = lambda i: {'ring': 'waits', 'too_late': 'waits', 'waits_in_vain': 'waits'}.get(i.get('kind'), i.get('kind') or i['problem'])
         spot = lambda i: (sort(i), i.get('event') if i.get('kind') == 'unreached' and i.get('event') else (i.get('table') or i.get('file'), i['id']) if 'id' in i else i.get('file'))
         was = {}
@@ -363,9 +362,27 @@ class Studio:
         new = [i for i in after if spot(i) not in was or i.get('kind') == 'unreached' and not set(i.get('ids') or ()) <= was[spot(i)] or (i.get('table'), i.get('id')) in written]
         if not new:
             return []
-        doc = self._load(pid, True)[1]
-        found = mod_advice.gather(new, doc, self.store.project(pid).package, self.names(pid, doc), {i['table']: self.store.table_schema(i['table']).get('label') or i['table'] for i in new if i.get('table')}, lambda *at: self._room(doc, *at))
-        return [f'{i.get("where") or i.get("file") or ""}：{i["problem"]}' + (f' 修复：{i["fix"]}' if i.get('fix') else '') for i in found[:6]] + ([f'另有 {len(found) - 6} 处问题未列出，用 check_mod 查看全部。'] if len(found) > 6 else [])
+        said = self._worded_faults(pid, self._load(pid, True)[1], new)
+        return said[:6] + ([f'另有 {len(said) - 6} 处问题未列出，用 check_mod 查看全部。'] if len(said) > 6 else [])
+
+    def _worded_faults(self, pid, doc, issues):
+        import mod_advice
+        found = mod_advice.gather(issues, doc, self.store.project(pid).package, self.names(pid, doc), {i['table']: self.store.table_schema(i['table']).get('label') or i['table'] for i in issues if i.get('table')}, lambda *at: self._room(doc, *at))
+        return [f'{i.get("where") or i.get("file") or ""}：{i["problem"]}' + (f' 修复：{i["fix"]}' if i.get('fix') else '') for i in found]
+
+    def _stranded(self, draft, unasked):
+        """Turns a change back that leaves events behind which could come and now never can. Once: whoever means it sends the same call again. `unasked`(marks): those
+        nobody has been asked about yet. An event that is switched off is meant to stay away; what waits for it is named all the same."""
+        import mod_check
+        from studio_logic import NEVER
+        before, rows = self._faults(draft.id) if unasked else None, (draft.changes() or {}).get('rows') or {}
+        if before is None or not rows:
+            return
+        lost, off = {i['id'] for i in before if i.get('table') == 'EvtCfg' and i.get('kind') in mod_check.NEVER}, lambda e: NEVER in ((draft.doc['events'].get(e) or {}).get('condition') or [])
+        new = [i for i in mod_check.never(self.store, draft.id, server, {table: rows[key] for key, table in (('events', 'EvtCfg'), ('talks', 'TalkCfg'), ('options', 'OptionCfg')) if key in rows}) if i['id'] not in lost and not off(i['id'])]
+        if new and unasked([f'不触发 {i["id"]} {i["problem"]}' for i in new]):
+            said = [text for i in new for text in self._worded_faults(draft.id, draft.doc, [i])]  # each with its own reason
+            raise AgentError('尚未写入。这样修改后，以下事件不会触发：\n' + '\n'.join(said[:6]) + (f'\n另有 {len(said) - 6} 个事件。' if len(said) > 6 else '') + '\n改正后再次提交；确实要这样修改时，原样再次提交。', code='read_first')
 
     # ── names ──
     def _person_name(self, doc, ident):
