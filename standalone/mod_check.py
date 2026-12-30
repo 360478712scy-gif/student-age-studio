@@ -307,7 +307,8 @@ def _note(row, ctx):
     to = _one(ctx, ['KZoneMessageBoardCfg'], row['reply']) if row.get('reply') else None
     if to and len(_list(to.get('roles'))) > 1 and to['roles'][1] != roles[1]:
         yield 'bad', f'所回复的留言{quote(to.get("content"))}在“{ctx.called("PersonCfg", to["roles"][1])}”的空间，本条写在“{ctx.called("PersonCfg", roles[1])}”的空间，不会显示。', {'put': {'roles': [roles[0], to['roles'][1]]}}
-    if to and ident < int(row['reply']):  # KZoneData.Init goes through the table once, from the first number to the last
+    shows = lambda r: max(r.get('round') or 0, SPACE_OPENS)
+    if to and ident < int(row['reply']) and shows(row) <= shows(to) and not {ident, int(row['reply'])} & set(ctx.brought()['notes']):  # KZoneData goes through the table once a round, from the first number to the last; what was there in an earlier round is found
         yield 'bad', '本条的编号小于所回复的留言，不会显示。', {'fix': f'save_records 用大于 {row["reply"]} 的编号新建相同内容的回复，再删除 {ident}。'}
         return
     if ident in ctx.brought()['notes']:

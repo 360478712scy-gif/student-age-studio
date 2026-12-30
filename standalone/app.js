@@ -1424,6 +1424,13 @@ window.STUDIO_STORY={
   if(!S.doc||S.deferredProject)await window.STUDIO_REFRESH_CURRENT_PROJECT(true,true);const key=STORY_TABLES[x.table],id=S.idMappings?.[x.table]?.[x.key]??x.key;if(key==='talks'&&S.doc.talks[id])await Remote.ensure(S.doc.talks,[id]);
   return !!S.doc[key]?.[id]&&mutate('采用另一版',()=>{const row=S.doc[key][id],[head,...rest]=x.path;row[head]=Desk.setSpot(clone(row[head]),rest,clone(value));});
  },
+ /* 物品、人物等别的表换了编号：还没保存的句子、选项和事件里提到它们的地方跟着换。剧情自己的编号由 rebase 处理 */
+ async refer(mappings,pattern){
+  const m=Object.fromEntries(Object.entries(mappings).filter(([t])=>!STORY_OWN.includes(STORY_TABLES[t])));if(!Object.keys(m).length||!S.doc||S.deferredProject||!S.dirty)return;const project=S.project.id,rows=(await storyPatch())?.rows||{},loose=[],seats=[];
+  for(const [t,key]of Object.entries(STORY_TABLES))if(STORY_OWN.includes(key))for(const [id,row]of Object.entries(rows[key]?.set||{}))if(pattern.test(JSON.stringify(row))){loose.push([t,row]);seats.push([key,id]);}
+  if(!loose.length)return;const back=(await api('/api/ids/loose',{projectId:project,mappings:m,loose})).loose;if(S.project?.id!==project||!S.doc)return;
+  back.forEach((row,i)=>{const [key,id]=seats[i];if(S.doc[key][id]&&sameValue(JSON.parse(JSON.stringify(S.doc[key][id])),loose[i][1]))S.doc[key][id]=row;});updateDirty();render();
+ },
  dirty:()=>!!S.doc&&(!!S.dirty||!!inflight),begin:beginSave,patch:draftPatch,apply:applyDraft,rebase:rebaseStory,window:storyWindow,advance:advanceStory,flush(){if(textDirtyTimer!==null)updateDirty();},
  get revision(){return S.doc&&!S.deferredProject?S.revision:null;},wrote(before,after){if(S.doc&&S.revision===before)advanceStory(after);},
  changes(table){const key=STORY_TABLES[table];if(!key||!S.doc||!S.dirty||key==='talks')return null;return rowDelta(S.doc[key],savedDoc()[key]);},

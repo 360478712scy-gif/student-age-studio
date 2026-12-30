@@ -1871,7 +1871,7 @@ class People(Tools):
 
     # `root` must be the first message. With any other number the thread is replaced by a message that the game never sends.
     def test_rewriting_from_a_later_message_does_not_remove_the_thread(self):
-        root = self.ask('save_messages', sender='罗晓', messages=['在吗', '想问你件事'])['root']
+        root = self.ask('save_messages', sender='罗晓', messages=['在吗', {'replies': ['在']}, '想问你件事'])['root']
         self.call('save_messages', {'sender': '罗晓', 'root': root + 1, 'messages': ['改过']})
         self.assertIn(str(root), self.read('PhoneMsgCfg'))
 
@@ -2098,25 +2098,25 @@ class World(Tools):
 
     def thread(self):
         """A conversation with a button of its own and an effect."""
-        return self.ask('save_messages', sender='罗晓', condition=[[3, 1, 1001]], messages=['我首发！', '来不来看？', {'replies': [{'text': '来，留个好位置', 'option': '来'}, {'text': '那天要补课', 'option': '要补课', 'effect': [[20, 1, 101, -1]], 'then': ['行吧。']}]}])['root']
+        return self.ask('save_messages', sender='罗晓', condition=[[3, 1, 1001]], messages=['我首发！来不来看？', {'replies': [{'text': '来，留个好位置', 'option': '来'}, {'text': '那天要补课', 'option': '要补课', 'effect': [[20, 1, 101, -1]], 'then': ['行吧。']}]}])['root']
 
     # Writing a thread anew lost every button and effect that was not repeated, and gave the messages other numbers.
     def test_a_conversation_written_anew_keeps_what_is_not_mentioned(self):
         root = self.thread(); before = self.read('PhoneMsgCfg')
-        got = self.ask('save_messages', root=root, messages=['我首发！', '来不来看？', {'replies': [{'text': '来，留个好位置', 'then': ['给你留第一排']}, {'text': '能带人吗', 'then': ['带谁？']}, {'text': '那天要补课', 'then': ['行吧。']}]}])
+        got = self.ask('save_messages', root=root, messages=['我首发！来不来看？', {'replies': [{'text': '来，留个好位置', 'then': ['给你留第一排']}, {'text': '能带人吗', 'then': ['带谁？']}, {'text': '那天要补课', 'then': ['行吧。']}]}])
         after = self.read('PhoneMsgCfg')
         self.assertEqual({k: {**after[k], 'next': 0} for k in before}, {k: {**r, 'next': 0} for k, r in before.items()})
-        self.assertEqual([m['text'] for m in got['messages']], ['我首发！', '来不来看？', '来，留个好位置', '给你留第一排', '能带人吗', '带谁？', '那天要补课', '行吧。'])
-        got = self.ask('save_messages', root=root, messages=['我首发！', '你来吗？', {'replies': [{'text': '来，留个好位置'}]}])
-        self.assertEqual((self.read('PhoneMsgCfg')[str(root + 1)]['content'], {r['text'] for r in got['removed']}), ('你来吗？', {'给你留第一排', '能带人吗', '带谁？', '那天要补课', '行吧。'}), 'whatever goes is named')
+        self.assertEqual([m['text'] for m in got['messages']], ['我首发！来不来看？', '来，留个好位置', '给你留第一排', '能带人吗', '带谁？', '那天要补课', '行吧。'])
+        got = self.ask('save_messages', root=root, messages=['你来吗？', {'replies': [{'text': '来，留个好位置'}]}])
+        self.assertEqual((self.read('PhoneMsgCfg')[str(root)]['content'], {r['text'] for r in got['removed']}), ('你来吗？', {'给你留第一排', '能带人吗', '带谁？', '那天要补课', '行吧。'}), 'whatever goes is named')
 
     def test_a_conversation_is_added_to(self):
         root = self.thread(); before = self.read('PhoneMsgCfg')
-        self.ask('save_messages', add=[{'after': '来，留个好位置', 'messages': [{'text': '给你留第一排', 'effect': [[20, 1, '罗晓', 3]]}]}, {'after': '来不来看？', 'messages': [{'replies': [{'text': '能带人吗', 'then': ['带谁？']}]}]}], condition=[[7, 1, '罗晓', 40]])
+        self.ask('save_messages', add=[{'after': '来，留个好位置', 'messages': [{'text': '给你留第一排', 'effect': [[20, 1, '罗晓', 3]]}]}, {'after': '我首发！来不来看？', 'messages': [{'replies': [{'text': '能带人吗', 'then': ['带谁？']}]}]}], condition=[[7, 1, '罗晓', 40]])
         after = self.read('PhoneMsgCfg'); told = lambda i: [after[str(i)]['content'], *(told(n) for n in after[str(i)]['next'])]
-        self.assertEqual(told(root), ['我首发！', ['来不来看？', ['来，留个好位置', ['给你留第一排']], ['那天要补课', ['行吧。']], ['能带人吗', ['带谁？']]]])
-        self.assertEqual((after[str(root)]['cond'], after[str(root + 3)]), ([[7, 1, 101, 40]], before[str(root + 3)]))
-        self.assertIn('最多三个', self.refused('save_messages', root=root, add=[{'after': '来不来看？', 'messages': [{'replies': ['好']}]}]))
+        self.assertEqual(told(root), ['我首发！来不来看？', ['来，留个好位置', ['给你留第一排']], ['那天要补课', ['行吧。']], ['能带人吗', ['带谁？']]])
+        self.assertEqual((after[str(root)]['cond'], after[str(root + 2)]), ([[7, 1, 101, 40]], before[str(root + 2)]))
+        self.assertIn('最多三个', self.refused('save_messages', root=root, add=[{'after': '我首发！来不来看？', 'messages': [{'replies': ['好']}]}]))
         self.assertIn('现有', self.refused('save_messages', root=root, add=[{'after': '没有这句', 'messages': ['好']}]))
 
     def test_somebody_answers_what_the_player_writes(self):

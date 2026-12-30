@@ -21,6 +21,17 @@ def scope(project_id=None):
         _context.project_id = previous
 
 
+@contextmanager
+def removing(tables):
+    """{table: numbers} the author takes out in this save. Whatever else a view has not shown is kept by `preserve_rows`."""
+    previous = getattr(_context, 'gone', {})
+    _context.gone = tables
+    try:
+        yield
+    finally:
+        _context.gone = previous
+
+
 def view_project(project):
     return replace(project, original_mode=True) if project.id == getattr(_context, 'project_id', None) else project
 
@@ -61,11 +72,12 @@ def _native_keys(store, table, local):
     return keys
 
 
-def visible_rows(store, project, table, local, warnings=None):
+def visible_rows(store, project, table, local, warnings=None, dialogue=False):
+    """`dialogue`: also the changed lines and options of the original. The window reads them with their event, whoever writes has to know them all."""
     if not project.original_mode:
         return local
     native = store.catalog_rows(table)
-    keys = _native_keys(store, table, local) | set(_tolerant(store, project, warnings).get(table, []))
+    keys = (_native_keys(store, table, local) if dialogue else set(native)) | set(_tolerant(store, project, warnings).get(table, []))
     return {**clone(native), **{k:v for k,v in local.items() if k in keys}}
 
 
@@ -77,7 +89,7 @@ def preserve_rows(store, project, table, rows, warnings=None):
     read_json, safe_path, validate_map = api.read_json, api.safe_path, api.validate_map
     local = read_json(safe_path(project.path, 'Cfgs/zh-cn/'+table+'.json'), {})
     validate_map(local, table, allow_zero=True)
-    keys = _native_keys(store, table, local) | set(owned(store, project).get(table, []))
+    keys = set(store.catalog_rows(table)) | set(owned(store, project).get(table, [])) | getattr(_context, 'gone', {}).get(table, set())
     return {**{k:v for k,v in local.items() if k not in keys}, **rows}
 
 

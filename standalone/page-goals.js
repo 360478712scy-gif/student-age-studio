@@ -12,8 +12,8 @@ const own = (P, id) => P.s.refs['PersonCfg:goal']?.[id], face = (P, id, cls = ''
 /* 哪些内容会发放这个目标：读一次，读完重画 */
 function givers(P, id) { const all = P.s.givers ||= {}; if (all[id]) return all[id]; all[id] = { list: null }; api('bench-usages?' + new URLSearchParams({ projectId: P.s.project.id, table: 'IntentCfg', id })).then(r => { all[id] = { list: r.usages.filter(u => u.table !== 'IntentCfg') }; P.paint(); }).catch(() => { all[id] = { list: [] }; }); return all[id]; }
 const nextOf = (P, r) => num(r.next) ? peers(P, r.next) : [];
-/* 写有两段时，第一段用于男主角，第二段用于女主角 */
-const said = (F, r, field, what) => { const two = arr(r[field]).length > 1, one = (i, label) => F.talk(`${field}.${i}`, label, { who: num(r.npc), name: () => `目标${what}：${strip(r.name)}` }); return two ? one(0, `${what}对话（男主角）`) + one(1, `${what}对话（女主角）`) : one(0, `${what}对话`); };
+/* 写有两段时，第一段用于男主角，第二段用于女主角。留下 0 时那位主角领不到奖励，所以移除一段后由另一段共用 */
+const said = (F, r, field, what) => { const two = arr(r[field]).length > 1, one = (i, label) => F.talk(`${field}.${i}`, label, { shift: true, who: num(r.npc), name: () => `目标${what}：${strip(r.name)}` }); return two ? one(0, `${what}对话（男主角）`) + one(1, `${what}对话（女主角）`) : one(0, `${what}对话`); };
 D.page('goals', {
   tables: ['IntentCfg'], refs: ['PersonCfg', 'PersonAttrCfg', 'PersonStateCfg', 'ItemCfg', 'BookCfg', 'EvtCfg', 'ActionCfg', 'RenshengguanTypeCfg'], table: 'IntentCfg', about: '目标显示在详情页的“目标”中，可由剧情发放，也可在满足条件时自动出现。', namePh: '输入目标名称',
   list: { unit: '目标', add: '新建目标', glyph: 'flag', name: r => strip(r.name), pic: (r, P) => face(P, r.npc, 'li-pic round'), group: r => TAG.find(([k]) => k === tagOf(r))?.[1] || '其他', sort: (a, b) => TAG.findIndex(([k]) => k === tagOf(a)) - TAG.findIndex(([k]) => k === tagOf(b)) || num(a.id) - num(b.id), note: (r, P) => strip(first(r.desc)) || P.brief('cond', r.demand, 1),

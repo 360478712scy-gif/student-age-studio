@@ -27,6 +27,8 @@ class Game(Check):
         board = lambda *rows: [f for f in self.faults(*(('KZoneMessageBoardCfg', r) for r in rows)) if f[0] == 'KZoneMessageBoardCfg']
         self.assertEqual(board(entry(1500010), entry(1500011, reply=1500010)), [])
         self.assertEqual(board(entry(1500010), entry(1500009, reply=1500010)), [('KZoneMessageBoardCfg', '1500009', 'bad')])
+        self.assertEqual(board(entry(1500010), entry(1500009, reply=1500010, round=40)), [], 'what was there in an earlier round is found')
+        self.assertEqual(board(entry(1500010, round=0), entry(1500009, reply=1500010, round=5))[0][1:], ('1500009', 'bad'), 'everything up to the day it opens comes at once')
 
     def test_one_of_two_choices_that_cover_everything_is_always_open(self):
         for a, b, locked in (([52, 2, 1, 7001], [52, 2, -1, 7001], False), ([52, 1, 1], [52, 1, -1], False), ([1, 12, 1, 7], [1, 12, -1, 6], False), ([2, 100, 30], [2, -100, 30], False), ([1, 12, 1, 8], [1, 12, -1, 6], True), ([15, 1, 40], [15, -1, 40], True), ([3, 1, 5], [3, -1, 5], False)):

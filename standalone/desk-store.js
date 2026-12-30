@@ -80,12 +80,20 @@ const lay = (rows, patch) => { const out = { ...rows }; for (const [k, v] of Obj
 const works = new Map();
 /* 编辑器自己的说明：不进入游戏，提到的编号由各自的页面处理。BESIDE 里的与所属内容编号相同 */
 const NOTES = new Set(['EventFolderCfg', 'EventNoteCfg', 'SwitchNoteCfg', 'StoryOutlineCfg', 'PersonOutfitCfg', 'PersonRomanceCfg']), BESIDE = { ToggleCfg: ['SwitchNoteCfg'], PersonCfg: ['PersonOutfitCfg', 'PersonRomanceCfg'] };
+/* 跟着所属内容走的行：编号相同的，和编号由它推出的（所属编号 × 几 + 序号）。与 record_ids.py 的 CHILDREN、DERIVED 相同 */
+const SAME = { PersonCfg: ['PersonGrowCfg', 'KZoneProfileCfg', 'BirthdayPaintGuessCfg', 'LoveVindicateRateCfg', 'LoveBadmintonCfg', ...BESIDE.PersonCfg], ActionCfg: ['ActionEvtCfg'], ItemCfg: ['ShopCfg', 'DIYCfg'], BookCfg: ['ShopCfg'], ToggleCfg: BESIDE.ToggleCfg }, UNDER = { KZoneContentCfg: [['KZoneCommentCfg', 100]], PersonCfg: [['ModFaceCfg', 1000], ['LoveDrawCfg', 100], ['LoveRibbonCfg', 100]] };
+const UNDER_OF = Object.fromEntries(Object.values(UNDER).flat());
+/* 行里提到的编号由后端改写，剧本里还没保存的句子也一样 */
+async function refer(project, w, moved) {
+  const ids = [...new Set(Object.values(moved).flatMap(m => Object.keys(m)))]; if (!ids.length) return; const pattern = new RegExp('(?<![0-9])(' + ids.join('|') + ')(?![0-9])'), rows = w.referring(pattern);
+  if (rows.length) (await api('ids/loose', { projectId: project.id, mappings: moved, loose: rows.map(([t, r]) => [t, r]) })).loose.forEach((v, i) => rows[i][2](v)); if (String(window.STUDIO_CURRENT_PROJECT?.()) === w.id) await window.STUDIO_STORY?.refer?.(moved, pattern);
+}
 /* 上次读取之后换过的编号，逐次补上 */
 async function follow(project, w, count) {
   if (count < w.moves) { w.moves = count; return; }   // 服务重新启动过，从头计数
   for (const moved of (await api('ids/moves?' + new URLSearchParams({ projectId: project.id, after: w.moves }))).moves) {
-    w.carry(moved); w.moves++; const ids = [...new Set(Object.values(moved).flatMap(m => Object.keys(m)))]; if (!ids.length) continue;
-    const rows = w.referring(new RegExp('(?<![0-9])(' + ids.join('|') + ')(?![0-9])')); if (rows.length) (await api('ids/loose', { projectId: project.id, mappings: moved, loose: rows.map(([t, r]) => [t, r]) })).loose.forEach((v, i) => rows[i][2](v));
+    const aside = w.aside(moved); if (Object.keys(aside).length) { w.carry(aside); await refer(project, w, aside); }
+    w.carry(moved); w.moves++; await refer(project, w, moved);
   }
 }
 class Work {
@@ -117,8 +125,28 @@ class Work {
     const all = { ...moved }; for (const [t, more] of Object.entries(BESIDE)) if (moved[t]) for (const x of more) all[x] = moved[t];
     const to = (t, k) => own(all, t) && own(all[t], k) ? String(all[t][k]) : k, made = new Map(), turn = (t, k, r) => { if (!r || to(t, k) === k) return r; if (!made.has(r)) made.set(r, { ...r, id: Number(to(t, k)) }); return made.get(r); };
     const shift = tables => Object.fromEntries(Object.entries(tables).map(([t, rows]) => [t, own(all, t) ? Object.fromEntries(Object.entries(rows).map(([k, r]) => [to(t, k), turn(t, k, r)])) : rows]));
-    this.now = shift(this.now); this.base = shift(this.base); this.cache = {};
+    this.now = shift(this.now); this.base = shift(this.base); this.cache = {}; if (this.doubt) this.doubt = shift(this.doubt);
+    if (this.lost.size) this.lost = new Map([...this.lost.values()].map(x => { x.k = to(x.t, x.k); return [[x.t, x.k, JSON.stringify(x.path)].join('|'), x]; }));
+    const page = window.DeskHost?.page, t = page?.def?.table; if (page?.s?.w === this && t && page.id != null && to(t, String(page.id)) !== String(page.id)) page.id = typeof page.id === 'number' ? Number(to(t, String(page.id))) : to(t, String(page.id));
     for (const e of [...this.past, ...this.future]) for (const r of e.rows) { const k = r[1]; r[1] = to(r[0], k); for (const i of [2, 3]) r[i] = turn(r[0], k, r[i]); }
+  }
+  /* 别处改号的去处，可能正被这里新写、还没保存的一条占着，或在撤销记录里占着。先给这里的另取空号，连同属于它的各行一起，两边才都留得下 */
+  aside(moved) {
+    const out = {}, steps = [...this.past, ...this.future], child = new Set([...Object.values(SAME).flat(), ...Object.values(UNDER).flat().map(([t]) => t)]);
+    const held = t => new Set([...Object.keys(this.now[t] || {}), ...Object.keys(this.base[t] || {}), ...steps.flatMap(e => e.rows.filter(r => r[0] === t).map(r => r[1]))].filter(k => /^[0-9]+$/.test(k)).map(Number));
+    const set = (t, a, b) => { (out[t] ??= {})[a] = b; };
+    for (const t of Object.keys(moved).sort((a, b) => child.has(a) - child.has(b))) {
+      const from = new Set(Object.keys(moved[t]).map(Number)), into = new Set(Object.values(moved[t]).map(Number)), mine = held(t), clash = [...mine].filter(k => into.has(k) && !from.has(k) && !own(out[t] || {}, k)); if (!clash.length) continue;
+      const used = new Set([...mine, ...from, ...into, ...Object.values(out[t] || {}), ...Object.keys(this.orig[t] || {}).map(Number)]), size = UNDER_OF[t] || 0;
+      if (t === 'PhoneMsgCfg') for (const block of new Set(clash.map(k => Math.floor(k / 1000)))) {   // 一段短信整段换
+        const taken = new Set([...used].map(k => Math.floor(k / 1000))); let to = block + 1; while (taken.has(to)) to++; for (const k of mine) if (Math.floor(k / 1000) === block && !from.has(k)) { set(t, k, to * 1000 + k % 1000); used.add(to * 1000 + k % 1000); }
+      } else if (t === 'EndingPartCfg') for (const k of clash.sort((a, b) => a - b)) {   // 一个结局的各段编号相连，整段换到后面
+        if (own(out[t] || {}, k)) continue; const part = n => mine.has(n) && !from.has(n); let first = k, last = k; while (part(first - 1)) first--; while (part(last + 1)) last++; const start = Math.floor(Math.max(...used) / 100) * 100 + 101; for (let n = first; n <= last; n++) { set(t, n, start + n - first); used.add(start + n - first); }
+      } else for (const k of clash) { let to = k + 1; while (used.has(to) || size && Math.floor(to / size) !== Math.floor(k / size)) { if (size && Math.floor(to / size) !== Math.floor(k / size)) to = Math.floor(k / size) * size; to++; if (to === k) throw Error('没有可用的编号。'); } used.add(to); set(t, k, to); }
+      for (const c of SAME[t] || []) for (const k of held(c)) if (own(out[t], k)) set(c, k, out[t][k]);
+      for (const [c, n] of UNDER[t] || []) for (const k of held(c)) if (own(out[t], Math.floor(k / n))) set(c, k, out[t][Math.floor(k / n)] * n + k % n);
+    }
+    return out;
   }
   /* 未保存的行和撤销记录里提到这些编号的行，连同放回去的办法。其间又改过的不再放回 */
   referring(pattern) {

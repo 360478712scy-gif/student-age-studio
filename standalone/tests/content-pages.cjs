@@ -10,6 +10,7 @@ const tables={
  LoveRibbonCfg:rows({id:1001,names:['路人'],content:'平安',content2:'',weight:20,cond:[]},{id:1002,names:[],content:'顺利',content2:'',weight:20,cond:[]},{id:900101,names:[],content:'一直在一起',content2:'',weight:0,cond:[]}),
  ClubDailyCfg:rows({id:1950001,name:'观影',desc:'',icon:'',attr:0,effect:[]}),EvtCfg:rows({id:901001,title:'散场',type:131,npc:1950001,mapId:0,rate:1,maxcount:1,talkId:[],condition:[]}),
  TalkCfg:rows({id:901001001,roles:[],content:'做到了。',nextId:0},{id:901001002,roles:[],content:'真不错。',nextId:0}),IntentCfg:rows({id:1600001,name:'早起',npc:9001,group:0,reward:[[1,1,0,5]],condition:[],demand:[],finishTalk:[901001001,901001002],failTalk:[],finishType:0,round:0,targetRound:0}),
+ NegotiationCfg:rows({id:1500001,group:1500001,name:'零花钱',name1:'多一点',type:0,difficulty:10,before:0,condition:[],condition2:0,effect1:[[1,1,0,5]],talks:[901001002,901001001,901001002],talks2:[]}),GiftEvtCfg:rows({id:1500001,item:5001,npc:[9001,9002],talkId:[[901001001,901001002],[901001001]],type:[0,0],cond:[],redpoint:0}),
  KZoneProfileCfg:rows({id:9001,name:'',signature:''}),KZoneMessageBoardCfg:rows({id:900101,roles:[9002,9001],content:'踩踩',isPrivate:0,round:30,reply:0,cond:[]},{id:1000000,roles:[9002,9001],content:'又来',isPrivate:0,round:31,reply:0,cond:[]}),
 };
 (async()=>{let server,browser;try{
@@ -27,6 +28,10 @@ const tables={
  // A talk that is taken off leaves nothing behind: the game gives no reward for a talk numbered 0. Two of them are for him and for her.
  await go('goals',null,1600001);const off=async i=>{await page.click(`[data-do=unpick][data-at="IntentCfg|1600001|finishTalk.${i}"]`);await page.waitForTimeout(250*PACE);},said=()=>page.evaluate(()=>[DeskHost.page.s.get('IntentCfg','1600001').finishTalk,[...DeskHost.page.root.querySelectorAll('.b-bd *')].filter(n=>!n.children.length&&/^完成对话/.test(n.textContent)).map(n=>n.textContent)]);
  assert.deepEqual(await said(),[[901001001,901001002],['完成对话（男主角）','完成对话（女主角）']]);await off(1);assert.deepEqual(await said(),[[901001001],['完成对话']]);await off(0);assert.deepEqual(await said(),[[],['完成对话']]);
+ // Elsewhere each place has a meaning of its own, and stays: opening, success and failure of a negotiation, him and her for a gift.
+ const cut=async(t,id,path)=>{await page.click(`[data-do=unpick][data-at="${t}|${id}|${path}"]`);await page.waitForTimeout(250*PACE);return (await at(t,id))[path.split('.')[0]];};
+ await go('negotiation','mom',1500001);assert.deepEqual(await cut('NegotiationCfg',1500001,'talks.0'),[0,901001001,901001002]);assert.deepEqual(await cut('NegotiationCfg',1500001,'talks.1'),[0,0,901001002]);assert.deepEqual(await cut('NegotiationCfg',1500001,'talks.2'),[]);
+ await go('external-dialogues','gift',1500001);assert.deepEqual(await cut('GiftEvtCfg',1500001,'talkId.0.0'),[[0,901001002],[901001001]]);assert.deepEqual(await cut('GiftEvtCfg',1500001,'talkId.1.0'),[[0,901001002],[]]);
  // Rows that are only looked up.
  assert.deepEqual(await page.evaluate(async()=>{const s=Desk.docStore(STUDIO_PROJECTS()[0]);await s.need('PersonStateCfg');const S=new Desk.Store(STUDIO_PROJECTS()[0]);await S.load([],['PersonCfg']);return [S.ref('PersonCfg','9001').id,S.ref('PersonCfg','9001').introduction];}),[9001,'爱看海。']);
  // Small tables open where they are written.

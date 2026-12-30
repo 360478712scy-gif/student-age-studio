@@ -455,7 +455,9 @@ def _story(store, project_id, story, notes, api, lost=None):
     strange = sorted(set(story) - STORY_KEYS)
     if strange:  # saying "saved" while leaving something out would lose work
         raise api.ApiError('无法识别的剧情内容：' + '、'.join(strange), 400, 'bad_story')
-    with store.lock, store.catalog_scope():
+    import original_mode
+    cut = {api.TABLES[k][:-5]: {str(i) for i in v.get('remove') or ()} for k, v in (story.get('rows') or {}).items() if k in api.TABLES and isinstance(v, dict)}
+    with store.lock, store.catalog_scope(), original_mode.removing(cut):
         project = store.project(project_id, writable=True)
         current = store.revision(project)
         fresh = _known(store, project, story.get('revision'), story.get('generation'), current)

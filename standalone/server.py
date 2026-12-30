@@ -724,7 +724,7 @@ class StudioStore:
         import original_mode
         rows = read_json(safe_path(project.path, 'Cfgs/zh-cn/'+name+'.json'), {})
         if project.original_mode: validate_map(rows, name, allow_zero=True)
-        return original_mode.visible_rows(self, project, name, rows)
+        return original_mode.visible_rows(self, project, name, rows, dialogue=True)
 
     def project(self, project_id, writable=False):
         if not isinstance(project_id, str) or not project_id.startswith(('local:', 'workshop:')):
