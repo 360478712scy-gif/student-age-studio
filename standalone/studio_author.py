@@ -2353,7 +2353,6 @@ class Author(studio_agent.Studio):
         if not isinstance(fields, dict) or not fields:
             raise AgentError('set 应为 {编号: {字段: 值}}，例如 {"1640101": {"title": "天台"}}。')
         table = path.rsplit('/', 1)[-1].removesuffix('.json')
-        path = path if '/' in path or not table.endswith('Cfg') else f'Cfgs/zh-cn/{table}.json'
         if path != f'Cfgs/zh-cn/{table}.json':
             raise AgentError('set 只用于 Cfgs/zh-cn 下的配置表。其他文件请读出原文，改好后用 text 写回。')
         if table not in STORY:
@@ -2386,10 +2385,13 @@ class Author(studio_agent.Studio):
             return self._mend(project['id'])
         if not path:
             return self._call(self.store.json_files, project['id'])
+        path = str(path).replace('\\', '/')
+        table = path.removesuffix('.json')
+        path = f'Cfgs/zh-cn/{table}.json' if '/' not in path and table.endswith('Cfg') else path  # a table is known by its name alone
         if set is not None:
-            return self._set_fields(mod, str(path).replace('\\', '/'), set)
+            return self._set_fields(mod, path, set)
         if replace is not None:
-            return self._patch_text(self._writable(mod)[0]['id'] if self._load(mod, True)[0].get('readOnly') else project['id'], str(path).replace('\\', '/'), replace)
+            return self._patch_text(self._writable(mod)[0]['id'] if self._load(mod, True)[0].get('readOnly') else project['id'], path, replace)
         source = self._call(self.store.json_source, {'projectId': project['id'], 'path': path})
         if text is None:
             whole = source['text']

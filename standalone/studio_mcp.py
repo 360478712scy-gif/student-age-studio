@@ -610,7 +610,7 @@ class LiveHandler(Handler):
             if name == 'create_events' and isinstance(done, dict) and done.get('events'):  # a reminder where it is needed, instead of a rule in every message
                 self.session.wrote += [made['id'] for made, e in zip(done['events'], a['events']) if e.get('state') != '草稿']
                 done = {**done, 'next': done.get('next') or NEXT}
-            if name == 'edit_line' and 'text' in a:
+            if name == 'edit_line' and 'text' in a and shown.get(str(a.get('talk_id'))) == a.get('seen'):  # no record of what was written: the words that were given
                 shown[str(a.get('talk_id'))] = str(a['text'])
             return done
         with nullcontext() if free else self.assistant.server.location_lock:

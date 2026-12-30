@@ -1319,7 +1319,7 @@ def edit(author, mod, talk_id, expect=None, **given):
     row, names, pid = draft.row('talks', tid), author.names(draft.id, doc), draft.id
     text, seen_text = str(row.get('content') or ''), given.pop('seen', None)
     if 'text' in given and seen_text is not None and seen_text != text and not (expect and str(expect).strip() == text.strip()):
-        raise AgentError(f'对话 {tid} 在读取之后已由作者改为“{text[:200]}”，没有写入。请以现在的文字为准，确有必要时再修改。', code='changed')
+        raise AgentError(f'对话 {tid} 在读取之后已由作者改为“{text[:200]}”，没有写入。请以现在的文字为准，确有必要时先用 get_event 重新读取，再修改。', code='changed')
     if expect and str(expect).strip()[:20] not in text:
         raise AgentError(f'对话 {tid} 现在的文字是“{text[:60]}”，与 expect 不符。编号可能已变化，请重新读取事件。', code='changed')
     for old, new in (('display_name', 'displayName'), ('highlight', 'highlights')):

@@ -627,7 +627,7 @@ def record(helper, session, turn):
     if not turn or not path.is_file():
         return {}
     saved = json.loads(gzip.decompress(path.read_bytes()))
-    return changes.known(helper.server.store.project(saved['project']), saved, helper.api)
+    return changes.known(helper.place(session, saved), saved, helper.api)
 
 
 def its_outline(author, pid, item):
@@ -1391,7 +1391,7 @@ def turned(helper, session, change, saved):
     r = next((r for r in item['rows'] if change['turn'] in (r.get('turn'), *r.get('ahead', [])[-1:])), None)
     if not r:
         raise api.ApiError('该章的内容已经变化，未作修改。', 409, 'refused')
-    back, name, event, pid = bool(change.get('undone')), f'“{r["title"]}”', change['event'], saved['project']
+    back, name, event, pid = bool(change.get('undone')), f'“{r["title"]}”', change['event'], helper.place(session, saved).id
     with helper.server.location_lock, store.lock, store.catalog_scope():
         author, project = Hand.around(store), store.project(pid, writable=True)
         doc = author._load(pid)[1]

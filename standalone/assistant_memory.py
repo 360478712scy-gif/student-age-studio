@@ -92,6 +92,22 @@ class Memory:
         data = self._read()
         return {'on': data['on'], 'rows': [{k: r[k] for k in SHOWN} for r in data['rows']], 'over': _fit(data, project)[1]}
 
+    def follow(self, project):
+        """模组文件夹改名后编号随之改变，只用于该模组的条目改记新的编号。原编号仍可用的是另一个同名模组。"""
+        def gone(scope):
+            try:
+                self.helper.server.store.project(scope)
+            except self.helper.api.ApiError:
+                return True
+            return False
+        with self.lock:
+            data = self._read()
+            mine = [r for r in data['rows'] if r['scope'] not in ('all', project.id) and r['projectName'] == project.name and gone(r['scope'])]
+            for r in mine:
+                r['scope'] = project.id
+            if mine:
+                self._write(data)
+
     # ── 增改 ──
     def _fail(self, text, status=400, code='invalid_request'):
         return self.helper.api.ApiError(text, status, code)

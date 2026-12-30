@@ -21,6 +21,8 @@ LINKS = {'TalkCfg': {'nextTalk', 'nextTalk2', 'option', 'roles', 'highlights', '
 HOLDS = {'TalkCfg': ('option',), 'EvtCfg': ('talkId', 'options')}  # unless what they led to is then reached by nobody
 PICKED = {'TalkCfg': ('bg', 'audio')}  # numbers that stand for a picture or a sound: 0 takes it away
 OWN = {'id', 'nextTalk', 'nextTalk2', 'option', 'options', 'talkId', 'talkId2', 'next', 'comments', 'parent'}  # not compared when a row only got another number
+STAGED = {'TalkCfg': {'roles', 'highlights', 'bg', 'audio'}}  # nor what is written anew for a line that stands somewhere else now: who comes in, the picture, the music
+WAYS = ('TalkCfg', 'OptionCfg', 'EvtCfg')  # an event leads to its first line, a line to its options, and so on
 NO_DEMAND = [[999, 1000]]  # how the game writes "no condition"
 # What the author wrote into the editor's own files. The rest of them is bookkeeping.
 SETTINGS = {'color', 'state', 'collapsed'}
@@ -155,8 +157,8 @@ def _numbers(value):
     return {str(v) for v in value if isinstance(v, int) and not isinstance(v, bool)} if isinstance(value, list) else set()
 
 
-def _alike(row):
-    return json.dumps({k: v for k, v in row.items() if k not in OWN and filled(v)}, sort_keys=True, ensure_ascii=False)
+def _alike(row, table=''):
+    return json.dumps({k: v for k, v in row.items() if k not in OWN and k not in STAGED.get(table, ()) and filled(v)}, sort_keys=True, ensure_ascii=False)
 
 
 def shifted(changed):
@@ -221,14 +223,16 @@ class Step:
         from studio_records import FOLLOWING
         out, gone = [], self.gone | {(name, key) for name, changed in found.items() for key, change in changed.items() if change[1] is None}
         deleted = {key for name, key in gone if name.startswith('Cfgs/')}
+        leads = lambda changed: {n for change in changed.values() if isinstance(change[1], dict) for f in ('option', 'options', 'talkId', 'talkId2', 'nextTalk', 'nextTalk2') for n in _numbers(change[1].get(f))}
+        story = set().union(*(leads(changed) for name, changed in found.items() if name.rsplit('/', 1)[-1][:-5] in WAYS))  # a new first line leads to the one the event began with
         for name, changed in found.items():
             short = name.rsplit('/', 1)[-1]
             if name.startswith(SIDE):
                 out += self._side(name, short, changed, deleted)
                 continue
             table = short[:-5]
-            moved = Counter(_alike(change[1]) for change in changed.values() if change[0] is None and isinstance(change[1], dict))
-            held = {n for change in changed.values() if isinstance(change[1], dict) for f in ('option', 'options', 'talkId', 'talkId2', 'nextTalk', 'nextTalk2') for n in _numbers(change[1].get(f))}
+            moved = Counter(_alike(change[1], table) for change in changed.values() if change[0] is None and isinstance(change[1], dict))
+            held = story if table in WAYS else leads(changed)
             both = [c for c in changed.values() if isinstance(c[0], dict) and isinstance(c[1], dict)]
             fewer = {f for f in PICKED.get(table, ()) if sum(bool(c[1].get(f)) for c in changed.values() if isinstance(c[1], dict)) < sum(bool(c[0].get(f)) for c in both)}  # not when it only moves to another line
             elsewhere, buried = shifted(changed) if table in FOLLOWING and TEXT not in changed else ((), ())
@@ -243,7 +247,7 @@ class Step:
                         out.append({'mark': (name, key, ''), 'file': name, 'key': '', 'row': None, 'field': ''})
                 elif new is None:
                     if isinstance(old, dict):
-                        said = _alike(old)
+                        said = _alike(old, table)
                         if moved[said] > 0:
                             moved[said] -= 1
                             continue

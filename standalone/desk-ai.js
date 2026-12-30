@@ -196,9 +196,9 @@ function models(at) {
   D.pop(at, html(), { cls: 'ai-pop', side: 'top', width: 340, setup(node, close) {
     const box = node.getBoundingClientRect(); Object.assign(node.style, { display: 'flex', flexDirection: 'column', top: 'auto', bottom: innerHeight - box.bottom + 'px', maxHeight: box.bottom - 8 + 'px' });   // 下沿不动，内容增加时向上长
     const again = () => { if (node.isConnected) morph(node, html()); else removeEventListener('desk-ai-fuel', again); }; addEventListener('desk-ai-fuel', again); for (const l of S.links) if (l.status === 'ready') fuel(l.id); node.querySelector('.on')?.scrollIntoView({ block: 'center' });
-    node.onclick = async e => { const b = e.target.closest('button'); if (!b || b.disabled) return; const s = b.dataset; try {
+    node.onclick = async e => { const b = e.target.closest('button'); if (!b || b.disabled) return; const s = b.dataset, was = [{ ...pick }, mode]; try {
       if (s.m) { pick = { mine: true, link: s.m, model: s.v, effort: pick.link === s.m && modelOf(linkOf(s.m), s.v)?.efforts?.includes(pick.effort) ? pick.effort : null }; again(); await change({ link: s.m, model: s.v, effort: pick.effort }); } else if (s.e) { pick.effort = s.e; pick.mine = true; again(); await change({ effort: s.e }); } else if (s.o) { mode = s.o; again(); if (S.sid) await change({ mode }); else take(await api('/settings', { mode, project: pid() })); foot(); } else if (s.in) { close(); login(s.in); } else if (s.x === 'again') { close(); look(true); } else if (s.x === 'settings') { close(); settings(); }
-    } catch (x) { fail(x); } };
+    } catch (x) { if (s.m || s.e || s.o) { [pick, mode] = was; again(); foot(); } fail(x); } };
   } });
 }
 const change = async v => { if (S.sid) { const r = await api('/session', { action: 'change', id: S.sid, project: pid(), ...v }); take(r); } foot(); };

@@ -302,7 +302,8 @@ class Studio:
         wanted = ((story or {}).get('rows') or {}).get('talks', {}).get('set') or {}
         if wanted:
             there = self.store.editing_rows(self.store.project(draft.id), 'TalkCfg')
-            lost = [k for k in wanted if k not in there]
+            cut = {int(e) for e in ((story['rows'].get('events') or {}).get('remove') or ())}  # what this very call has changed in an event it also deletes is gone with it
+            lost = [k for k in wanted if k not in there and int(k) // 1000 not in cut]
             if lost:
                 raise AgentError(f'写入未完成：{len(lost)} 句对话没有保存到模组。', code='not_saved')
         written = {(name, str(k)) for name, key in (('TalkCfg', 'talks'), ('OptionCfg', 'options'), ('EvtCfg', 'events')) for k in (((story or {}).get('rows') or {}).get(key) or {}).get('set') or ()} | {(t, str(k)) for t, v in tables.items() for k in v.get('set') or ()}

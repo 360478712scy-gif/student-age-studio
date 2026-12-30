@@ -130,6 +130,7 @@ class Session:
         self.shown = {}  # line -> the words the assistant has read, to notice what the author changed since
         self.wrote = []  # events the answer that is running has written, for a look at what they lack before it ends
         self.run = None  # the chapters that are being written by an outline (assistant_writer): what the tools do for it belongs into its card
+        self.stale = False  # another effort was chosen while an answer was running: the tool is started again before the next one
         self.directed = {}  # the last event somebody has gone over by its pictures in this conversation (assistant_tools.direct_event), and what came of it
 
     @property
@@ -371,7 +372,7 @@ class Assistant:
             if turn not in known:
                 try:
                     saved = json.loads(gzip.decompress(path.read_bytes()))
-                    files = changes.known(self.server.store.project(saved['project']), saved, self.api)
+                    files = changes.known(self.place(s, saved), saved, self.api)
                     self._record(s, turn, files)
                     s.data['items'] += [{**self._summary(s, turn, files), **({'of': runs[turn]} if turn in runs else {})}] if files else []
                 except (OSError, ValueError, EOFError, KeyError, self.api.ApiError):  # damaged, or the mod is not there at the moment
@@ -399,6 +400,16 @@ class Assistant:
                 if project.name == s.data.get('projectName'):
                     s.data['project'] = project.id
                     s.save()
+                    self.memory.follow(project)
+
+    def place(self, s, saved, **how):
+        """The mod the record of an answer belongs to. Where its folder has got another name, the conversation has followed it already."""
+        try:
+            return self.server.store.project(saved['project'], **how)
+        except self.api.ApiError:
+            if s.data['project'] in (None, saved['project']):
+                raise
+            return self.server.store.project(s.data['project'], **how)
 
     def manage(self, given):
         action = given.get('action')
@@ -436,7 +447,10 @@ class Assistant:
                 s.data['handover'], s.data['sent'], s.data['history'] = True, {}, []
                 self._forget(s)
             if before != (s.data['link'], s.data['model'], s.data['effort']):
-                self._close(s)
+                if s.running:
+                    s.stale = True  # closing it now would end the answer in the middle
+                else:
+                    self._close(s)
             s.save()
         elif action in ('write', 'write-on', 'write-again'):
             return self.write(given)
@@ -845,8 +859,10 @@ class Assistant:
                 try:
                     if s.stopping:
                         break
+                    if s.stale:
+                        self._close(s)
                     if not s.driver:
-                        s.driver = self._driver(s)
+                        s.driver, s.stale = self._driver(s), False
                     s.driver.connect()
                     if s.driver.fresh and any(i['k'] in ('user', 'text') and i is not item for i in s.data['items']):
                         s.data['handover'], s.data['sent'] = True, {}  # the tool begins with nothing: it gets what was said so far
@@ -1046,6 +1062,7 @@ class Assistant:
                 lost, found = loss.lost, loss.found
             finally:
                 if step.files:
+                    self._heard(s, step.files)
                     self._wrote(s, spec['name'], step.files)
             told = self._loss_words(s, lost or [{'file': name, 'key': key, 'row': change[0] or change[1], 'field': ''} for name, rows in found.items() if name.startswith('Cfgs/') for key, change in rows.items()])
             title = f'助手请求{label}' if self._deletes(spec) else f'“{label}”会移除以下内容'
@@ -1079,7 +1096,7 @@ class Assistant:
             else:
                 schema = self._schema(stem)
                 label = schema['label'] + ('' if '/zh-cn/' in file or not file.startswith('Cfgs/') else f"（{file.split('/')[1]}）")
-                name = self._name(s, stem, key, row) or key
+                name = self._name(s, stem, key, row) or self._unsaid(s, stem, row) or key
                 was, now = one.get('was', 0), one.get('now', 0)
                 out.append(f"{label}“{name}”的{schema['fields'].get(field, '部分内容')}" + (f'（{was} 项减为 {now} 项）' if now else '') if field else f'{label}：{name}')
         return out
@@ -1103,6 +1120,30 @@ class Assistant:
         self.keep(s)
 
     SHOWN = {'OptionCfg': 1, 'TalkCfg': 1}
+
+    @staticmethod
+    def _heard(s, files):
+        """What the assistant has written itself are no words of the author. A line that only got another number is known as well as it was before."""
+        rows = next((rows for name, rows in files.items() if name.endswith('zh-cn/TalkCfg.json')), {})
+        said, known = lambda row: str(row.get('content') or '') if isinstance(row, dict) else '', dict(s.shown)
+        for key, (old, new, *_) in rows.items():
+            words = said(new)
+            if words != said(old):
+                came = next((k for k, (was, *_) in rows.items() if k != key and words and said(was) == words), None)
+                s.shown.pop(key, None)
+                if new is not None and (came is None or came in known):
+                    s.shown[key] = known[came] if came else words
+
+    def _unsaid(self, s, table, row):
+        """A line without words is known by what it asks for."""
+        if table != 'TalkCfg' or not isinstance(row, dict):
+            return ''
+        try:
+            import studio_author
+            asked = '；'.join(filter(None, (x['say'] for x in studio_author.Author.around(self.server.store).explain(s.data['project'], 'condition', row['check'])['items']))) if row.get('check') else ''
+        except Exception:
+            asked = ''
+        return f'出现条件：{asked}' if asked else '无文字的对话'
 
     def _name(self, s, table, ident, row):
         """What the author calls it. Switches keep their names beside the game's tables."""
@@ -1223,12 +1264,12 @@ class Assistant:
             import assistant_writer
             files = assistant_writer.turned(self, s, item, saved)
             self.keep(s)
-            self.publish({'t': 'data', 's': s.id, 'project': saved['project'], 'tables': [Path(n).stem for n in files], 'files': files})
+            self.publish({'t': 'data', 's': s.id, 'project': self.place(s, saved).id, 'tables': [Path(n).stem for n in files], 'files': files})
             return {'ok': True, 'kept': 0}
         back = bool(item and item.get('undone'))  # taking back an undo puts the answer's version in again
         store = self.server.store
         with self.server.location_lock, store.lock, store.catalog_scope():
-            project = store.project(saved['project'], writable=True)
+            project = self.place(s, saved, writable=True)
             files, kept = changes.put(store, project, saved['files'] if back else changes.known(project, saved, api), api, back, bool(given.get('force')))
         if item:
             item['undone'], item['kept'] = not back, kept
@@ -1236,7 +1277,7 @@ class Assistant:
         runs = [x for x in (s.data.get('told') or '').split('\n\n') if x.startswith('编辑器按大纲')]  # what chapters were written has not been told yet
         s.data['told'] = '\n\n'.join([*runs, ('用户恢复了之前撤回的修改。' if back else '用户撤回了之前一次回复的修改，模组内容已恢复到那之前。') + (f'其中 {kept} 项在那之后又被编辑过，保持现状。' if kept else '') + '再次修改前请重新读取。'])
         s.save()
-        self.publish({'t': 'data', 's': s.id, 'project': saved['project'], 'tables': [Path(n).stem for n in files], 'files': files})
+        self.publish({'t': 'data', 's': s.id, 'project': project.id, 'tables': [Path(n).stem for n in files], 'files': files})
         return {'ok': True, 'kept': kept}
 
     def file(self, ident, path):
