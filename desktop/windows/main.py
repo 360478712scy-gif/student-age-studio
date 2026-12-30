@@ -165,8 +165,10 @@ def main():
         if not name.isidentifier() or not (WEB/(name+'.py')).is_file(): raise ValueError('后台组件缺失，请重新安装完整客户端。')
         sys.argv=[str(WEB/(name+'.py')),*sys.argv[i+2:]]
         runpy.run_path(sys.argv[0],run_name='__main__'); return
-    from child_processes import own_children
+    import webbrowser
+    from child_processes import Outside, own_children, responds
     child_job = own_children()
+    webbrowser.register('outside', None, Outside(), preferred=True)
     import server
     if '--server-only' in sys.argv:
         sys.argv.remove('--server-only'); server.main(); return
@@ -232,6 +234,11 @@ def main():
         close_state['checking']=True
         request_id=uuid.uuid4().hex; close_state['request']=request_id
         def decide():
+            if not responds(window):
+                close_state['checking']=False
+                if window.create_confirmation_dialog('退出拾光工坊','界面没有响应。退出后，未保存的修改将在下次打开时从草稿恢复。'):
+                    close_state['approved']=True; window.destroy()
+                return
             try:
                 script="""(async()=>{let allowed=false,error='';try{allowed=window.STUDIO_REQUEST_CLOSE?await window.STUDIO_REQUEST_CLOSE():!(window.STUDIO_HAS_UNSAVED_CHANGES&&window.STUDIO_HAS_UNSAVED_CHANGES());}catch(e){error=String(e.message||e);}await window.pywebview.api.close_result(%s,allowed===true,error);})();true;""" % json.dumps(request_id)
                 window.evaluate_js(script)

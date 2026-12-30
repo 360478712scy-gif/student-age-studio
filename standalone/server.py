@@ -4157,7 +4157,7 @@ class StudioServer(ThreadingHTTPServer):
                         if '+' not in shortcut or not re.fullmatch(r'(?:Mod\+)?(?:Alt\+)?(?:Shift\+)?(?:Arrow(?:Up|Down|Left|Right)|Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Home|End|PageUp|PageDown|Equal|Minus)', shortcut):
                             raise ApiError('请使用带修饰键的组合快捷键。')
                         parts = shortcut.split('+'); key = parts[-1]
-                        if ('Mod' in parts and key in reserved_mod) or key in ('F5', 'F11') or ('Alt' in parts and key in ('ArrowLeft', 'ArrowRight', 'F4')):
+                        if ('Mod' in parts and key in reserved_mod) or key in ('F5', 'F11') or ('Alt' in parts and (key in ('ArrowLeft', 'ArrowRight', 'F4') or 'Mod' not in parts and key.startswith('Digit'))):
                             raise ApiError('此组合已用于编辑器、系统或浏览器操作，请换一个。')
                     if value['previous'] and value['previous'] == value['next']:
                         raise ApiError('上一句和下一句不能使用相同的快捷键。')

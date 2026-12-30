@@ -27,7 +27,7 @@ function base(){const project=window.STUDIO_CURRENT_PROJECT?.(),original=!!windo
 function capture(){const result=base();return result?{...result,scroll:result.view==='story'?scrolls():null}:null;}
 function key(v){if(!v)return '';const s=v.state||{};return JSON.stringify([v.project,v.original,v.view,v.view==='workshop'?[s.mode,s.selected,s.special?.ui?.tab,s.special?.selected,s.special?.target,s.special?.source,s.special?.tab]:[s.event,s.selected,s.activeFolder,s.dialogue?.folder]]);}
 function updateCurrent(){const value=capture();if(cursor>=0&&key(entries[cursor])===key(value))entries[cursor]=value;}
-function record(){scheduled=null;if(busy())return;const value=capture();if(!value)return;if(key(entries[cursor])===key(value))entries[cursor]=value;else{entries.splice(cursor+1);entries.push(value);if(entries.length>100)entries.shift();cursor=entries.length-1;}render();}
+function record(){scheduled=null;if(busy())return;const value=capture();if(!value)return render();if(key(entries[cursor])===key(value))entries[cursor]=value;else{entries.splice(cursor+1);entries.push(value);if(entries.length>100)entries.shift();cursor=entries.length-1;}render();}
 function changed(){if(scheduled)return;scheduled=setTimeout(record,90);}
 function error(e){notice.hidden=true;window.STUDIO_REPORT_ERROR?.(e);}
 // 一闪而过的忙碌不显示：换页、保存通常只有几十毫秒，按钮和提示跟着变一下再变回来就是闪动。持续久了才显示
@@ -60,7 +60,7 @@ async function backupAll(){
 // All automatic transitions share one policy; explicit Save never goes through it.
 async function setAutoSave(value){
  if(preferencePromise)return preferencePromise;
- preferencePromise=(async()=>{const response=await fetch('/api/display-settings',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:JSON.stringify({autoSave:!!value})});const result=await window.STUDIO_ANSWER(response);if(!response.ok||result.error)throw Error(result.error||'自动保存设置未能写入');autoSave=result.autoSave===true;window.STUDIO_AUTO_SAVE=autoSave;})();render();
+ preferencePromise=(async()=>{const response=await fetch('/api/display-settings',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Token':window.STUDIO_TOKEN},body:JSON.stringify({autoSave:!!value})});const result=await window.STUDIO_ANSWER(response);if(!response.ok||result.error)throw Error(result.error||'自动保存设置未能写入');autoSave=result.autoSave===true;window.STUDIO_AUTO_SAVE=autoSave;saveOnExit=result.saveOnExit===true;window.STUDIO_SAVE_ON_EXIT=saveOnExit;})();render();
  try{await preferencePromise;}finally{preferencePromise=null;render();}
 }
 async function setSaveOnExit(value){

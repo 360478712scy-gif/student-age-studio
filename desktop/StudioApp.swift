@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         let appMenu = NSMenu(); appMenu.addItem(withTitle: "退出拾光工坊", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); appItem.submenu = appMenu
         let editItem = NSMenuItem(); menu.addItem(editItem); let edit = NSMenu(title: "编辑"); editItem.submenu = edit
         edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
         edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
@@ -270,7 +271,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     }
     func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         guard let url=navigationAction.request.url else{decisionHandler(.cancel);return}
-        if url.scheme == "about" || allowedOrigin == nil || "\(url.scheme ?? "")://\(url.host ?? ""):\(url.port ?? 0)" == allowedOrigin {decisionHandler(.allow)}else{decisionHandler(.cancel)}
+        if url.scheme == "about" || allowedOrigin == nil || "\(url.scheme ?? "")://\(url.host ?? ""):\(url.port ?? 0)" == allowedOrigin {decisionHandler(.allow);return}
+        if navigationAction.navigationType == .linkActivated, url.scheme == "https" || url.scheme == "http" {NSWorkspace.shared.open(url)}   // 点击的外部链接交给系统浏览器，窗口仍留在编辑器
+        decisionHandler(.cancel)
     }
     func webView(_ webView:WKWebView,runOpenPanelWith parameters:WKOpenPanelParameters,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping([URL]?)->Void){let panel=NSOpenPanel();panel.canChooseFiles=true;panel.canChooseDirectories=false;panel.allowsMultipleSelection=parameters.allowsMultipleSelection;panel.beginSheetModal(for:window){result in completionHandler(result == .OK ? panel.urls:nil)}}
 }

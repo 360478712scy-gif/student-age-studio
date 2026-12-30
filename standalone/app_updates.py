@@ -233,9 +233,29 @@ class AppUpdates:
         threading.Thread(target=self._download,args=(asset,version),daemon=True).start()
         return self.status()
 
+    @staticmethod
+    def _whole(folder,version):
+        """Whether an update unpacked earlier is still there with every file it came with."""
+        try:
+            manifest=json.loads((folder/'update.json').read_text('utf-8'))
+            return version_key(manifest['version'])==version_key(version) and all(hashlib.sha256((folder/name).read_bytes()).hexdigest()==digest for name,digest in manifest['files'].items())
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):return False
+
+    def _sweep(self):
+        """What a download left that was cut off with the program. A recent one may belong to another window."""
+        for left in self.root.glob('staging-*'):
+            try:
+                if time.time()-left.stat().st_mtime>24*60*60:shutil.rmtree(left,ignore_errors=True)
+            except OSError:continue
+
     def _download(self,asset,version):
         temporary=self.root/('staging-'+uuid.uuid4().hex)
         try:
+            self._sweep()
+            identifier=version.removeprefix('v')+'-'+asset['digest'].removeprefix('sha256:')[:12]
+            if self._whole(version_dir(self.root,identifier),version):  # downloaded before the program was closed: nothing to fetch again
+                with self.lock:self.staged=identifier;self.state.update(status='ready',progress=100,message='更新已准备好。保存并重启后生效。')
+                return
             temporary.mkdir(parents=True);archive=temporary/'payload.zip'
             def receive(source):
                 digest=hashlib.sha256();count=0
@@ -249,8 +269,7 @@ class AppUpdates:
                         with self.lock:self.state['progress']=int(count*85/asset['size'])
                 if count!=asset['size']:raise http.client.IncompleteRead(b'',asset['size']-count)
                 if 'sha256:'+digest.hexdigest()!=asset['digest']:raise ValueError('更新包校验失败，请重新下载。')
-                return digest
-            digest=self.transfer(asset['browser_download_url'],receive)
+            self.transfer(asset['browser_download_url'],receive)
             overlay=temporary/'version';overlay.mkdir()
             manifest=unpack_archive(archive,overlay,version)
             # Preserve installed private artwork/optional SDKs without putting them in the update feed.
@@ -260,8 +279,8 @@ class AppUpdates:
                 if dest.exists():continue
                 if source.is_dir():shutil.copytree(source,dest,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
                 elif source.name in ('update_bootstrap.py','update-channel.json') or source.suffix not in CODE_EXTENSIONS:shutil.copy2(source,dest)
-            identifier=version.removeprefix('v')+'-'+digest.hexdigest()[:12]
             destination=version_dir(self.root,identifier);destination.parent.mkdir(parents=True,exist_ok=True)
+            if destination.exists() and not self._whole(destination,version) and identifier not in (self.running_id,read_state(self.root).get('active'),read_state(self.root).get('previous')):shutil.rmtree(destination)
             if destination.exists():
                 if json.loads((destination/'update.json').read_text('utf-8'))!=manifest:raise ValueError('同名更新目录不一致，请联系维护者。')
             else:os.replace(overlay,destination)

@@ -22,7 +22,7 @@ function first_(s, issue) {
 window.STUDIO_CACHE_DETAILS = at => { const s = last; if (!s) return; const issue = s.status === 'error' || !!s.warnings?.length; D.pop(at, `<div class="work-pop"><h3>${esc(s.phase || '正在准备素材')}</h3><p>${issue ? esc((s.warnings || []).map(x => window.STUDIO_WORDS(x, '部分素材未能读取。')).join('；')) : '可继续编辑，图片将在读取完成后显示。'}</p>${s.abandoned?.length ? `<p>${s.abandoned.length} 项素材多次读取失败，已跳过。</p>` : ''}${issue ? '<button type="button" class="primary" data-retry>重新准备</button>' : ''}</div>`, { width: 320, side: 'top', setup(n, close) { n.onclick = e => { if (e.target.closest('[data-retry]')) { close(); prepare(); } }; } }); };
 function prepare() {
   if (running) return running; let go; running = new Promise(r => { go = r; }); const mine = running;
-  (async () => { let gap = 60; try { let s = await api('startup-preparation', {}); while (true) { progress(s); corner(s); if (s.editorReady || s.status !== 'running') go(s); if (s.status !== 'running') break; await pause(gap); gap = Math.min(700, gap * 2); s = await api('startup-preparation'); } } catch (e) { const s = { status: 'error', editorReady: true, phase: '素材准备已中断', percent: state?.percent || 0, warnings: [window.STUDIO_TELL(e)], showProgress: state?.showProgress === true }; progress(s); corner(s); go(s); } finally { running = null; } })();
+  (async () => { let gap = 60; try { let s = await api('startup-preparation', {}); while (true) { progress(s); corner(s); if (s.editorReady || s.status !== 'running') go(s); if (s.status !== 'running') break; await pause(gap); gap = Math.min(700, gap * 2); s = await api('startup-preparation'); } } catch (e) { const s = { status: 'error', editorReady: true, phase: '素材准备已中断', percent: state?.percent || 0, warnings: [window.STUDIO_TELL(e)], showProgress: state?.showProgress === true }; progress(s); corner(s); go(s); } finally { running = null; dispatchEvent(new Event('studio-originals-read')); } })();
   return mine;
 }
 
@@ -35,7 +35,7 @@ function form() {
   D.morph(root, `<div class="su"><header>${mark}</div></header><section class="su-w"><h2>初始设置</h2>${line('game', '游戏文件夹', game, !!game, scan ? '正在查找已安装的游戏' : '未找到已安装的游戏', scan)}${!game && !scan && L.managed !== false ? '<div class="su-more"><button type="button" data-scan>重新查找</button><button type="button" class="quiet" data-deep>全盘查找</button></div>' : ''}${line('mods', '模组文件夹', mods, !!mods, '首次新建模组时自动创建')}${line('cache', '缓存位置', C.path || C.suggestedPath || '', !C.error, '用于保存素材缓存')}<div class="su-r"><i>${ico('sun')}</i><div><strong>主题</strong></div><span class="seg">${[['auto', '跟随系统'], ['day', '日间'], ['night', '夜间']].map(([v, l]) => `<button type="button" data-theme-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</span></div><footer><p role="status">${esc(note || (!game && !scan && own ? '未选择游戏时，原版人物与素材暂不可用。' : '以上设置可在“工坊设置”中更改。'))}</p><button type="button" class="primary" data-start ${(game || own && !scan) && !working ? '' : 'disabled'}>${working ? '<i class="spinner"></i>正在准备' : '开始使用'}</button></footer></section></div>`);
 }
 const redraw = () => { if (first && !root.hidden) form(); };
-async function watch() { while (L.status === 'running') { redraw(); await pause(900); L = await api('game-locations'); if (!L.active && L.installations?.length && L.status !== 'running') { L = await choose('game', L.installations[0].game); } } redraw(); }
+async function watch() { while (L.status === 'running') { redraw(); await pause(900); L = await api('game-locations'); } if (!L.active && L.installations?.length) L = await choose('game', L.installations[0].game); redraw(); }
 async function choose(key, path) { if (key === 'game') { await api('game-select', { game: path }); return api('game-locations'); } if (key === 'mods') { const s = await api('mods-select', { mods: path }); if (s.selectedProjectId) localStorage.setItem('studentAgeStudio.project', s.selectedProjectId); return api('game-locations'); } C = await api('cache-settings', { path }); return L; }
 async function act(fn) { if (working) return; working = true; note = ''; redraw(); try { await fn(); } catch (e) { note = window.STUDIO_TELL(e); } finally { working = false; redraw(); } }
 root.addEventListener('click', e => {
@@ -49,10 +49,14 @@ root.addEventListener('click', e => {
 async function settle() { if (C.required) { C = await api('cache-settings', { path: C.path || C.suggestedPath }); if (C.required) throw Error(C.error || '缓存位置不可用，请选择其他文件夹。'); } if (!L.active) trouble = { kind: 'missing' }; else if (L.needsPreparation) { progress({ phase: '正在读取游戏配置' }); try { await api('game-prepare', {}); L = await api('game-locations'); } catch (e) { trouble = { kind: 'unread', message: window.STUDIO_TELL(e) }; } } }
 
 /* ── 进入编辑器 ── */
+window.STUDIO_VACANT = () => { if (entered) vacant(); };
 let entered = false;
 async function enter() {
-  if (entered) return; let bad = null; try { await window.STUDIO_INITIALIZE(); } catch (e) { bad = e; } entered = true; if (window.STUDIO_CURRENT_PROJECT?.()) return window.STUDIO_OPEN_WORKSHOP();
-  const n = document.createElement('section'); n.id = 'studio-empty-home'; n.innerHTML = `<div class="empty">${ico(bad ? 'warn' : 'plus')}<h3>${bad ? '模组读取失败' : '暂无模组'}</h3><p>${esc(bad ? window.STUDIO_TELL(bad) : '新建模组后即可开始编辑。已有模组时，可在“工坊设置”中选择模组文件夹。')}</p><div class="row">${bad ? '<button type="button" class="primary" data-again>重新读取</button>' : `<button type="button" class="primary" data-new>${ico('plus')}新建模组</button>`}<button type="button" data-game-location>工坊设置</button></div></div>`;
+  if (entered) return; let bad = null; try { await window.STUDIO_INITIALIZE(); } catch (e) { bad = e; } entered = true; if (window.STUDIO_CURRENT_PROJECT?.()) return window.STUDIO_OPEN_WORKSHOP(); vacant(bad);
+}
+/* 没有模组时的画面。编辑中删除了最后一个模组时也显示 */
+function vacant(bad = null) {
+  if (document.querySelector('#studio-empty-home')) return; const n = document.createElement('section'); n.id = 'studio-empty-home'; n.innerHTML = `<div class="empty">${ico(bad ? 'warn' : 'plus')}<h3>${bad ? '模组读取失败' : '暂无模组'}</h3><p>${esc(bad ? window.STUDIO_TELL(bad) : '新建模组后即可开始编辑。已有模组时，可在“工坊设置”中选择模组文件夹。')}</p><div class="row">${bad ? '<button type="button" class="primary" data-again>重新读取</button>' : `<button type="button" class="primary" data-new>${ico('plus')}新建模组</button>`}<button type="button" data-game-location>工坊设置</button></div></div>`;
   n.onclick = e => { if (e.target.closest('[data-new]')) window.STUDIO_NEW_PROJECT(false); if (e.target.closest('[data-again]')) location.reload(); }; document.body.append(n); window.addEventListener('studio-project-ready', () => n.remove(), { once: true });
 }
 /* 先起飞，再打开模组；界面在幕后完整画过一遍以后才开门 */

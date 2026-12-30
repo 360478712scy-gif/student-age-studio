@@ -923,7 +923,7 @@ async function refreshProjects(preferredId=null,lazy=false) {
   }
   renderProjects();renderChrome();
   if(!S.project&&S.projects.length){const id=availableProject(last)?last:S.projects[0].id;if(lazy){S.project=availableProject(id);S.deferredProject=true;renderProjects();renderChrome();}else await selectProjectHome(id);}
-  else if(!S.projects.length)render();
+  else if(!S.projects.length){render();if(!S.project){window.STUDIO_WORKSHOP_NAV?.vacate?.();window.STUDIO_VACANT?.();}}
 }
 function isLocalProject(project){return !!project&&String(project.id).startsWith('local:')&&!project.readOnly&&!project.readonly&&(!project.source||project.source==='local');}
 function isReadableProject(project){return isLocalProject(project)||!!project&&String(project.id).startsWith('workshop:')&&project.source==='workshop'&&project.readOnly===true;}

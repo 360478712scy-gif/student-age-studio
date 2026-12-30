@@ -1,6 +1,12 @@
 """Keep extraction and WebView children tied to the lifetime of this app."""
 import ctypes
+import os
+import subprocess
+import threading
+import webbrowser
 from ctypes import wintypes
+
+KILL_ON_CLOSE,BREAKAWAY_OK,BREAKAWAY=0x2000,0x800,0x01000000
 
 
 def own_children():
@@ -16,7 +22,7 @@ def own_children():
     k.AssignProcessToJobObject.argtypes=[wintypes.HANDLE,wintypes.HANDLE]
     k.GetCurrentProcess.restype=wintypes.HANDLE
     k.CloseHandle.argtypes=[wintypes.HANDLE]
-    handle=k.CreateJobObjectW(None,None);limits=Limits();limits.basic.flags=0x2000
+    handle=k.CreateJobObjectW(None,None);limits=Limits();limits.basic.flags=KILL_ON_CLOSE|BREAKAWAY_OK
     if not handle or not k.SetInformationJobObject(handle,9,ctypes.byref(limits),ctypes.sizeof(limits)):
         error=ctypes.get_last_error()
         if handle:k.CloseHandle(handle)
@@ -31,3 +37,25 @@ def own_children():
         raise ctypes.WinError(error)
     # No HANDLE_FLAG_INHERIT: the OS closes our only handle when the app exits.
     return handle
+
+
+class Outside(webbrowser.BaseBrowser):
+    """Opens a page in the system's browser without tying that browser to this app: one that was started from here would end with it."""
+
+    def open(self, url, new=0, autoraise=True):
+        if not url.lower().startswith(('http://','https://')):return False  # left to the way Python knows
+        runner=os.path.join(os.environ.get('SystemRoot',r'C:\Windows'),'System32','rundll32.exe')
+        try:subprocess.Popen([runner,'url.dll,FileProtocolHandler',url],creationflags=BREAKAWAY,close_fds=True)
+        except OSError:return False
+        return True
+
+
+def responds(window, seconds=15):
+    """Whether the page still answers. Its process can end while the window stays, and then nobody is there to say yes to closing."""
+    answered=threading.Event()
+    def ask():
+        try:window.evaluate_js('1')
+        except Exception:return
+        answered.set()
+    threading.Thread(target=ask,daemon=True).start()
+    return answered.wait(seconds)

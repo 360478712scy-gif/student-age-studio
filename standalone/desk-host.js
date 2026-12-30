@@ -79,6 +79,8 @@ function hide({ gentle = false } = {}) {
   if (gentle && r?.node) { r.node.classList.add('going'); hiding = setTimeout(() => { hiding = 0; host.hidden = true; r.node.classList.remove('going'); }, 225); } else host.hidden = true;
   window.STUDIO_NAV?.refresh(); dispatchEvent(new Event('studio-stage-shown'));
 }
+/* 模组列表已空：页面全部放掉，回到没有模组时的样子 */
+function vacate() { unmount(); clear(); places.clear(); clearTimeout(hiding); hiding = 0; Object.assign(W, { project: null, info: null, feature: null, revision: null, front: false }); host.hidden = true; changed(); }
 /* 人物、背景等几张表，剧情和其他页面用的是同一份：进出剧情时对齐一次 */
 const lend = () => D.save.link();
 
@@ -110,7 +112,7 @@ document.addEventListener('keydown', e => {
 }, true);
 
 window.STUDIO_WORKSHOP_NAV = {
-  open, openFeature, hide, action, togglePlugins, discard, flush, dirty, reload, isOpen: () => W.front, busy: () => W.busy || W.opening || !!W.state.busy, pluginEditing: () => !!W.info?.pluginEditing && W.project?.id === window.STUDIO_CURRENT_PROJECT?.(),
+  open, openFeature, hide, vacate, action, togglePlugins, discard, flush, dirty, reload, isOpen: () => W.front, busy: () => W.busy || W.opening || !!W.state.busy, pluginEditing: () => !!W.info?.pluginEditing && W.project?.id === window.STUDIO_CURRENT_PROJECT?.(),
   toolbar: () => ({ dirty: dirty(), readOnly: readOnly(), canUndo: !!W.state.canUndo, canRedo: !!W.state.canRedo }),
   features,
   where: () => ({ mode: W.feature || 'home', feature: W.feature }),

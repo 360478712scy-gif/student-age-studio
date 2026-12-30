@@ -226,6 +226,17 @@ class UpdatesTest(unittest.TestCase):
         self.updater.activate()
         self.assertEqual(read_state(self.updater.root)['active'],identifier)
 
+    def test_an_update_fetched_before_the_program_was_closed_is_used(self):
+        self.stage();identifier=self.updater.staged;old,new=self.updater.root/'staging-old',self.updater.root/'staging-new'
+        for folder in (old,new):folder.mkdir()
+        os.utime(old,(time.time()-3*24*60*60,)*2)
+        fetched=lambda:sum('releases/download' in url for url in self.calls);opener=self.updater.opener
+        self.updater=AppUpdates(self.base,'1.3.0-beta.1',self.updater.root,opener,True);self.stage()
+        self.assertEqual((fetched(),self.updater.staged,old.exists(),new.exists()),(1,identifier,False,True))
+        (self.updater.root/'versions'/identifier/'standalone/index.html').write_text('half',encoding='utf-8')
+        self.updater=AppUpdates(self.base,'1.3.0-beta.1',self.updater.root,opener,True);self.stage()
+        self.assertEqual((fetched(),(self.updater.root/'versions'/identifier/'standalone/index.html').read_bytes()),(2,b'<html>test</html>'))
+
     def test_license_notices_are_verified_and_preserved(self):
         destination=self.root/'unpacked'
         unpack_archive(io.BytesIO(archive(extra={'LICENSE':b'license notice','THIRD_PARTY_NOTICES.md':b'credit'})),destination,'1.3.1-beta.1')

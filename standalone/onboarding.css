@@ -1,5 +1,5 @@
 /* 启动画面。data-booting 写在最初的 HTML 里，脚本运行前不会闪出编辑界面 */
-html[data-booting] body>:not(#studio-onboarding,#desk-world,#desk-sky){visibility:hidden!important;pointer-events:none!important}
+html[data-booting] body>:not(#studio-onboarding,#desk-world,#desk-sky,dialog,.desk-pop,#toast-region){visibility:hidden!important;pointer-events:none!important}
 html[data-booting] .workspace{display:none!important}
 #studio-onboarding{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;overflow:auto;padding:28px;background:rgba(7,10,14,.52);transition:opacity .24s ease}
 [data-theme=day] #studio-onboarding{background:rgba(240,246,250,.5)}
