@@ -121,7 +121,7 @@ options：text、lines 或 goto 接到某句、effect、condition 出现条件�
 | `organize_events` | 整理剧情线。新建、调整、改名、删除剧情线，标记事件的状态与备注。events 中的事件会加入该剧情线；only=true 只保留这些事件；remove=true 删除剧情线，事件保留。 |
 | `save_records` | 保存配置。一次新建或修改多张表的记录：物品、商店、目标、行动、新闻、结局、小游戏等，字段见 describe_table。新建时键写 "new:代号"，编号自动分配，其他记录可用代号或名称引用。修改时键写编号或名称，只写要改的字段，数值可写 "+20%"；键写 "*" 一次改多条，见专题“其他内容”。 |
 | `save_person` | 设置人物。新建或修改人物，只写要改的部分，特质与小游戏写“无”取消。 |
-| `save_messages` | 编写短信。一段手机短信。messages 依次为对方的短信（文字或 {"text","effect"}）与主角的回复 {"replies":[{"text","option":按钮文字,"effect","then":[…]}]}（最多三个）。已有的一段写 root：添加内容用 add，只改条件时只写 condition；写 messages 为整段重写，未提到的按钮与效果保留。 |
+| `save_messages` | 编写短信。messages 依次为对方的短信（文字或 {"text","effect"}）与主角的回复 {"replies":[{"text","option":按钮文字,"effect","then":[…]}]}（最多三个）。首条后须由主角回复。已有的一段写 root：添加内容用 add，只改条件时只写 condition；写 messages 为整段重写，未提到的按钮与效果保留。 |
 | `save_post` | 编写企鹅动态。企鹅空间动态，写 title 则为日志。comments：[{"by","text","after":秒,"effect","replies":[…]}]，by 为主角的由玩家选择。已有动态写 post，只写要改的部分：add_comments 添加评论，另写 "to":某条评论 时为回复；comments 为全部重写。 |
 | `create_external_dialogue` | 编写事件外对话。不属于事件的对话，写完即绑定播放位置。uses：送礼 {"kind":"gift","npc","item","giftMode":0 收下\|1 退回}，闲聊 {"kind":"interact","npc","text":进度文字,"map":地点,"cond":条件}，其余种类见 list_assets(kind="dialogue_uses")。 |
 | `create_switch` | 新建条件开关。记录剧情走向的开关。写 switch 时为已有开关改名。 |

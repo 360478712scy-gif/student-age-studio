@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
         edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = menu
         window = StudioWindow(contentRect: NSRect(x: 0,y: 0,width: 1440,height: 920), styleMask: [.titled,.closable,.miniaturizable,.resizable], backing: .buffered, defer: false)
-        let version = Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "2.1.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "StudioVersion") as? String ?? "2.1.1"
         window.title = "拾光工坊 2.1 · 学生时代模组编辑器 · \(version)"; window.minSize = NSSize(width: 1000,height: 680); if let screen = NSScreen.main { window.setFrame(screen.visibleFrame, display: false) }; window.delegate = self
         // 固定了日间或夜间时按设置来，否则跟随系统；网页打开后由网页告知当前主题
         let settings = userData.appendingPathComponent("display-settings.json")
