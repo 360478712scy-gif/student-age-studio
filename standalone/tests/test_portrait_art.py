@@ -723,6 +723,59 @@ class Portraits(Workspace):
                 again = self.tool('prepare_portrait', kind='expression', person='罗小雨', expressions=['微笑'])
                 self.assertIn(str(got['person']), again['note'], 'the next one goes to the same person')
 
+    def closer(self, im, one, other):
+        """Whether a picture looks more like `one` than like `other`."""
+        off = lambda like: np.abs(np.asarray(kit.on(kit.trim(im)).resize((96, 220))).astype(int) - np.asarray(kit.on(kit.trim(like)).resize((96, 220)))).mean()
+        return off(one) < off(other)
+
+    def test_what_was_drawn_first_stays_when_the_rest_follows(self):
+        self.moving()
+        order = self.tool('prepare_portrait', kind='expression', person='罗小雨', expressions=['高兴', '生气'])
+        mine, angry = {'mouth': 'open', 'eyes': 'open'}, {'brow': (3, 3), 'mouth': 'open'}
+        with patch.object(kit, 'new_face', lambda square, drawn, here, fine=None: (drawn, {'ok': True, 'problems': [], 'missing': [False, False]})):
+            first = self.tool('finish_portrait', job=order['job'], results=[{'expression': '高兴', 'file': self.file(answer(clear=True, **mine), 'a.png')}])['person']
+            url = lambda: self.read('ModFaceCfg')[str(first * 1000 + 1)]['icon']
+            before = url()
+            again = self.tool('finish_portrait', job=order['job'], results=[{'expression': '生气', 'file': self.file(answer(clear=True, **angry), 'b.png')}])
+        self.assertEqual((again['person'], url()), (first, before))
+
+    def test_several_orders_for_one_person_make_one_new_one(self):
+        self.moving()
+        for first in ('expression', 'outfit'):
+            with self.subTest(first=first):
+                self.write('PersonCfg', {})
+                self.write('ModFaceCfg', {})
+                faces = self.tool('prepare_portrait', kind='expression', person='罗小雨', expressions=['生气'])['job']
+                clothes = self.tool('prepare_portrait', kind='outfit', person='罗小雨', look='red dress', name='红裙')['job']
+                done = {}
+                for kind in (first, 'outfit' if first == 'expression' else 'expression'):
+                    done[kind] = self.tool('finish_portrait', job=faces, results=[{'expression': '生气', 'file': self.file(answer(brow=(3, 3), mouth='open'))}]) if kind == 'expression' else self.tool(
+                        'finish_portrait', job=clothes, results=[{'file': self.file(kit.on(girl(dress=RED), KEY))}])
+                who = done['outfit']['id']
+                self.assertEqual((list(self.read('PersonCfg')), done['expression']['person']), ([str(who)], who))
+                row = self.read('PersonCfg')[str(who)]
+                added = len(row['url2']) - 1  # 1 is kept for the clothes of the school
+                red, blue = (0, added) if first == 'outfit' else (added, 0)
+                for slot, dress, other in ((red, RED, BLUE), (blue, BLUE, RED)):
+                    self.assertTrue(self.closer(self.load(row['url2'][slot]), girl(dress=dress), girl(dress=other)), slot)
+                self.assertIn(str(who * 1000 + blue * 100 + 2), self.read('ModFaceCfg'))
+
+    def test_a_face_drawn_from_other_clothes_is_what_the_new_one_wears(self):
+        self.moving()
+        with patch.object(studio_agent.Studio if hasattr(studio_agent, 'Studio') else type(self.get_studio()), '_outfit', lambda *_: 2):
+            order = self.tool('prepare_portrait', kind='expression', person='罗小雨', outfit=2, expressions=['生气'])
+        got = self.tool('finish_portrait', job=order['job'], results=[{'expression': '生气', 'file': self.file(answer(brow=(3, 3), mouth='open'))}])
+        self.assertEqual({int(k) % 1000 for k in self.read('ModFaceCfg')}, {0, 1, 2, 6}, got)
+
+    def test_a_single_picture_does_not_take_a_moving_model_away(self):
+        self.moving()
+        studio, file = self.get_studio(), self.file(girl())
+        told = studio.import_assets(self.project.id, [{'as': 'portrait', 'file': file, 'person': '罗小雨', 'expression': '高兴'}])['items'][0]
+        self.assertIn('动态立绘', told['error'])
+        self.assertNotIn('103', self.read('PersonCfg'))
+        told = studio.import_assets(self.project.id, [{'as': 'portrait', 'file': file, 'person': '罗小雨', 'stage': '中学'}])['items'][0]
+        self.assertIn('请告知作者', told['note'])
+
     def test_new_clothes_for_someone_who_moves_are_the_everyday_look_of_a_new_one(self):
         self.moving()
         order = self.tool('prepare_portrait', kind='outfit', person='罗小雨', look='red dress', name='红裙')

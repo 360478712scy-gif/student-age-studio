@@ -101,6 +101,8 @@ def set_odds(row, share):
     rows, sure = [c for c in row.get('condition') or [] if not luck(c)], int(row.get('type') or 0) in SURE
     row['condition'] = [*[c for c in rows if not (sure and share < 1 and c == ALWAYS)], *([[0, 1, share]] if sure and share < 1 else [])]
     row['rate'] = 1 if sure else share
+    if row.get('probability'):  # the older way to write it counts where `rate` is 0
+        row['probability'] = []
 
 
 # ── actions that bring an event up ──

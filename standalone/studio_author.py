@@ -2050,11 +2050,16 @@ class Author(studio_agent.Studio):
             if slot is None:  # an expression with a name of its own
                 slot = next(n for n in range(len(FACES), 100) if n not in has)
             outfit, got = self._outfit(pid, person, item['outfit']) if person and item.get('outfit') not in (None, '') else 0, {}
-            for grade in {'小学': [1], '中学': [2]}.get(item.get('stage'), [1, 2]):
+            grades = {'小学': [1], '中学': [2]}.get(item.get('stage'), [1, 2])
+            row = {} if person is None else self._rows(pid, 'PersonCfg').get(str(person)) or {}
+            moving = [g for g in grades if row.get('l2d' if g == 1 else 'l2d2')]
+            if moving and (slot or outfit):  # the game shows either the model or pictures: one more picture would take the model and every face it has
+                raise AgentError(f'“{self._person_name(doc, person)}”使用动态立绘，游戏无法为其追加表情或服装图片，没有导入。编辑器内的助手可用 prepare_portrait 制作同名的静态人物；整个人物改用静态立绘时，先导入 expression=0 的默认立绘。')
+            for grade in grades:
                 got = call(self.store.import_image, kind='portrait', name=str(face) if slot and not is_number(face) else FACES[slot] if slot and slot < len(FACES) else name, personId=person, faceId=slot, cloth=outfit, grade=grade, gender={'男': 1, '女': 2}.get(item.get('gender'), 2))
                 person = int(got.get('personId') or person)
             doc.pop('_faces', None)
-            return {'as': kind, 'person': person, 'expression': slot, 'outfit': outfit, **size(got)}
+            return {'as': kind, 'person': person, 'expression': slot, 'outfit': outfit, **size(got), **({'note': '该人物原为动态立绘，现已改用这张静态立绘，原有的动作与表情不再显示。请告知作者。'} if moving else {})}
         got = {'as': kind, **size(call(self.store.import_field_image))}
         if kind == 'avatar':
             got['avatarId'] = int(self.store.record_ids.allocate('KZoneAvatarCfg', self._rows(pid, 'KZoneAvatarCfg')))

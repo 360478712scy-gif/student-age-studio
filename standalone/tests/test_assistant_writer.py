@@ -95,7 +95,7 @@ class Texts(unittest.TestCase):
             return {n: s for n, row in enumerate(out.split('\n'), 1) for s in writer.EFFECT.findall(row)}, [form for _, form in left]
         for gains, signs, left in (('梁超好感 +5', {8: '「梁超」的好感 +5'}, []), ('选“去”：信任 +1 份；选“不去”：无', {3: '「信任」按学段增加 +1 份'}, []), ('去得信任一份、心情 -2，不给别的', {}, ['「信任」按学段增加 +1 份', '「心情」 -2']),
                                    ('去：罗晓好感 +1 份；不去：+2 份', {3: '「罗晓」的好感按学段 +1 份', 6: '「罗晓」的好感按学段 +2 份'}, []), ('两种走法都是好感 +5', {8: '「梁超」的好感 +5'}, []), ('好感 +5（若昨晚去过）', {}, ['「梁超」的好感 +5']),
-                                   ('获得物品：旧伞', {8: '获得「旧伞」 ×1'}, []), ('获得物品：新谱子（需新建）×1', {}, [])):
+                                   ('梁超好感减5', {8: '「梁超」的好感 -5'}, []), ('获得物品：旧伞', {8: '获得「旧伞」 ×1'}, []), ('获得物品：新谱子（需新建）×1', {}, [])):
             self.assertEqual(given(gains), (signs, left), gains)
         self.assertEqual(given('好感 +5', apart=True)[1], ['「梁超」的好感 +5'], 'no line is seen by everybody')
         written = text.replace('你们出了门。', '你们出了门。【效果：好感 +3，信任 +1 份】').replace('点点头。', '点点头。【效果：每回合心情 +1；开启开关「去过」】')
@@ -378,6 +378,20 @@ class Runs(Writes):
         self.assertIn('改由已有的人物来说，或写进旁白，例如：传达室大爷说：“……”', self.requests[-1][1])
         self.assertIn('\n传达室大爷说：“还不回家？”\n- 去修', self.script(run, 0), 'the writer has left it as it was')
         self.assertIn('“传达室大爷”不是已有人物，其台词已改为旁白。', run['rows'][0]['left'])
+
+    def test_times_scores_and_quotations_stay_with_the_narrator(self):
+        told = ('早上7:30，闹钟响了。', '比分定格在3:2。', '罗晓压低声音：“别出声。”')
+        self.say = lambda who, text: SMALL[1].replace('- 去修', '\n'.join(told) + '\n- 去修', 1) if '写第 1 章' in text else None
+        run = self.order(keys=['jam'], wish=BRIEF)
+        for line in told:
+            self.assertIn('\n' + line, self.script(run, 0).replace('旁白：', ''), line)
+        for name in ('早上7', '比分定格在3'):
+            self.assertNotIn(name, ''.join(run['rows'][0].get('left') or []))
+
+    def test_a_chapter_is_found_by_its_key_before_its_place(self):
+        self.change(lambda row: (row['events'][0].update(key='2'), row['events'][1].update(key='1', after_option=None)))
+        run = self.order(keys=['1'])
+        self.assertEqual([r['key'] for r in run['rows'] if r['state'] == 'done'], ['1'])
 
     def test_settings_the_game_cannot_play_cost_no_request(self):
         self.change(lambda row: row['events'][0].update(who='没有此人'))

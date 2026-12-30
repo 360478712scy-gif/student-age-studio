@@ -199,7 +199,7 @@ def gifts(text, m):
     out, known = [], lambda word, some: max((x for x in some if x and word.endswith(x)), key=len, default='')
 
     def number(x):
-        lead, said, count = x[1] or '', x[2], float({'一': 1, '两': 2, '二': 2, '三': 3}.get(x[4], x[4])) * (-1 if x[3] in ('−', '－', '-') else 1)
+        lead, said, count = x[1] or '', x[2], float({'一': 1, '两': 2, '二': 2, '三': 3}.get(x[4], x[4])) * (-1 if x[3] in ('−', '－', '-', '减', '减少', '降低', '扣除') else 1)
         name = known(lead, m['people'])
         if said == '好感' and not (name or m['who']):
             return x[0]
@@ -212,7 +212,7 @@ def gifts(text, m):
         out.extend([(f'「{name}」', f'获得「{name}」 ×{x[2] or 1}')] if name else [])
         return '' if name else x[0]
     measured = '|'.join(['好感', *sorted(map(re.escape, m['attrs']), key=len, reverse=True)])
-    text = re.sub(rf'(?:「?([^\s：:，,、；;“”「」（）()+＋−－-]{{1,12}}?)」?的?)?「?({measured})度?」?(?:按学段(?:增加)?)?\s*([+＋−－-]?)\s*(\d+(?:\.\d+)?|[一两二三])\s*([份元点]?)', number, text)
+    text = re.sub(rf'(?:「?([^\s：:，,、；;“”「」（）()+＋−－-]{{1,12}}?)」?的?)?「?({measured})度?」?(?:按学段(?:增加)?)?\s*([+＋−－-]|增加|减少|降低|扣除|[加减]|)\s*(\d+(?:\.\d+)?|[一两二三])\s*([份元点]?)', number, text)
     return out, GOODS.sub(thing, text)
 
 
@@ -410,7 +410,7 @@ def without(rows, message):
             sign, names = next((s for s in re.findall('【[^】]*】', row) if q in s), ''), lead[1].split('、') if lead else []
             if sign or q in names:
                 words, others = row[lead.end():] if lead else '', '、'.join(x for x in names if x != q)
-                rest = row.replace(sign, '', 1).rstrip() if sign else pad(row) + others + lead[2] + '：' + words if others else f'{pad(row)}{q}说：“{words}”' if words.strip() else ''
+                rest = row.replace(sign, '', 1).rstrip() if sign else pad(row) + others + lead[2] + '：' + words if others else (f'{pad(row)}旁白：{row.strip()}' if words[0] in '“「"' else f'{pad(row)}{q}说：“{words}”') if words.strip() else ''  # with its quotation marks it is a sentence of the narrator already
                 return n + 1, sign or q, [*rows[:n], *([rest] if rest.strip() else []), *rows[n + 1:]]
     return next((n for n, row in enumerate(rows, 1) if option(row) and option(row) in map(outlines._bare, quoted)), 0), '', rows
 
@@ -1265,12 +1265,14 @@ def begin(helper, session, outline, keys=None, wish='', sure=False):
         if not draft:
             _agreed(row)
         elsewhere(helper, session, at)
-        names = [str(NUMBER.get(x[1], x[1])) if x else k for k in names for x in [re.fullmatch(r'第?\s*(\d+|[一二三四五六七八九十])\s*章?', k)]]  # “第一章” and “1”, as well as its key and its title
-        called = [(e, {e['key'], e.get('title'), str(n)}) for n, e in enumerate(row['events'], 1)]
-        lost = next((k for k in names if not any(k in some for _, some in called)), None)
+        def meant(k):  # a chapter by its key, its title, “第一章” or “1”, in this order: keys can be numbers as well
+            x = re.fullmatch(r'第?\s*(\d+|[一二三四五六七八九十])\s*章?', k)
+            return next((e['key'] for by in (lambda n, e: e['key'] == k, lambda n, e: e.get('title') == k, lambda n, e: x and str(n) == str(NUMBER.get(x[1], x[1]))) for n, e in enumerate(row['events'], 1) if by(n, e)), None)
+        chosen = {k: meant(k) for k in names}
+        lost = next((k for k, key in chosen.items() if key is None), None)
         if lost:
             raise AgentError(f'大纲中没有“{lost}”这一章。本大纲的章：' + '、'.join(f'第 {n} 章“{title(e)}”' for n, e in enumerate(row['events'], 1)) + '。')
-        own = [e for e, some in called if e.get('original') in outlines.EMPTY and (not names or some & set(names))]
+        own = [e for e in row['events'] if e.get('original') in outlines.EMPTY and (not names or e['key'] in chosen.values())]
         mine, first = [e['key'] for e in own if not outlines.voiced(doc, e)], behind(row, doc)
         if not mine:
             raise AgentError('所选章节均已写成事件。' if own else '改写原版剧情的章节由助手在对话中完成。')

@@ -1740,6 +1740,19 @@ class Wishes(Tools):
         event, (first, ask, last) = self.event({'text': '一'}, {'text': '选', 'options': [{'text': '好'}, {'text': '不'}]}, {'text': '三'}); self.ask('add_lines', event=event, after=last, lines=[{'text': '又选', 'options': [{'text': '再来', 'goto': first}, {'text': '还来', 'goto': ask}]}])
         found = self.ask('check_mod', event=event)['problems'][0]; self.assertEqual(found['id'], last); tool, given = found['fix'].split(' ', 1); self.ask(tool, **json.JSONDecoder().raw_decode(given)[0]); self.assertNotIn('反复循环', str(self.ask('check_mod', event=event)))
 
+    def test_half_a_year_of_school_is_the_same_everywhere(self):
+        from studio_records import round_of
+        from studio_logic import rounds_of
+        for said in ('初二下学期', '初二秋', '高三', '2008年9月', '初三下学期'):
+            self.assertEqual(round_of(said), rounds_of(said)[0], said)
+        self.assertEqual(self.refused('save_records', set={'NewsCfg': {'new:a': {'round': '初二下半场', 'big': '甲'}}})[:3] != '', True)
+
+    def test_no_chance_at_all_is_written_where_the_game_looks(self):
+        from studio_plot import odds, set_odds
+        row = {'type': 1, 'rate': 0, 'probability': [1], 'condition': []}
+        set_odds(row, 0)
+        self.assertEqual((row['probability'], odds(row)), ([], 0))
+
     def test_a_switch_is_taken_out_of_a_story(self):
         for state, left, lines in (('开启', '开的', ['一', '有他', '完']), ('关闭', '关的', ['一', '没他', '完'])):
             with self.subTest(state=state):

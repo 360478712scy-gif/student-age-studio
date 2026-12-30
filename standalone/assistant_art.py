@@ -183,6 +183,11 @@ def _still_person(author, pid, person):
     return next((int(k) for k, r in rows.items() if isinstance(r, dict) and r.get('note') == STILL.format(person)), None)
 
 
+def _made(author, pid, job):
+    """Whom the pictures of an order belong to. Of several orders for one original person the first that is finished makes the new one."""
+    return job['person'] or (_still_person(author, pid, job['from']) if job.get('from') is not None else None)
+
+
 def _stills(store, person, row, grade, outfit, gender=1):
     """({expression: file}, how to cut them, where the game would show them) for a person who moves. gender: of the protagonist."""
     import portraits
@@ -702,11 +707,21 @@ def _agreed(h, name, problems, picture):
     return h.assistant.ask(h.session, {'title': f'“{name}”未通过检查', 'reason': '、'.join(problems) + '。', 'options': [{'id': 'use', 'label': '仍然采用'}, {'id': '', 'label': '重新生成'}]}) == 'use'
 
 
+def _same_picture(a, b):
+    """Whether two whole portraits show one figure in one set of clothes."""
+    import numpy as np
+    x, y = (np.asarray(kit.on(p).resize((64, 144), Image.Resampling.BOX)).astype(int) for p in (a, b))
+    return float(np.abs(x - y).max(2).mean()) < 4
+
+
 def _expressions(h, author, pid, job, results, a):
-    base, box, person, outfit, grade = _open(job['base']), tuple(job['box']), job['person'], job['outfit'], job['grade']
+    base, box, person, outfit, grade = _open(job['base']), tuple(job['box']), _made(author, pid, job), job['outfit'], job['grade']
     square, here, tries = kit.cut_square(base, box), _here(job, base.width), job.setdefault('tries', {})
     doc = author._load(pid)[1]
     have = _portraits(author, pid, person, grade) if person else {}
+    if job.get('from'):  # the new person wears by default what this was drawn from, unless another order has given them other clothes meanwhile
+        alike = [s for s, faces in sorted(have.items()) if 0 in faces and _same_picture(base, _open(faces[0]))]
+        outfit = alike[0] if alike else _free(_slots(author, pid, person) | _ordered(h, person), False) if 0 in have.get(0, {}) else 0
     # The outfits of one stage share the face, so a finished expression goes onto all of them, face alone.
     others, apart = {}, []
     for slot, faces in have.items():
@@ -753,10 +768,10 @@ def _expressions(h, author, pid, job, results, a):
         if 0 not in have.get(outfit, {}):
             pictures[outfit, 0] = base, ''  # the everyday look stays what it was, now as a picture of this mod
         if job.get('from'):
-            pictures |= {(0, int(k)): (_cut_still(v, job['cut']), '') for k, v in job['stills'].items() if (0, int(k)) not in pictures}
+            pictures |= {(outfit, int(k)): (_cut_still(v, job['cut']), '') for k, v in job['stills'].items() if (outfit, int(k)) not in pictures and int(k) not in have.get(outfit, {})}  # what an earlier answer has drawn stays
         job['person'] = _store(author, pid, person, grade, pictures, like=_row(author, pid, job['from']) if job.get('from') else None, note=STILL.format(job['from']) if job.get('from') else '', spot=job.get('spot'), face=tuple(job['face']) if (0, 0) in pictures else None)
     failed = [r for r in report if not r['ok'] and not r.get('accepted')]
-    return _answer({'results': report, 'imported': saved, **({'person': job['person'], 'use': f'原人物不变。剧情中请使用新建的同名人物，编号 {job["person"]}。'} if job.get('from') and saved else {}), **({'apart': f'第 {"、".join(map(str, sorted(apart)))} 套服装的脸与底图不同，未套用。需要时请以该服装为底图另行制作（outfit 写编号）。'} if apart and saved else {}),
+    return _answer({'results': report, 'imported': saved, **({'person': job['person'], 'use': f'原人物不变。剧情中请使用新建的同名人物，编号 {job["person"]}' + (f'，新表情属于第 {outfit} 套服装。' if outfit else '。')} if job.get('from') and saved else {}), **({'apart': f'第 {"、".join(map(str, sorted(apart)))} 套服装的脸与底图不同，未套用。需要时请以该服装为底图另行制作（outfit 写编号）。'} if apart and saved else {}),
                     **({'next': '未通过的表情没有导入，也不会用其他方式补画。请仍以 picture 为底图重新改图，prompt 原样使用；带 redo 的把 redo 加在最前面。然后再次调用 finish_portrait。'} if failed else {}), 'check': '请查看附图：每只眼睛上方应有且仅有一道完整的眉毛，眉毛、刘海与周围的线条粗细和清晰度一致，脸型与原立绘相同。'}, kit.sheet(cells, (490, 490), 3))
 
 
@@ -784,7 +799,7 @@ FITTING = {'大小或角度': 'The head must not move: same size, angle and plac
 
 
 def _outfit(h, author, pid, job, results, a):
-    base, face, person, grade = _open(job['base']), tuple(job['face']), job['person'], job['grade']
+    base, face, person, grade = _open(job['base']), tuple(job['face']), _made(author, pid, job), job['grade']
     sent = _open(Path(str(results[0]['file'])).expanduser())
     drawn, how = cut_out(h, {}, sent)
     key = None if kit.transparent(sent) else kit.flat_key(sent) if kit.flat_key(sent) is not None else kit.flat_key(kit.unframed(sent))
@@ -836,7 +851,7 @@ def _outfit(h, author, pid, job, results, a):
     job['person'] = _store(author, pid, person, grade, pictures, like=_row(author, pid, job['from']) if job.get('from') else None, note=STILL.format(job['from']) if job.get('from') else '', spot=job.get('spot'), face=first if (0, 0) in pictures else None, outfits={slot: label} if label else None)
     job['done'] = True
     who = job.get('name') or job['person']
-    use = f'原人物不变。剧情中请使用新建的同名人物，编号 {job["person"]}，默认穿着这套服装。' if job.get('from') else f'剧情中用 outfit={{"{who}": {slot}}} 换上。' + ('在学校教学楼与操场会自动换上。' if slot == 1 else '')
+    use = f'原人物不变。剧情中请使用新建的同名人物，编号 {job["person"]}，' + (f'用 outfit={{"{job["person"]}": {slot}}} 换上。' if slot else '默认穿着这套服装。') if job.get('from') else f'剧情中用 outfit={{"{who}": {slot}}} 换上。' + ('在学校教学楼与操场会自动换上。' if slot == 1 else '')
     return _answer({'ok': True, 'person': who, 'id': job['person'], 'outfit': slot, 'name': label, 'expressions': len(pictures) - 1 - ((0, 0) in pictures and slot != 0), **({'left': f'以下表情与默认立绘无法对齐，未套用：{"、".join(left)}。'} if left else {}), 'how': how, 'use': use,
                     'check': '附图依次为全身、领口与双手，请逐张查看：头部与原立绘相同；脖颈、头发、手与新服装衔接自然，没有接缝、重影或缺块；没有残留的旧衣物；边缘干净，双手完整，每只手五根手指。不符合时写明问题，仍以 picture 为底图重新改图，用同一个 job 再次调用 finish_portrait，会替换这套服装。'}, view, joint, hands)
 

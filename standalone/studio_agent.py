@@ -709,10 +709,12 @@ class Studio:
         drawn = sorted({0, *(int(k) // 100 % 10 for k in doc.get('faces', {}) if str(k).isdigit() and int(k) // 1000 == int(person))}) if doc and not any(row.get(k) for k in ('l2d', 'l2d2')) else []
         made = {int(k): outfits.NAMES.get(int(k)) or f'服装 {k}' for k, r in self.store.catalog_rows('ClothTypeCfg').items() if int(k) not in (0, 1, 2) and any(outfits.worn(r, row, int(person), g) for g in (0, 1))}
         names = {**{n: {0: '便服', 1: '校服'}.get(n, f'服装 {n}') for n in drawn or (0, 1)}, **made, **{int(k): (v or {}).get('name') or f'服装 {k}' for k, v in slots.items() if str(k).isdigit()}}
+        if not int(person):  # the game looks the clothes of the protagonist up in its own list, and nowhere else
+            names = {n: name for n, name in names.items() if n in (0, 1) or str(n) in self.store.catalog_rows('ClothTypeCfg')}
         found = int(value) if is_number(value) else next((n for n, name in names.items() if name == str(value).strip()), None)
         if found is None and len(near_ := [n for n, name in names.items() if str(value).strip() and str(value).strip() in name]) == 1:
             found = near_[0]
-        if found is None or drawn and found not in names:
+        if found is None or (drawn or not int(person) and self.store.catalog_rows('ClothTypeCfg')) and found not in names:
             raise AgentError(f'{self._person_name(doc, person) if doc else "该人物"}没有服装“{value}”。已有：{SEVERAL(f"{name}（{n}）" for n, name in sorted(names.items()))}。新服装的立绘用 import_assets 导入。')
         return found
 

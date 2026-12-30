@@ -220,7 +220,7 @@ def spoken(text, line):
     name = found[1] if found else ''
     if found and name in NOBODY:
         return {**line, 'text': found[3].strip()}
-    if not found or not found[2] and (listed(name) or name[-1] in SAYS and name not in ME and len(name) > 1 or name[0] in '他她它这那' and len(name) < 4):
+    if not found or not found[2] and (name[-1].isdigit() and found[3][0].isdigit() or listed(name) or name[-1] in SAYS and name not in ME and len(name) > 1 or name[0] in '他她它这那' and len(name) < 4):
         return {**line, 'text': text}
     who = speakers(name)
     said = manner(who[0] if len(who) == 1 else name, found[2], line) if found[2] else ''

@@ -72,9 +72,9 @@ def round_of(value, label='回合'):
     elif m := re.search(r'(20\d\d)\s*年?\s*的?(寒假|暑假|春|夏|秋|冬)', text):
         found = next((r for r in range(1, 62) if season_of(r) == (int(m[1]), m[2])), None)
     elif grade := next((g for g in GRADES[1:] if g in text), None):
-        low = GRADES.index(grade)
+        low, said = GRADES.index(grade), rounds_of(value)  # “初二下学期”, as everywhere else
         mine = range(3 + 4 * (low - 1), 7 + 4 * (low - 1)) if low < 7 else range(27 + 6 * (low - 7), min(62, 33 + 6 * (low - 7)))
-        found = next((r for r in mine if season_of(r)[1] in text.replace(grade, '')), None) if re.search('寒假|暑假|[春夏秋冬]', text.replace(grade, '')) else mine[0]
+        found = said[0] if said else None if re.search('[上下](?:学期|半)', text) else next((r for r in mine if season_of(r)[1] in text.replace(grade, '')), None) if re.search('寒假|暑假|[春夏秋冬]', text.replace(grade, '')) else mine[0]
     if not found:
         raise AgentError(f'{label}“{value}”无法识别。写回合 1 至 61，或“2008年9月”“初二秋”。')
     return found

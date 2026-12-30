@@ -75,7 +75,7 @@ function script(text) {
     let signs = []; const said = line.replace(/【\s*([^：:【】]+?)\s*(?:[：:]\s*([^【】]*?)\s*)?】/g, (_, k, v) => { signs.push([k, v || '']); return ''; }).trim(), deep = Math.min(4, (line.length - line.trimStart().length) >> 1);
     if (/^第\s*\S+\s*场$/.test(signs[0]?.[0])) out.push(head = { name: signs.shift()[0] }); if (said) head = null;
     if (head) signs = signs.filter(([k, v]) => k !== '背景' && k !== '气氛' || (head[k] = v.split(/[／/]/).slice(0, 2).join('，'), false)); if (!said && !signs.length) continue;
-    const pick = /^[-*•]\s*/.exec(said), by = !pick && WHO.exec(said), who = by && (by[2] || !TELLS.test(by[1])) ? by : null;   // “黑板上写着：”仍是旁白
+    const pick = /^[-*•]\s*/.exec(said), by = !pick && WHO.exec(said), who = by && (by[2] || !TELLS.test(by[1]) && !(/\d$/.test(by[1]) && /^\d/.test(said.slice(by[0].length)))) ? by : null;   // “黑板上写着：”和“早上7:30”仍是旁白
     out.push(`<p class="${pick ? 'pick' : said ? '' : 'sign'}"${deep ? ` style="--d:${deep}"` : ''}>${who ? `<b>${esc(who[1])}</b>${who[2] ? `<em>${esc(who[2])}</em>` : ''}` : ''}${esc(said.slice((pick || who || [''])[0].length))}${signs.map(([k, v]) => `<small>${esc(v ? k + '：' + v : k)}</small>`).join('')}</p>`);
   }
   return out.map(x => x.name ? `<h5>${esc(x.name)}<small>${[x['背景'], x['气氛']].filter(Boolean).map(esc).join('　')}</small></h5>` : x).join('');
