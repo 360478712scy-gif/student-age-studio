@@ -21,8 +21,10 @@ def preview_image(path, cache):
     with _preview_slots:
         if target.is_file(): return target
         with Image.open(path) as source:
+            clear = 'A' in source.getbands() or 'transparency' in source.info  # a picture with a palette keeps its clear colour there
+            if source.mode in ('P', 'PA'): source = source.convert('RGBA' if clear else 'RGB')  # palettes cannot be scaled smoothly
             source.thumbnail((480, 320), Image.Resampling.LANCZOS)
-            picture = source.convert('RGBA' if 'A' in source.getbands() else 'RGB')
+            picture = source.convert('RGBA' if clear else 'RGB')
             cache.mkdir(parents=True, exist_ok=True)
             temporary = target.with_suffix('.' + secrets.token_hex(6) + '.tmp')
             try:

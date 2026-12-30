@@ -30,13 +30,14 @@ def extract(game):
             count += 1
         if count: sources.append(bundle.name)
     if not tables.get('PersonCfg'): raise RuntimeError('未能读取游戏人物配置，请检查游戏文件完整性。')
-    schema.update(tables=tables, baseTalkIds=sorted(talks), language='zh-cn', source='Local installed game bundles', sourceBundles=sources)
+    # The last two entries tell StudioStore.catalog_outdated what has been read. It looks for them at the end of the file only.
+    schema.update(tables=tables, baseTalkIds=sorted(talks), language='zh-cn', source='Local installed game bundles', sourceBundles=sources, cfgBundles={p.name: p.stat().st_size for p in bundles})
     root = game_cache(game); root.mkdir(parents=True,exist_ok=True)
-    target = root / 'game-catalog.json'; temp = root / '.catalog-reading.tmp'
-    temp.write_text(json.dumps(schema,ensure_ascii=False),encoding='utf-8'); replace_file(temp,target)
-    # Dialogue bodies stay out of the catalog; events pull the lines they reach from this store.
+    # Dialogue bodies stay out of the catalog; events pull the lines they reach from this store. It comes first: once the catalog is there, everything counts as read.
     from original_dialogue import write as write_dialogue
     write_dialogue(game, talks, options)
+    target = root / 'game-catalog.json'; temp = root / '.catalog-reading.tmp'
+    temp.write_text(json.dumps(schema,ensure_ascii=False),encoding='utf-8'); replace_file(temp,target)
     return {'tables':len(tables),'characters':len(tables['PersonCfg']),'talks':len(talks),'options':len(options)}
 
 if __name__ == '__main__':

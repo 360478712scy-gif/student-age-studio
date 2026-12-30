@@ -12,6 +12,9 @@ import threading
 import time
 import uuid
 
+import wording
+from user_preferences import read, settled
+
 APP_ID = '1991040'
 
 
@@ -195,10 +198,9 @@ class GameLocations:
         self.path = Path(path) if path else settings_path()
         self.lock = threading.RLock(); self.cancel = threading.Event()
         self.results = []; self.active = None; self.status = 'idle'; self.checked = 0; self.message = ''
-        try: settings = json.loads(self.path.read_text(encoding='utf-8'))
-        except (OSError, ValueError): settings = {}
-        if not isinstance(settings, dict): settings = {}
-        self.settings = settings
+        settings = read(self.path)
+        self.unread = settings == {}  # there is a file, and it could not be read
+        self.settings = settings = settings or {}
         saved = settings.get('game')
         if not isinstance(saved, str): saved = None
         self.results = list(quick_candidates([saved] if saved else []))
@@ -238,6 +240,13 @@ class GameLocations:
         except (OSError, RuntimeError, ValueError):
             return None
 
+    def _known(self):
+        """What could not be read at the start is read once more before anything is written. Folders the author has chosen are not lost with it."""
+        if not self.unread: return
+        try: self.settings, self.unread = settled(self.path) or {}, False
+        except OSError as error: raise ValueError('无法读取游戏位置设置，原文件已保留：' + wording.why(error) + '。')
+        if self.active: self.active = self._restore_mods(self.active)
+
     def _save(self, row):
         settings = copy.deepcopy(self.settings)
         games = settings.get('games')
@@ -257,6 +266,7 @@ class GameLocations:
         row = describe_game(path, '手动选择')
         if row is None: raise ValueError('请选择包含 StudentAge.exe 和 StudentAge_Data 的游戏文件夹。')
         with self.lock:
+            self._known()
             row = self._restore_mods(row)
             self._save(row)
         return row
@@ -278,6 +288,7 @@ class GameLocations:
         except OSError: raise ValueError('该文件夹无法写入，请选择其他位置。')
         selected = str(path) if local_project_folder(path, self.active['workshop']) else None
         with self.lock:
+            self._known()
             row = copy.deepcopy(self.active)
             if selected:
                 row['extraMods'] = list(dict.fromkeys([*row.get('extraMods', []), selected]))

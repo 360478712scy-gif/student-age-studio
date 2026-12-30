@@ -33,9 +33,14 @@ def read(path):
 def latest(path, api, what):
     """The same for whoever is about to write it. What cannot be read is put aside first; where that is not possible the window says so, and nothing may be written."""
     try:
-        return _read(path, True)
+        return settled(path)
     except OSError as error:
         raise api.ApiError(f'无法读取{what}，原文件已保留：{wording.why(error)}。', 500, 'settings_unreadable')
+
+
+def settled(path):
+    """`latest` for whoever has words of their own for it: OSError when what stands in the file can neither be read nor be put aside."""
+    return _read(path, True)
 
 
 def _read(path, move):
@@ -57,9 +62,14 @@ def _read(path, move):
             return data
     except (ValueError, RecursionError):
         pass
-    if not any(_same(kept, raw) for kept in path.parent.glob(path.name + '.damaged*')):
-        shutil.copyfile(path, _free(path))
+    copy_aside(path, raw)
     return {}
+
+
+def copy_aside(path, raw):
+    """A copy of a damaged file beside it, once for each state of it."""
+    if not any(_same(kept, raw) for kept in path.parent.glob(path.name + '.damaged*')):
+        shutil.copy(path, _free(path))  # with its rights: some are for the eyes of their owner only
 
 
 def _free(path):

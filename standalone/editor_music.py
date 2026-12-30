@@ -6,6 +6,7 @@ from functools import lru_cache
 import threading
 from pathlib import Path
 from storage_paths import user_data_root
+from user_preferences import latest, read
 _lock=threading.RLock()
 TITLE='遠い空へ'
 SOURCE='https://cnt.kingrecords.co.jp/high-resolution/anime/3233.html'
@@ -27,14 +28,14 @@ def builtin_media(api, row):
         return target
 
 def folder():return user_data_root()/'EditorMusic'
-def settings(api):
-    value=api.read_json(folder()/'player.json',{})
-    if (not isinstance(value,dict) or not isinstance(value.get('library',[]),list)
-        or any(not isinstance(r,dict) or any(not isinstance(r.get(k),str) for k in ('id','file','name')) for r in value.get('library',[]))):raise api.ApiError('播放器设置无法读取。')
+def settings(api,write=False):
+    """A damaged file never silences the player: it counts as empty and stays beside the new one."""
+    path=folder()/'player.json';value=(latest(path,api,'播放器设置') if write else read(path)) or {};rows=value.get('library')
+    if rows is not None:value['library']=[r for r in rows if isinstance(r,dict) and all(isinstance(r.get(k),str) for k in ('id','file','name'))] if isinstance(rows,list) else []
     return {'mode':'list','collapsed':False,'volume':0.35,'playing':True,**value}
 def access(store,api,payload=None):
     with _lock:
-        pref=settings(api)
+        pref=settings(api,payload is not None)
         if payload is not None:
             if 'data' in payload:
                 try:raw=base64.b64decode(payload['data'],validate=True)

@@ -60,7 +60,7 @@ from condition_library import UserConditionPresets, named_entries
 import workshop_publish
 
 try:
-    from PIL import Image, UnidentifiedImageError
+    from PIL import Image, ImageOps, UnidentifiedImageError
 except ImportError:
     Image = None
 
@@ -583,7 +583,7 @@ class StudioStore:
         self.extra_mods = [Path(path).expanduser().resolve() for path in extra_mods if not is_workshop_path(path, self.workshop)]
         self.lock = threading.RLock()
         self.backups = ModBackups(self, sys.modules[__name__], backup_root)
-        self._catalog_stamp = None
+        self._catalog_stamp = self._catalog_tried = None
         self._core_catalog_source = None
         self._catalog_cache = {}
         self._native_rounds = None, {}  # (state of the original tables, what native_rounds has worked out from them)
@@ -824,6 +824,26 @@ class StudioStore:
                     and dialogue_path(self.game).is_file())
         except OSError:
             return False
+
+    def _cfg_bundles(self):
+        return {p.name: p.stat().st_size for folder in (self.game / 'StudentAge_Data/StreamingAssets', self.game / 'DLC') for p in folder.rglob('*cfgs*.bundle')}
+
+    def catalog_outdated(self):
+        """Whether the game has other tables by now than the ones that were read: it has been updated, or an add-on has come or gone.
+        False when the game is not there or nobody can tell, and after an attempt to read exactly these has failed."""
+        try:
+            with self.catalog_paths()[1][0].open('rb') as file:
+                file.seek(max(0, file.seek(0, 2) - 8192))
+                end = file.read().decode('utf-8', 'ignore')
+            there = every = self._cfg_bundles()
+        except OSError:
+            return False
+        known = re.search(r'"cfgBundles": (\{[^{}]*\})\}\s*$', end)
+        if known:
+            known = json.loads(known[1])
+        elif known := re.search(r'"sourceBundles": (\[[^\[\]]*\])\}\s*$', end):  # read by an older version, which wrote down the names of the Chinese ones
+            known, there = sorted(json.loads(known[1])), sorted(name for name in every if 'cfgs-' not in name.lower())
+        return known is not None and bool(there) and known != there and every != self._catalog_tried
 
     def catalog(self):
         if hasattr(self._read_context, 'catalog'):
@@ -2490,7 +2510,7 @@ class StudioStore:
                         if excluded_entry(file, source.path) or file.is_symlink() or not inside(file, source.path):
                             continue
                         relative = file.relative_to(source.path)
-                        if relative == Path("manifest.json"):
+                        if relative == Path("manifest.json") or relative.parts[0] == 'StudentAgeStudio' and file.name in workshop_publish.BINDING_FILES:
                             continue
                         total += file.stat().st_size
                         if total > 4 * 1024 * 1024 * 1024:
@@ -3093,7 +3113,8 @@ class StudioStore:
     def manifest(self, project_id):
         with self.lock:
             project = self.project(project_id)
-            return {"project": project.public(), "manifest": read_json(safe_path(project.path, "manifest.json"), {}), "revision": self.revision(project)}
+            manifest = read_json(safe_path(project.path, "manifest.json"), {})
+            return {"project": project.public(), "manifest": manifest, "publishedFileId": workshop_publish.published_id(project, manifest), "revision": self.revision(project)}
 
     def manifest_save(self, payload):
         with self.lock:
@@ -3373,8 +3394,9 @@ class StudioStore:
         raw, extension, aac = prepare_audio_import(payload) if prepared is None else prepared
         with self.lock:
             project = self.project(payload.get('projectId'), writable=True)
-            if project.path.resolve() != original_path or self.revision(project) != revision:
-                raise ApiError('音频转换期间模组已经变化，请重新导入。', 409, 'conflict')
+            if project.path.resolve() != original_path:
+                raise ApiError('音频转换期间模组位置已变化，请重新导入。', 409, 'conflict')
+            revision = self.revision(project)  # the sound only adds something: a story that was saved during the conversion is no reason to give it up
             table = read_json(safe_path(project.path, "Cfgs/zh-cn/AudioCfg.json"), {})
             kind = payload.get("type", 1)
             if not isinstance(kind, int) or isinstance(kind, bool) or kind < 0 or kind > 128:
@@ -3578,6 +3600,8 @@ class StudioStore:
                 if project.path.resolve() != original_path:
                     raise ApiError('视频转换期间模组位置已变化，请重新导入。', 409, 'conflict')
                 import screen_videos
+                # The movie only adds something: a story that was saved during the conversion is no reason to give it up.
+                revision = payload['revision'] = self.revision(project)
                 if payload.get('assetId'):
                     screen_videos.resolve_import(self, sys.modules[__name__], payload)
                 return screen_videos.commit_import(self, sys.modules[__name__], project, revision,
@@ -3785,7 +3809,15 @@ def decode_audio(payload):
                     total += len(chunk)
                     remaining -= min(4096, remaining)
                 if total < expected: raise ValueError()
-        except (wave.Error, EOFError, ValueError):
+        except wave.Error as error:
+            if 'unknown format' not in str(error): raise ApiError("WAV 音频不完整或无法解码。")
+            # Whole numbers only: what an audio program saves as 32-bit float has to be written anew for the game as well.
+            from audio_transcode import convert
+            try: raw = convert(raw, extension)['wav']
+            except ValueError as failed:
+                wording.keep(failed, '音频转换')
+                raise ApiError(wording.told(failed), 422, 'audio_conversion') from failed
+        except (EOFError, ValueError):
             raise ApiError("WAV 音频不完整或无法解码。")
     return raw, extension
 
@@ -3808,7 +3840,7 @@ def normalize_image(raw, maximum=MAX_IMAGE):
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(raw)) as source:
-                if source.format not in ("PNG", "JPEG", "WEBP", "BMP", "TGA"):
+                if source.format not in ("PNG", "JPEG", "MPO", "WEBP", "BMP", "TGA"):  # MPO: the JPEG of a telephone with a second picture behind the first
                     raise ApiError("请使用 PNG、JPEG、WebP、BMP 或 TGA 图片。")
                 source.verify()
             with Image.open(io.BytesIO(raw)) as source:
@@ -3816,7 +3848,9 @@ def normalize_image(raw, maximum=MAX_IMAGE):
                 width, height = source.size
                 bands = source.getbands()
                 has_transparency = "transparency" in source.info
-                clean = source.convert("RGBA" if "A" in bands or has_transparency else "RGB")
+                turned = ImageOps.exif_transpose(source)  # a camera writes down how it was held instead of turning the picture
+                width, height = turned.size
+                clean = turned.convert("RGBA" if "A" in bands or has_transparency else "RGB")
                 # The context manager closes the input file; close explicitly
                 # to also release its decoded pixels before PNG encoding.
                 source.close()
@@ -4081,11 +4115,14 @@ class StudioServer(ThreadingHTTPServer):
         threading.Thread(target=self.shutdown, daemon=True).start()
 
 
-    def _keep_display(self, saved):
-        """The author's settings, in the place of those that are there. What cannot be read is put aside first; where that is not possible nothing is written."""
+    def _keep_display(self, saved, before):
+        """The author's settings, in the place of those that are there; `before` are the ones the change was made on. What cannot be read is put aside first,
+        and where that is not possible nothing is written. A file that could only be read now, because another program held it a moment ago, keeps the rest of what stands in it."""
         from user_preferences import latest
-        latest(self.display_path, sys.modules[__name__], '用户设置')
+        now = latest(self.display_path, sys.modules[__name__], '用户设置') or {}
+        saved = {**now, **{key: value for key, value in saved.items() if key not in before or before[key] != value}} if now else saved
         atomic_write(self.display_path, json_bytes(saved))
+        return saved
 
     def display_settings(self, payload=None):
         # Persist outside mods; each delta is applied to the latest saved choices.
@@ -4098,6 +4135,7 @@ class StudioServer(ThreadingHTTPServer):
                 saved = load(self.display_path)
             except (OSError, ValueError) as error:
                 raise ApiError('无法读取用户设置，原文件已保留：' + wording.why(error) + '。', 500, 'settings_unreadable')
+            before = dict(saved)
             favorites = saved.get('workshopFavorites', defaults)
             if not isinstance(favorites, list): favorites = defaults
             favorites = list(dict.fromkeys(v for v in favorites if isinstance(v, str) and v in eligible))
@@ -4141,7 +4179,7 @@ class StudioServer(ThreadingHTTPServer):
                     saved['workshopFavorites'] = favorites
                 for key in ('showRecordIds', 'autoSave', 'saveOnExit', 'onboardingComplete'):
                     if key in payload: saved[key] = payload[key]
-                self._keep_display(saved)
+                saved = self._keep_display(saved, before)
             shortcuts = saved.get('dialogueShortcuts', {})
             shortcuts = {key: shortcuts.get(key, default) if isinstance(shortcuts, dict) and isinstance(shortcuts.get(key, default), str) else default for key, default in [('previous', 'Alt+ArrowUp'), ('next', 'Alt+ArrowDown')]}
             return {'dialogueShortcuts': shortcuts, 'idCheckExcludedProjects': saved.get('idCheckExcludedProjects', []), 'theme': current_theme(saved.get('theme')), 'showRecordIds': saved.get('showRecordIds') is not False, 'autoSave': saved.get('autoSave') is True, 'workshopFavorites': favorites, 'saveOnExit': saved.get('saveOnExit', saved.get('autoSave',False)) is True, 'onboardingComplete': saved.get('onboardingComplete') is True}
@@ -4165,6 +4203,7 @@ class StudioServer(ThreadingHTTPServer):
         import tempfile
         with self.display_lock:
             saved = load(self.display_path)
+            before = dict(saved)
             previous = saved.get('cachePath', '')
             active = cache_root()
             if payload is not None:
@@ -4195,7 +4234,7 @@ class StudioServer(ThreadingHTTPServer):
                         os.environ['STUDIO_CACHE_ROOT'] = str(target)
                         self.use_location({'mods': str(old_store.mods), 'workshop': str(old_store.workshop),
                                            'game': str(old_store.game), 'extraMods': list(map(str, old_store.extra_mods))}, migrate_cache=False)
-                        self._keep_display(saved)
+                        self._keep_display(saved, before)
                     except Exception:
                         self.store = old_store
                         self.resources = ResourceJobs(old_store, self.web_root/'extract_game_assets.py')
@@ -4207,7 +4246,7 @@ class StudioServer(ThreadingHTTPServer):
                 else:
                     # Pin the old root before committing the preference.
                     os.environ['STUDIO_CACHE_ROOT'] = str(active)
-                    self._keep_display(saved)
+                    self._keep_display(saved, before)
                 saved_cache_path.cache_clear()
                 previous = str(target)
             path = str(previous or '')
@@ -4240,7 +4279,7 @@ class StudioServer(ThreadingHTTPServer):
         state['errorLogs'] = self.error_logs.status()
         from storage_paths import storage_info
         state['storage'] = storage_info(self.store.game)
-        state['needsPreparation'] = bool(state.get('active')) and not self.store.catalog_prepared()
+        state['needsPreparation'] = bool(state.get('active')) and (not self.store.catalog_prepared() or self.store.catalog_outdated())
         root, exists, readable = self.store.mods, False, True
         try:
             exists = root.is_dir()
@@ -4287,7 +4326,7 @@ class StudioServer(ThreadingHTTPServer):
     def select_game(self, path):
         self.require_location_idle()
         try: row = self.locations.choose(path)
-        except (ValueError, TypeError): raise ApiError("请选择包含 StudentAge.exe 和 StudentAge_Data 的游戏文件夹。")
+        except (ValueError, TypeError) as error: raise ApiError(wording.told(error, "请选择包含 StudentAge.exe 和 StudentAge_Data 的游戏文件夹。"))
         self.use_location(row)
         return self.location_state()
 
@@ -4306,13 +4345,22 @@ class StudioServer(ThreadingHTTPServer):
 
     def prepare_game(self):
         if not self.location_state().get('active'): raise ApiError("请先选择游戏目录。",409)
-        if not self.store.catalog_prepared():
+        before = self.store.catalog_prepared()
+        if not before or self.store.catalog_outdated():
+            tried = self.store._cfg_bundles() if before else None
+            self.store.original_dialogue.close()  # Windows replaces no file that is open
             try:
-                result = subprocess.run(worker_command(self.web_root / 'extract_catalog.py',self.store.game), capture_output=True, text=True, encoding='utf-8', timeout=180, **process_options())
+                try:
+                    result = subprocess.run(worker_command(self.web_root / 'extract_catalog.py',self.store.game), capture_output=True, text=True, encoding='utf-8', timeout=180, **process_options())
+                except subprocess.TimeoutExpired: raise ApiError("游戏配置读取超时，请重试。",503)
                 if result.returncode:
                     cause = wording.output(result.stderr, '')
                     raise ApiError("游戏配置读取失败" + ('：' + cause if cause else '') + '。' + ('' if '请' in cause else "请检查游戏文件完整性和目录写入权限。"),503) from RuntimeError((result.stderr or '')[-4000:])
-            except subprocess.TimeoutExpired: raise ApiError("游戏配置读取超时，请重试。",503)
+            except ApiError as error:
+                if not before: raise
+                # The game has been updated and its new tables cannot be read. Those of the version before are still there to work with.
+                self.store._catalog_tried = tried
+                self.error_logs.write(error, operation='读取更新后的游戏配置')
         return self.location_state()
 
 
@@ -5000,6 +5048,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             if route == "/api/audio-refresh":
                 return self.send_json(self.server.audio_resources.start(retry=True), 202)
             if route == "/api/resource-refresh":
+                if self.server.store.catalog_outdated(): self.server.prepare_game()
                 return self.send_json(self.server.resources.start(retry=True), 202)
             if route == "/api/editor-music":
                 import editor_music

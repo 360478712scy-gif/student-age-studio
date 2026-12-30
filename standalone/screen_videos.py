@@ -29,7 +29,7 @@ def _link(path):
 
 
 def _within(api, root, relative):
-    if not isinstance(relative, str) or '..' in relative:
+    if not isinstance(relative, str) or '..' in relative.replace('\\', '/').split('/'):
         raise api.ApiError('视频必须使用 ScreenVideo 目录内的相对路径。', 422)
     path = api.safe_path(root, relative)
     cursor = root

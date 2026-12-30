@@ -20,6 +20,7 @@ from pathlib import Path
 import save_review
 import wording
 from platform_support import lock_file, patience, unlock_file
+from user_preferences import settled
 
 ROWS = re.compile(r'[A-Za-z][A-Za-z0-9_]*Cfg')
 MANIFEST = '@manifest'
@@ -830,6 +831,8 @@ def _change_versions(project, change, api):
                 with (folder / (_key(project) + '.lock')).open('a+b') as stream:
                     lock_file(stream)
                     try:
+                        for some in _version_folders():
+                            settled(some / (_key(project) + '.json'))  # what cannot be read stays beside it
                         items = change(versions(project))[-300:]
                         for other in _version_folders():
                             if other != folder:

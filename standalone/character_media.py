@@ -33,7 +33,7 @@ def expand(catalog,items,mode,person=''):
                 files=sorted((game_cache(catalog.store.game) / 'native-models-v1').glob(model+'-*/model.json'))
                 layers={}
                 if files:
-                    try:layers=json.loads(files[-1].read_text()).get('layers',{}).get('Cloth',{})
+                    try:layers=json.loads(files[-1].read_text(encoding='utf-8')).get('layers',{}).get('Cloth',{})
                     except (OSError,ValueError):pass
                 clothes={};seen=set()
                 for key,value in layers.items():

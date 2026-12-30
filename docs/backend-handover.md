@@ -69,9 +69,11 @@ python3 tools/build_knowledge.py --check                # 资料库是否已重�
 
 句子的排列有两种。选择对话的窗口与 AI 工具按剧本的读法（`original_dialogue.read_in_order`）：选项的一支读完再读下一支，最后是汇合后的句子。剧情页按 `editor-state.json` 的 `order`，用对话夹写的分支与前者一致，没有对话夹的沿第一支走到底，其余分支排在后面（`app.js` 的 `graphOrder`）。
 
-用户设置、模组设置、界面状态、备份位置与备份设置由 `user_preferences` 读取，写入前经 `latest`：内容损坏的另存为 `.damaged`，无法打开的改名保留，两者都不可行时不写入并说明原因。备份设置无法读取时不自动清理旧备份。
+用户设置、模组设置、界面状态、游戏位置、备份位置与备份设置、助手设置与密钥、被替换的内容、播放器设置由 `user_preferences` 读取，写入前经 `latest`：内容损坏的另存为 `.damaged`，无法打开的改名保留，两者都不可行时不写入并说明原因。备份设置无法读取时不自动清理旧备份。
 
-只随模组保存、不进入游戏的内容放在 `StudentAgeStudio/`：`event-folders.json` 剧情线、`event-notes.json` 状态与备注、`outlines.json` 大纲（`link` 为写成的事件，`marks` 为作者标记的写到哪一段、哪一句，两项均不交给助手；`helped` 表示助手参与过，此时才在标题栏显示“确认大纲”）、`audio-cues.json` 音乐范围、`editor-state.json` 顺序与前提。发布时不上传前三项。
+只随模组保存、不进入游戏的内容放在 `StudentAgeStudio/`：`event-folders.json` 剧情线、`event-notes.json` 状态与备注、`outlines.json` 大纲（`link` 为写成的事件，`marks` 为作者标记的写到哪一段、哪一句，两项均不交给助手；`helped` 表示助手参与过，此时才在标题栏显示“确认大纲”）、`audio-cues.json` 音乐范围、`editor-state.json` 顺序与前提。发布时不上传前三项与 `library-imports.json`（内含素材在本机的原路径）。`workshop.json` 等三个文件记录所关联的工坊条目，不随副本与合并带走。
+
+原版表格由 `extract_catalog.py` 读入缓存，末尾的 `cfgBundles` 记录读自哪些文件。游戏更新或增减扩展内容后 `StudioStore.catalog_outdated` 为真，下次启动、AI 工具首次使用或点击“重新读取”时重新读取；新表格读不出时继续使用原有的。
 
 ## 未完成
 

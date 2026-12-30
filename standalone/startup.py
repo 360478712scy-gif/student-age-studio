@@ -32,7 +32,7 @@ class StartupPreparation:
                 return self.get()
             self.state = self.initial_state('running')
             # Reading the tables is all that is needed to begin; with them in place the window need not ask twice.
-            self.state['editorReady'] = self.server.store.catalog_prepared()
+            self.state['editorReady'] = self.server.store.catalog_prepared() and not self.server.store.catalog_outdated()
             self.state['showProgress'] = not folders_only and not self.cache_completed()
         threading.Thread(target=self.run, args=(preferred, folders_only), daemon=True).start()
         return self.get()
@@ -40,11 +40,11 @@ class StartupPreparation:
     def cache_completed(self):
         root = game_cache(self.server.store.game)
         try:
-            return json.loads((root/'initial-cache-complete.json').read_text()).get('complete') is True
+            return json.loads((root/'initial-cache-complete.json').read_text(encoding='utf-8')).get('complete') is True
         except (OSError, ValueError, AttributeError):
             # Older clients persisted this checkpoint after their first full UI pass.
             try:
-                saved = json.loads((root/'warmup-ui-v2.json').read_text())
+                saved = json.loads((root/'warmup-ui-v2.json').read_text(encoding='utf-8'))
                 return isinstance(saved, dict) and 'signature' in saved and not saved.get('warnings')
             except (OSError, ValueError):
                 return False
@@ -58,8 +58,9 @@ class StartupPreparation:
             # selected game's resources with this run's progress state.
             jobs_by_kind = [('原版图片', app.resources), ('原版声音', app.audio_resources)]
             media_warmup = getattr(app, 'media_warmup', None)
-            if not folders_only and store.game.is_dir() and not store.catalog_prepared():
-                self.update(phase='首次读取原版游戏配置')
+            first = not store.catalog_prepared()
+            if not folders_only and store.game.is_dir() and (first or store.catalog_outdated()):
+                self.update(phase='首次读取原版游戏配置' if first else '游戏已更新，正在重新读取原版配置')
                 try:
                     app.prepare_game()
                 except Exception as error:

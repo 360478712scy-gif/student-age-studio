@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 import gameplay_features
+from workshop_publish import BINDING_FILES
 
 PERSON_TABLES = {'PersonCfg': '人物', 'PersonGrowCfg': '人物成长', 'KZoneProfileCfg': '企鹅个人档', 'ModFaceCfg': '人物表情',
                  'BirthdayPaintGuessCfg': '生日画作'}
@@ -287,7 +288,7 @@ def merge(store, project_ids, choices=None, name=''):
                 if not folder.is_dir():
                     continue
                 for file in folder.iterdir():
-                    if file.is_symlink() or not file.is_file():
+                    if file.is_symlink() or not file.is_file() or file.name in BINDING_FILES:
                         continue
                     if file.name == 'editor-state.json':
                         try: states.append(api.read_json(file, {}))

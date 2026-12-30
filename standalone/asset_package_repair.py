@@ -7,12 +7,12 @@ import json
 import re
 from pathlib import PurePosixPath
 
-FIELDS = {
-    'BgCfg.json': {'url'}, 'CGCfg.json': {'urls'},
-    'ModFaceCfg.json': {'icon', 'icon_xx'}, 'PersonCfg.json': {'url', 'url2'},
-    'KZoneContentCfg.json': {'imgs'}, 'KZoneAvatarCfg.json': {'icon'},
-    'ItemCfg.json': {'icon'}, 'AudioCfg.json': {'url'},
-}
+from gameplay_features import PACKED
+
+PICTURED = re.compile('url|icon|img|texture|photo|bg', re.I)
+# Every field of the game's tables that can hold the path of a picture or a sound. What is no path into this mod is left alone by `rewrite`.
+FIELDS = {'GlobalAchCfg.json': {'texture'}, 'WikiCfg.json': {'imgs'}, **{table + '.json': found for table, schema in PACKED.items()
+          if (found := {f['name'] for f in schema['fields'] if f['type'] in ('string', 'list<string>') and PICTURED.search(f['name'])})}}
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"', re.S)
 
 

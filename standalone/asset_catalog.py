@@ -246,7 +246,8 @@ class AssetCatalog:
                             remaining -= min(4096, remaining)
                         if total != expected: raise ValueError()
                         info['duration'] = frames / rate
-                except (wave.Error, EOFError, ValueError): self.error('WAV 音频不完整或无法解码。', 422)
+                except (wave.Error, EOFError, ValueError) as error:
+                    if 'unknown format' not in str(error): self.error('WAV 音频不完整或无法解码。', 422)  # 32-bit float is whole and gets converted when it is imported
         else:
             if path.suffix.lower() not in IMAGES: self.error('请选择 PNG、JPEG、WebP、BMP 或 TGA 图片。')
             if self.api.Image is None: self.error('缺少图片解码组件。', 503)
@@ -258,7 +259,7 @@ class AssetCatalog:
                     # while halving Defender-scanned reads on Windows.
                     data = path.read_bytes()
                     with self.api.Image.open(io.BytesIO(data)) as image:
-                        if image.format not in {'PNG', 'JPEG', 'WEBP', 'BMP', 'TGA'}:
+                        if image.format not in {'PNG', 'JPEG', 'MPO', 'WEBP', 'BMP', 'TGA'}:
                             self.error('图片实际格式必须为 PNG、JPEG、WebP、BMP 或 TGA。', 422)
                         info = {'width': image.width, 'height': image.height, 'size': fingerprint[1]}
                         image.verify()

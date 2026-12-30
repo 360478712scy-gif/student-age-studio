@@ -214,11 +214,12 @@ class Studio:
     def prepare(self):
         """The editor reads the original's tables when it starts. After an update of the game an AI tool may be the first to
         need them; without them every original person, event and place would look as if it did not exist."""
-        if self.store.catalog_prepared():
+        if self.store.catalog_prepared() and not self.store.catalog_outdated():
             return
         try:
             command = server.worker_command(Path(server.__file__).with_name('extract_catalog.py'), self.store.game)
             subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=180, **server.process_options())
+            self.store._catalog_tried = self.store._cfg_bundles()  # not once more for every tool when the new tables cannot be read
         except (OSError, subprocess.SubprocessError):
             pass
         if not self.store.catalog_prepared():

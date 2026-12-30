@@ -25,6 +25,7 @@ from pathlib import Path
 import assistant_changes as changes
 import assistant_links as links
 import assistant_memory
+import user_preferences
 import wording
 from platform_support import replace_file
 
@@ -88,16 +89,27 @@ class Secrets:
 
     def all(self):
         try:
-            value = json.loads(self._protect(self.path.read_bytes(), undo=True).decode('utf-8'))
-            return value if isinstance(value, dict) else {}
-        except (OSError, ValueError):
+            return self._read(self.path.read_bytes()) or {}
+        except OSError:
             return {}
+
+    def _read(self, raw):
+        """The keys in the file, or None when they cannot be made out: a damaged file, or one of another user of this computer."""
+        try:
+            value = json.loads(self._protect(raw, undo=True).decode('utf-8'))
+            return value if isinstance(value, dict) else None
+        except (OSError, ValueError):
+            return None
 
     def get(self, name):
         return self.all().get(name) or ''
 
     def set(self, name, key):
-        value = self.all()
+        raw = self.path.read_bytes() if self.path.exists() else None  # a file that does not open is not replaced: the error says why
+        value = {} if raw is None else self._read(raw)
+        if value is None:
+            value = {}
+            user_preferences.copy_aside(self.path, raw)
         if key:
             value[name] = key
         else:
@@ -153,12 +165,15 @@ class Assistant:
 
     # ── settings ──
     def settings(self):
-        value = _load(self.root / 'settings.json', {})
-        return {'mode': 'auto', 'work': 'story', 'custom': [], 'media': {}, 'look': True, **value}  # look: whether every chapter the editor writes is gone over by its pictures
+        return self._filled(user_preferences.read(self.root / 'settings.json'))
+
+    @staticmethod
+    def _filled(value):
+        return {'mode': 'auto', 'work': 'story', 'custom': [], 'media': {}, 'look': True, **(value or {})}  # look: whether every chapter the editor writes is gone over by its pictures
 
     def configure(self, change):
         with self.settings_lock:
-            value = self.settings()
+            value = self._filled(user_preferences.latest(self.root / 'settings.json', self.api, '助手设置'))
             for key in ('mode', 'work', 'last', 'hidden', 'media', 'follow', 'voice', 'look'):
                 if key in change:
                     value[key] = change[key]
@@ -621,7 +636,10 @@ class Assistant:
 
     def configure_last(self, s):
         with self.settings_lock:
-            value = self.settings()
+            try:
+                value = self._filled(user_preferences.latest(self.root / 'settings.json', self.api, '助手设置'))
+            except self.api.ApiError:
+                return  # what was chosen last is not worth stopping an answer for
             last = {'link': s.data['link'], 'model': s.data['model'], 'effort': s.data['effort']}
             if value.get('last') != last:
                 value['last'] = last

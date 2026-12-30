@@ -2,10 +2,13 @@
 
 Subscribed workshop mods are only hidden from this editor's list. Their Steam files stay.
 """
+import errno
 import os
 import secrets
 import shutil
 import time
+
+import wording
 
 
 def _release_open_files(store, project):
@@ -24,6 +27,24 @@ def _hide_subscribed(store, project):
     saved,ignored=prefs.prepare({'ignoredProjectIds':[*prefs.ignored,project.id]})
     prefs.apply(saved,ignored)
     return {'ok':True,'hidden':True,'name':project.name,'projects':[p.public() for p in store.projects()]}
+
+
+BUSY='这个模组正在被占用，暂时移不走。请先关闭正在使用它的游戏或窗口后再删除。'
+
+
+def _across(source,destination,api):
+    """To another drive: nothing is deleted before everything has arrived there and the folder can be moved as a whole."""
+    aside=source.with_name(source.name+'.removed-'+secrets.token_hex(4))
+    try:shutil.copytree(source,destination,symlinks=True)
+    except OSError as error:
+        shutil.rmtree(destination,ignore_errors=True)
+        raise api.ApiError('模组没有删除，无法移到另一个磁盘：'+wording.why(error)+'。',507) from error
+    try:os.rename(source,aside)
+    except OSError as error:
+        shutil.rmtree(destination,ignore_errors=True)
+        raise api.ApiError(BUSY,409) from error
+    (aside/'manifest.json').unlink(missing_ok=True)  # whatever cannot be deleted is no mod any more
+    shutil.rmtree(aside,ignore_errors=True)
 
 
 def remove(store,payload,api):
@@ -47,9 +68,9 @@ def remove(store,payload,api):
         _release_open_files(store, project)
         try:
             os.rename(source, destination)
-        except OSError:
-            try:shutil.move(str(source),str(destination))
-            except OSError as error:raise api.ApiError('这个模组正在被占用，暂时移不走。请先关闭正在使用它的游戏或窗口后再删除。',409) from error
+        except OSError as error:
+            if error.errno!=errno.EXDEV:raise api.ApiError(BUSY,409) from error
+            _across(source,destination,api)
         if source.exists():raise api.ApiError('模组文件夹仍在原处，没有从列表移除。',409)
         store.extra_mods=[p for p in store.extra_mods if p.resolve()!=source]
         store._project_paths.pop(project.id,None)

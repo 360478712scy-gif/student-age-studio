@@ -54,7 +54,9 @@ WORKSHOP_TAGS = {'剧情', '其他'}
 # like the game's own publisher. Our sidecar must never leave the machine.
 STAGING_SKIP_DIRS = {'Backups'}
 # Storylines, remarks and other working notes are the author's own and stay on this computer.
-STAGING_SKIP_FILES = {'event-notes.json', 'event-folders.json', 'outlines.json', '.save.lock', 'workshop.json', 'workshop-pending.json', 'workshop-binding-backup.json'}
+# The list of imported files says where they lay on this computer, often with the name of its user.
+BINDING_FILES = {'workshop.json', 'workshop-pending.json', 'workshop-binding-backup.json'}  # the Workshop item of this one mod: a copy of the mod is no version of it
+STAGING_SKIP_FILES = {'event-notes.json', 'event-folders.json', 'outlines.json', 'library-imports.json', '.save.lock', *BINDING_FILES}
 
 
 class PublishError(Exception):
@@ -92,6 +94,19 @@ def read_sidecar(project):
         return {}
     except (OSError, ValueError, TypeError) as error:
         raise PublishError('本地工坊绑定损坏或无法读取，请先修复，不能自动创建新条目。', 409, 'publish_binding_invalid') from error
+
+
+def published_id(project, manifest):
+    """The Workshop item of a mod, "0" when there is none or nobody can tell."""
+    try:
+        return str(int(read_sidecar(project).get('publishedFileId', (manifest.get('metadata') or {}).get('id')) or 0))
+    except (PublishError, ValueError, TypeError, AttributeError):
+        return '0'
+
+
+def _usable(tags):
+    """The tags of the mod itself that the Workshop knows. Those of older versions of the editor are left out instead of keeping the mod from being published."""
+    return [tag.strip() for tag in tags if isinstance(tag, str) and tag.strip() in WORKSHOP_TAGS] if isinstance(tags, list) else []
 
 
 def publish_files(project):
@@ -187,7 +202,7 @@ def normalize_payload(api, project, manifest, payload):
     title = payload.get('title', manifest.get('title', ''))
     description = payload.get('description', manifest.get('description', ''))
     visibility = payload.get('visibility', VISIBILITY_PRIVATE)
-    tags = payload.get('tags', manifest.get('tags', []))
+    tags = payload['tags'] if 'tags' in payload else _usable(manifest.get('tags'))
     change_note = payload.get('changeNote', CHANGE_NOTE_DEFAULT)
     if not isinstance(title, str) or not title.strip():
         raise PublishError('请填写模组标题。', 422, 'publish_title_missing')
@@ -408,8 +423,8 @@ class Publisher:
         return {'currentJob': current_job, 'ready': steam['available'] and manifest_check['ok'] and preview_check['ok'] and binding_check['ok'],
                 'steam': steam, 'manifest': manifest_check, 'preview': preview_check, 'binding': binding_check,
                 'revision': revision, 'fields': fields, 'defaults': {'title': manifest.get('title', project.name),
-                'description': manifest.get('description', ''), 'tags': manifest.get('tags', []),
-                'visibility': binding.get('visibility', VISIBILITY_PRIVATE)}, 'warnings': []}
+                'description': manifest.get('description', ''), 'tags': _usable(manifest.get('tags')),
+                'visibility': binding.get('visibility', manifest.get('visible') if manifest.get('visible') in VISIBILITIES else VISIBILITY_PRIVATE)}, 'warnings': []}
 
     def start(self, store, api, payload, bridge=None):
         if not isinstance(payload, dict):
@@ -628,7 +643,8 @@ class Publisher:
         for label, setter, value in setters:
             _check_cancelled(job)
             if not setter(handle, value):
-                raise PublishError('Steam 拒绝了' + label + '设置。', 502, 'steam_set_failed')
+                longest = {'标题': TITLE_MAX, '简介': DESCRIPTION_MAX}.get(label)  # Steam counts bytes, and a Chinese character has three
+                raise PublishError('Steam 拒绝了' + label + '设置' + (f'：内容过长，请控制在 {longest // 3} 个汉字以内。' if longest and len(value.encode()) > longest else '。'), 502, 'steam_set_failed')
         _check_cancelled(job)
         job.state, job.phase, job.submitted = 'uploading', '正在上传', True
         def progress(value):

@@ -65,7 +65,7 @@ class MediaWarmup:
 
     def load_attempts(self):
         if self.attempts is None:
-            try: data=json.loads(self.attempts_path().read_text())
+            try: data=json.loads(self.attempts_path().read_text(encoding='utf-8'))
             except (OSError, ValueError): data={}
             self.attempts=data if isinstance(data, dict) else {}
         return self.attempts
@@ -175,7 +175,7 @@ class MediaWarmup:
         # Failed optional assets retry after a pause, or immediately on change.
         path=game_cache(store.game)/('warmup-'+kind+'-v2.json')
         if warnings is None:
-            try: saved=self.checkpoints.get(str(path)) or json.loads(path.read_text())
+            try: saved=self.checkpoints.get(str(path)) or json.loads(path.read_text(encoding='utf-8'))
             except (OSError,ValueError): return None
             if not isinstance(saved,dict): return None
             self.checkpoints[str(path)]=saved
@@ -307,7 +307,7 @@ class MediaWarmup:
     def scan_media(self,store,projects,warnings,start=0,span=30):
         cache=game_cache(store.game)
         manifest=auxiliary_cache(store.asset_catalog.settings_path.parent,'AssetCache/media-warmup-v1.json')
-        try: previous=json.loads(manifest.read_text())
+        try: previous=json.loads(manifest.read_text(encoding='utf-8'))
         except (OSError,ValueError): previous={}
         roots=[cache/name for name in ['assets','audio-cache','portrait-cache','minigame-images-v1','preview-ui-v1','space-ui-v1','social-media-v1']] + [p.path for p in projects]
         roots += [Path(row['path']) for row in store.asset_catalog.folders()['folders'].values() if row.get('path')]
