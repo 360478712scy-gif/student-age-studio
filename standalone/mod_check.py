@@ -307,6 +307,9 @@ def _note(row, ctx):
     to = _one(ctx, ['KZoneMessageBoardCfg'], row['reply']) if row.get('reply') else None
     if to and len(_list(to.get('roles'))) > 1 and to['roles'][1] != roles[1]:
         yield 'bad', f'所回复的留言{quote(to.get("content"))}在“{ctx.called("PersonCfg", to["roles"][1])}”的空间，本条写在“{ctx.called("PersonCfg", roles[1])}”的空间，不会显示。', {'put': {'roles': [roles[0], to['roles'][1]]}}
+    if to and ident < int(row['reply']):  # KZoneData.Init goes through the table once, from the first number to the last
+        yield 'bad', '本条的编号小于所回复的留言，不会显示。', {'fix': f'save_records 用大于 {row["reply"]} 的编号新建相同内容的回复，再删除 {ident}。'}
+        return
     if ident in ctx.brought()['notes']:
         return
     (rounds, timed), (early, waits) = when(cond), ctx.earliest(cond)
@@ -514,7 +517,14 @@ def _bounds(a, b):
 
 def _against(a, b):
     """One of these two conditions always holds."""
-    if a[0] == b[0] and len(a) == len(b) == 3 and (a[1] == -b[1] and a[2] == b[2] and (a[0], abs(a[1])) in EITHER or a[0] == 1 and a[1] == b[1] and a[1] in (20, 97, 99) and a[2] != b[2]):
+    if a[:2] == b[:2] == [52, 1] and {a[2], b[2]} == {1, -1} or len(a) == len(b) == 4 and a[:2] == b[:2] == [52, 2] and a[2] == -b[2] and a[3] == b[3]:  # somebody or nobody; this one or not
+        return True
+    if a[0] == b[0] == 2 and {a[1], b[1]} == {100, -100} and a[2] == b[2]:  # from this round on, and before it
+        return True
+    if len(a) == len(b) == 4 and a[:2] == b[:2] == [1, 12] and {a[2], b[2]} == {1, -1}:  # at least this class, and at most the one before
+        low, high = (a, b) if a[2] == 1 else (b, a)
+        return low[3] <= high[3] + 1
+    if a[0] == b[0] and a[:2] not in ([15, 1], [15, -1]) and len(a) == len(b) == 3 and (a[1] == -b[1] and a[2] == b[2] and (a[0], abs(a[1])) in EITHER or a[0] == 1 and a[1] == b[1] and a[1] in (20, 97, 99) and a[2] != b[2]):
         return True
     both = _bounds(a, b)
     return bool(both and both[0][-1] <= both[1][-1])
@@ -552,7 +562,10 @@ def _story(ctx, found):
         if offered:  # the game leaves such a line before it would show them
             for target in offered:
                 choices.setdefault(target, []).append(key)
-            if not str(value('content') or '').strip():
+            idle = all(_dead(options[str(o)]) and not options[str(o)].get('effect') and str(options[str(o)].get('content') or '').strip() in ('', '确定') if str(o) in options else False for o in offered) and not _ids(value('nextTalk'))
+            if idle:
+                pass  # nothing but “确定” at the very end: skipping it changes nothing, and the original ends like that as well
+            elif not str(value('content') or '').strip():
                 found('bad', 'TalkCfg', key, '没有台词的对话会被游戏跳过，这一句的选项不会出现。', kind='options_skipped')
             elif any(isinstance(a, list) and len(a) > 1 and a[1] == 5001 for a in roles):
                 found('bad', 'TalkCfg', key, '本句带有纸条，关闭纸条后直接进入下一句，选项不会出现。请将选项移到下一句。', kind='options_skipped')
@@ -904,8 +917,8 @@ def _demands(ctx, found):
             value = row[place]
             if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0 or {'ToggleCfg', 'TextCfg'} & set(targets):
                 continue  # switches and texts may be plain numbers the game accepts without a record
-            if kind == 'effect' and row[:2] == [60, 1] and ctx.has('BookCfg', value):
-                continue  # the game hands over a book as well when a thing is given
+            if kind == 'effect' and row[0] == 60 and abs(row[1]) in (1, 2, 100) and (ctx.has('BookCfg', value) or ctx.has('ItemCfg', value)):
+                continue  # what is given or taken away is told apart by its number, however it is written
             if targets[0] in wanted or ctx.known(' / '.join(targets)) and not ctx.has(' / '.join(targets), value):  # a table nobody has read (knowledge, achievements) says nothing about its records
                 yield targets[0], int(value)
 
@@ -941,7 +954,7 @@ def _demands(ctx, found):
         for name, title, kind in ctx.orders(table):
             for key, row in ctx.rows(table).items() if kind == 'condition' else ():
                 rows = [r for r in _list(row.get(name)) if isinstance(r, list) and len(r) > 2] if row.get(name) else ()
-                if not rows:
+                if not rows or story and int(key) in ctx.brought()['shown']:  # shown by a dialogue or a choice at once, whatever its conditions say
                     continue
                 (rounds, timed), end = when(rows), '不会触发。' if story else '永远不会满足。'
                 for r in rows if (table, name) != ('IntentCfg', 'demand') else ():
@@ -996,17 +1009,15 @@ def _coming(ctx, found):
                 break
 
 
-UNLIT = {2, 20, 21, 22, 62, 520, 521, 522, 523}  # taken from a list of their own when somebody is met or a thing is used, never from the queue
-
-
 def _unlit(ctx, found):
     """A story that brings up an event of such a kind: CommonEvtMgr.NewRound empties the queue, and it is never played for that reason."""
+    from studio_plot import LIT
     events = ctx.every('EvtCfg')
     for table in ('TalkCfg', 'OptionCfg'):
         for key, row in ctx.rows(table).items():
             for e in [*_list(row.get('effect')), *_list(row.get('effect2'))] if isinstance(row, dict) and (row.get('effect') or row.get('effect2')) else ():
                 there = events.get(str(e[2])) if isinstance(e, list) and len(e) > 2 and e[:2] == [50, 100] else None
-                if there and _amount(there.get('type')) in UNLIT:
+                if there and _amount(there.get('type')) not in LIT:  # taken from a list of their own when somebody is met, a thing is used or a round ends, never from the queue
                     found('bad', table, key, f'效果“后续触发事件「{there.get("title") or e[2]}」”不起作用：该事件的触发时机为“{kind_text(there)}”，不能由其他剧情引出。', kind='unlit', then=int(e[2]))
 
 
@@ -1055,14 +1066,16 @@ def _phone(ctx, found):
         return
     sent, answers = ctx.brought()['messages'], {i for r in ctx.every('PhoneMsgCfg').values() for i in _ids(r.get('next'))}
     for key, row in rows.items():
-        ident = int(key)
+        ident, goes_on = int(key), next((ctx.every('PhoneMsgCfg').get(str(i)) for i in _ids(row.get('next'))[:1]), None)
+        if (ident % 100 == 1 or ident in sent) and ident not in answers and row.get('role') and goes_on and goes_on.get('role') and row != ctx.store.catalog_rows('PhoneMsgCfg').get(key):
+            found('bad', 'PhoneMsgCfg', key, f'首条短信之后须由主角回复，对方接着发的{quote(goes_on.get("content"))}不会出现。', kind='no_answer', fix=f'把两条合并为一条，或在中间加一条主角的回复：save_messages {{"message": {ident}}} 重写整段。')
         if ident in sent or ident in answers:
             continue
         if ident % 100 == 1:
             if not row.get('cond'):
                 found('warn', 'PhoneMsgCfg', key, '没有发送条件，也没有剧情发送，玩家不会收到。', kind='unsent')
         elif row.get('cond'):
-            found('bad', 'PhoneMsgCfg', key, '只有编号以 01 结尾的短信会按条件发送，玩家不会收到。', kind='unsent')
+            found('bad', 'PhoneMsgCfg', key, '只有编号以 01 结尾的短信会按条件发送，玩家不会收到。', kind='misnumbered', fix=f'接在前一条短信之后：save_records 在那一条的 next 中写入 {ident}；单独发送：save_messages 新建一段相同内容的短信，再删除本条。')
         else:
             open_ = [r for k, r in rows.items() if int(k) // 100 == ident // 100 and int(k) < ident and not _ids(r.get('next')) and r.get('role') != row.get('role')]
             before = max(open_, key=lambda r: r['id'], default=None) if all(type(r.get('id')) is int for r in open_) else None

@@ -322,6 +322,8 @@ class Thread:
                 item = self.item(item)
                 if item.get('then'):
                     raise AgentError('then 只用于主角的回复。对方接着说的内容直接写在后面。')
+                if tails == [self.root]:  # PhoneMgr.PostMsg hands over the first message alone, only an answer brings the next one
+                    raise AgentError('短信的第一条之后须由主角回复，对方接着发的下一条不会出现。请把两条合并为一条，或在中间写 replies。')
                 ident = self.put(self.who, item, tails, True)
                 self.join(tails, [ident])
                 tails = [ident]

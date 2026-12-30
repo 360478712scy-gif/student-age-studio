@@ -236,10 +236,10 @@ WHEN = {
     '社交时': (2, 'person', False), '交谈时': (20, 'person', False), '打招呼时': (21, 'person', False), '赠送生日礼物时': (523, 'person', False), '谈论话题时': (22, 'person', False), '与恋人社交时': (522, 'person', False), '表白时': (520, 'person', False),
     '执行指定行动时': (4, 'action', False), '使用物品时': (62, 'item', False), '持有指定状态时': (60, 'state', True), '点击场景物件时': (30, 'object', False), '社团活动时': (131, 'club', False), '查询成绩时': (41, None, False),
     '进入地点时': (900, 'place', True), '离开地点时': (800, 'place', True), '遇到路人': (61, 'person', True), '随机遇到路人': (63, 'person', True), '接听来电时': (71, 'person', True), '拨打电话时': (70, 'person', True),
-    '生日派对': (37, None, False), '漫展': (36, None, False), '世博会': (38, None, False), '考试': (40, None, True), '学习': (42, None, False), '高考': (500, None, False), '由其他剧情引出': (0, None, False),
+    '生日派对': (37, None, False), '漫展': (36, None, True), '世博会': (38, None, False), '考试': (40, None, True), '学习': (42, None, False), '高考': (500, None, False), '由其他剧情引出': (0, None, False),
 }
 # The game never starts these without a condition; entering or leaving a place is played from its queue, which skips empty ones.
-NEEDS_CONDITION = {0, 1, 3, 10, 12, 14, 16, 40, 50, 51, 60, 61, 63, 70, 71, 80, 90, 101, 102, *range(801, 900), *range(901, 1000)}
+NEEDS_CONDITION = {0, 1, 3, 10, 12, 14, 16, 36, 40, 50, 51, 60, 61, 63, 70, 71, 80, 90, 101, 102, *range(801, 900), *range(901, 1000)}
 ALWAYS, NEVER = [999, 1000], [999, 999]  # holds in any case; holds never, which is how an event is switched off
 NO_LINES = {36, 37, 38, 50, 51, 60}  # only these run the event's own effect
 KIND = {v[0]: k for k, v in reversed(list(WHEN.items()))}
@@ -443,6 +443,8 @@ class Logic:
                 table = (p.get('range') or {}).get('table')
                 if table and p['index'] < len(row) and row[p['index']] and not exists(table, row[p['index']]):
                     value, other = row[p['index']], {'ItemCfg': ('BookCfg', '书籍', 2), 'BookCfg': ('ItemCfg', '物品', 1)}.get(table)
+                    if kind == 'effect' and other and row[0] == 60 and abs(row[1]) in (1, 2, 100) and exists(other[0], value):
+                        continue  # what is given or taken away is told apart by its number, however it is written
                     swap = f'{value} 是{other[1]}“{name(other[0], value)}”，应写 {[60, other[2] if row[1] > 0 else -other[2], value, *(row[3:4] if other[2] == 1 and kind == "effect" else [])]}。' if other and row[0] == 60 and abs(row[1]) in (1, 2) and exists(other[0], value) else ''
                     out.append(f'“{self.say(kind, row, name)}”引用了不存在的{p.get("label") or table}：{value}。' + swap)
         return out

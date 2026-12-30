@@ -1045,7 +1045,7 @@ def save(author, mod, outline, ident=None, confirmed=False, told=None):
             traceback.print_exc(file=sys.stderr)
         if found and told is not None:
             told.add(mark)
-    row, waits = settled(before, row, confirmed)
+    row, waits = settled(before, keyed(row), confirmed)  # names of chapters become their keys: a chapter may be renamed later
     out = put(author, pid, key, before, row, id=int(key), title=row['title'], state=row['state'], **({'waiting': True} if waits else {}))
     project, doc = author._load(mod)
     apart_, around = ({}, []) if waits else _all_apart(author, project, doc, key, rows(author, pid))

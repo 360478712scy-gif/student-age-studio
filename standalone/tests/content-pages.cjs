@@ -32,5 +32,7 @@ const tables={
  // Small tables open where they are written.
  const where=async(t,id)=>{await page.evaluate(([t,id])=>DeskShell.openRecord(t,id,''),[t,id]);await page.waitForTimeout(300*PACE);return page.evaluate(()=>[DeskHost.page.def0.id,DeskHost.page.table,String(DeskHost.page.id)]);};
  assert.deepEqual(await where('PersonGrowCfg','9002'),['persons','PersonCfg','9002']);assert.deepEqual(await where('KZoneMessageBoardCfg','900101'),['space','KZoneProfileCfg','9001']);assert.deepEqual(await where('KZoneMessageBoardCfg','1000000'),['space','KZoneProfileCfg','9001'],'its number says nothing about the host');
+ // What is gone is said to be gone.
+ for(const [t,id]of [['KZoneMessageBoardCfg','1999999'],['ItemCfg','1999999']]){await page.evaluate(()=>document.querySelectorAll('.toast').forEach(n=>n.remove()));await page.evaluate(([t,id])=>DeskShell.openRecord(t,id,''),[t,id]);await page.waitForFunction(()=>/未找到这条内容/.test(document.querySelector('#toast-region')?.textContent||''));}
  assert.deepEqual(errors,[]);console.log('ok');
 }finally{await browser?.close();await server?.stop?.();}})().catch(e=>{console.error(e);process.exit(1);});

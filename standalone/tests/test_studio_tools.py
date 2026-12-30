@@ -1740,6 +1740,30 @@ class Wishes(Tools):
         event, (first, ask, last) = self.event({'text': '一'}, {'text': '选', 'options': [{'text': '好'}, {'text': '不'}]}, {'text': '三'}); self.ask('add_lines', event=event, after=last, lines=[{'text': '又选', 'options': [{'text': '再来', 'goto': first}, {'text': '还来', 'goto': ask}]}])
         found = self.ask('check_mod', event=event)['problems'][0]; self.assertEqual(found['id'], last); tool, given = found['fix'].split(' ', 1); self.ask(tool, **json.JSONDecoder().raw_decode(given)[0]); self.assertNotIn('反复循环', str(self.ask('check_mod', event=event)))
 
+    def test_a_storyline_takes_its_guestbook_along(self):
+        event, _ = self.event({'text': '一'}, title='开学', time={'round': 33}); self.ask('organize_events', storylines=[{'name': '书店', 'events': [event]}])
+        got = self.ask('save_records', set={'KZoneMessageBoardCfg': {'new:a': {'roles': ['罗晓', '主角'], 'content': '踩踩', 'round': 34, 'cond': [[3, 1, event]]}}}); first = next(k for k in self.read('KZoneMessageBoardCfg'))
+        self.ask('save_records', set={'KZoneMessageBoardCfg': {str(int(first) + 1): {'id': int(first) + 1, 'roles': ['主角', '主角'], 'content': '谢谢', 'round': 35, 'reply': int(first), 'cond': [[999, 1000]]}}})
+        self.assertEqual(len(self.ask('batch_edit', storyline='书店', shift_years=1)['times']), 3, got); self.ask('batch_edit', storyline='书店', shift_years=1, apply=True)
+        self.assertEqual([r['round'] for r in self.read('KZoneMessageBoardCfg').values()], [40, 41])
+
+    def test_another_background_leaves_the_movements_alone(self):
+        event, (one, *_) = self.event({'text': '一', 'speaker': '罗晓'}); row = self.talk(one); there_and_back = [[101, 1001, 1], [101, 3004, 300], [101, 3004, -300]]
+        self.ask('json_file', path='TalkCfg', set={str(one): {'bg': 1, 'roles': there_and_back}})
+        import mod_texts
+        self.assertEqual(mod_texts._once_each('TalkCfg', {'roles': [list(a) for a in there_and_back]}, {'roles': there_and_back})['roles'], there_and_back)
+        self.assertEqual(mod_texts._once_each('TalkCfg', {'roles': [[101, 1001, 1], [101, 1001, 2]]}, {'roles': [[101, 1001, 1], [102, 1001, 2]]})['roles'], [[101, 1001, 1]])
+
+    def test_things_and_books_are_told_apart_by_their_number(self):
+        from studio_logic import logic
+        exists = lambda table, ident: (table, ident) in {('ItemCfg', 5), ('BookCfg', 7), ('PersonCfg', 101)}; wrong = lambda kind, row: bool(logic().problems(kind, [row], exists, lambda *_: '名'))
+        self.assertEqual([wrong('effect', r) for r in ([60, 1, 7, 1], [60, -1, 7, 1], [60, 2, 5, 1], [60, 100, 1, 7, 101], [60, 1, 9, 1])], [False, False, False, False, True])
+        self.assertEqual([wrong('condition', r) for r in ([60, 1, 5], [60, 1, 7])], [False, True])
+
+    def test_the_second_message_waits_for_an_answer(self):
+        self.assertIn('须由主角回复', self.refused('save_messages', sender='罗晓', messages=['在吗', '有事找你']))
+        self.ask('save_messages', sender='罗晓', messages=['在吗', {'replies': ['在']}, '有事找你', '很急'])
+
     def test_half_a_year_of_school_is_the_same_everywhere(self):
         from studio_records import round_of
         from studio_logic import rounds_of

@@ -375,7 +375,7 @@ function closeCGBeforeFollowing(row,folder=null) {
 }
 function addTalk(duplicate=false,options={}) {
   if(!externalSession&&(S.event==='all'||!S.doc?.events[S.event])){window.STUDIO_NAV.openPage('story',()=>window.STUDIO_CREATE_EVENT({}));return;}
-  if(!editable())return;if(S.activeFolder)return addFolderTalk(S.activeFolder,duplicate,S.selected,options);const current=talk();if(!duplicate&&Branches.choices(current).length){if(current.miniGame?.length){toast('本句包含小游戏，请在对应对话夹中添加后续内容。','note');return;}return addAfterBranches(current,options);}
+  if(!editable())return;if(duplicate&&Branches.choices(talk()).length){toast('带有选项的对话不能单独创建副本。','note');return;}if(S.activeFolder)return addFolderTalk(S.activeFolder,duplicate,S.selected,options);const current=talk();if(!duplicate&&Branches.choices(current).length){if(current.miniGame?.length){toast('本句包含小游戏，请在对应对话夹中添加后续内容。','note');return;}return addAfterBranches(current,options);}
   const previousStage=current?currentStage():null;
   mutate(options.cgId?'添加 CG':options.blank?'添加空白对话':duplicate?'复制对话':'添加对话',()=>{
     const roots=!current?ids(S.doc.events[S.event]?.talkId).filter(id=>id>0):[],entry=roots[0];

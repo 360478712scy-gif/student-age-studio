@@ -383,8 +383,8 @@ class Check(World):
 
     def test_doing_a_thing_often_and_seldom_cannot_both_be_asked_for(self):
         self.game()
-        asks = lambda *cond: self.told(('ActionCfg', {'id': 61, 'name': '看晚霞', 'map': 5, 'beginTime': [2007, 9]}), ('EvtCfg', {'id': 901002, 'condition': [list(c) for c in cond]}))
-        self.assertEqual([asks([12, 1, 61, 5], [12, -1, 61, n]) for n in (4, 5)], [{('EvtCfg', 901002): ('clash', None)}, {}])
+        asks = lambda *cond: self.told(('ActionCfg', {'id': 61, 'name': '看晚霞', 'map': 5, 'beginTime': [2007, 9]}), ('EvtCfg', {'id': 901001, 'condition': [list(c) for c in cond]}))
+        self.assertEqual([asks([12, 1, 61, 5], [12, -1, 61, n]) for n in (4, 5)], [{('EvtCfg', 901001): ('clash', None)}, {}])
 
     def test_a_missing_file_is_named_with_the_one_that_is_nearly_called_that(self):
         way = 'Mods\\' + self.project.package + '\\Textures\\Bg\\'
@@ -437,9 +437,9 @@ class Check(World):
 
     def test_a_condition_that_can_never_be_true_is_named(self):
         self.game()
-        for never in ([[2, 100, 30], [2, -100, 10]], [[3, 1, 901001], [3, -1, 901001]], [[3, 1, 901002]]):
+        for never in ([[2, 100, 30], [2, -100, 10]], [[3, 1, 901002], [3, -1, 901002]], [[3, 1, 901001]]):
             with self.subTest(condition=never):
-                self.assertIn(('EvtCfg', '901002'), self.named(('EvtCfg', {'id': 901002, 'condition': never})))
+                self.assertIn(('EvtCfg', '901001'), self.named(('EvtCfg', {'id': 901001, 'condition': never})))
 
     def test_a_topic_with_a_place_and_a_call_without_the_protagonist_are_named(self):
         self.assertEqual(self.faults(('EvtCfg', {'id': 901001, 'type': 22, 'mapId': 5})), [('EvtCfg', '901001', 'bad')])

@@ -10,7 +10,7 @@ import save_all
 import server
 from plain import clone
 from studio_agent import AgentError, SEVERAL, choices, is_number, speaker_of
-from studio_logic import GRADES, is_time, season_of, span_text, when
+from studio_logic import GRADES, is_time, round_text, season_of, span_text, when
 
 STORY = {'TalkCfg': 'talks', 'OptionCfg': 'options', 'EvtCfg': 'events'}
 SAID = {'TalkCfg': ('content', 'roleName', 'showTxt'), 'OptionCfg': ('content', 'showTxt'), 'EvtCfg': ('title', 'content', 'desc')}
@@ -403,15 +403,20 @@ def _exchange(author, pid, doc, given):
     return out, notes
 
 
-def _once_each(table, row):
+def _once_each(table, row, before):
     """Two people have become one: nobody is named twice in one place."""
     if table == 'TalkCfg':
         for field in ('roleIds', 'highlights'):
             if isinstance(row.get(field), list):
                 row[field] = list(dict.fromkeys(row[field]))
-        seen = set()
-        if isinstance(row.get('roles'), list):
-            row['roles'] = [a for a in row['roles'] if not (isinstance(a, list) and len(a) > 1 and ((a[0], a[1]) in seen or seen.add((a[0], a[1]))))]
+        # The same movement twice stays with one and the same person, who may go there and back. Of two who have become one, one is enough.
+        was, roles, first, kept = before.get('roles'), row.get('roles'), {}, []
+        if isinstance(roles, list) and isinstance(was, list) and len(was) == len(roles):
+            for old, new in zip(was, roles):
+                if isinstance(new, list) and len(new) > 1 and isinstance(old, list) and old and first.setdefault((new[0], new[1]), old[0]) != old[0]:
+                    continue
+                kept.append(new)
+            row['roles'] = kept
     if table == 'KZoneContentCfg' and isinstance(row.get('thumbs'), list):
         first = {}
         for like in row['thumbs']:
@@ -440,7 +445,7 @@ def _put_in(author, pid, doc, rows, changed, mapping, fits, place, listed):
                 row['type'] = code - code % 100 + to
                 told.append(f'触发地点“{name("MapCfg", code % 100)}” → “{name("MapCfg", to)}”')
             if told:
-                changed[table, key] = _once_each(table, row)
+                changed[table, key] = _once_each(table, row, mine[key]) if mapping.get('PersonCfg') else row
                 said = next((re.sub(r'\s+', ' ', row[f])[:16] for f in ('content', 'name', 'text', 'desc') if isinstance(row.get(f), str) and row[f].strip()), '')
                 listed.append({'where': place.say(table, key) if table != 'EvtCfg' else f'事件“{row.get("title") or key}”', **({'of': said} if said and table != 'EvtCfg' else {}), 'text': '；'.join(told)})
 
@@ -678,6 +683,18 @@ def shift(author, mod, years, keep=(), storyline=None, events=None, texts=True, 
                 changed.setdefault((table, key), clone(row))[field] = new
                 name = f'“{row.get("title")}”（{key}）' if table == 'EvtCfg' else place.say(table, key) + ('“' + str(row.get('content') or row.get('name') or '')[:14] + '”' if table not in STORY else '')
                 moved.append({'what': name, 'from': span_text(now), 'to': span_text(new)})
+    # An entry of a guestbook names the round it appears in beside its condition, and its answers come with it.
+    board, waiting = rows.get('KZoneMessageBoardCfg') or {}, {k for t, k in beside if t == 'KZoneMessageBoardCfg'}
+    while more := {k for k, r in board.items() if k not in waiting and str(r.get('reply') or 0) in waiting}:
+        waiting |= more
+    for key in sorted(waiting, key=int):
+        at = board[key].get('round') or 0
+        to = later([2, 100, at], years)[2] if at else 0
+        if at and not 1 <= to <= 61:
+            lost.append(f'{place.say("KZoneMessageBoardCfg", key)}（{round_text(at)}）')
+        elif at:
+            changed.setdefault(('KZoneMessageBoardCfg', key), clone(board[key]))['round'] = to
+            moved.append({'what': place.say('KZoneMessageBoardCfg', key) + '“' + str(board[key].get('content') or '')[:14] + '”', 'from': round_text(at), 'to': round_text(to)})
     if lost:
         raise AgentError(f'移动 {years} 年后超出游戏的时间范围（2001 至 2013 年），没有修改：' + '、'.join(lost[:6]) + '。')
     if texts is not False:

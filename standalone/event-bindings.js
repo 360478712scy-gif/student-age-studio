@@ -6,7 +6,9 @@ function socialDraft(event={}){const old=event.studioSocial||{},kind=old.kind||s
 function removedKeys(owned,current,remembered=[]){const present=new Set((current||[]).map(JSON.stringify)),keys=new Set(remembered);for(const row of owned||[])if(Array.isArray(row)&&!present.has(JSON.stringify(row)))keys.add(row.slice(0,2).join(':'));return keys;}
 function socialCommands(event,draft,npc){
  const previous=event.studioSocial||{},same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
- const condition=(event.condition||[]).filter(r=>!([...(previous.conditions||[]),...(previous.entryConditions||[])]).some(v=>same(v,r))),effect=(event.effect||[]).filter(r=>!(previous.effects||[]).some(v=>same(v,r)));
+ // An event of the original, of a tool or of another mod has no note of its own yet: the favour it asks for is the one shown and changed here.
+ const before=!event.studioSocial&&draft.kind==='favor'?(event.condition||[]).filter(r=>r[0]===7&&r[1]===1&&[Number(npc),Number(draft.wasNpc)].includes(Number(r[2]))):[];delete draft.wasNpc;
+ const condition=(event.condition||[]).filter(r=>!before.includes(r)&&!([...(previous.conditions||[]),...(previous.entryConditions||[])]).some(v=>same(v,r))),effect=(event.effect||[]).filter(r=>!(previous.effects||[]).some(v=>same(v,r)));
  const disabled=removedKeys([...(previous.conditions||[]),...(previous.entryConditions||[])],event.condition,[...(previous.disabledConditions||[]),...(draft.disabledConditions||[])]);
  const disabledEffects=removedKeys(previous.effects,event.effect,[...(previous.disabledEffects||[]),...(draft.disabledEffects||[])]);
  const generatedConditions=[],generatedEffects=[];

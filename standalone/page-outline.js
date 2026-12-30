@@ -67,6 +67,20 @@ function reach(row, e) {
 /* ── 章与章 ── */
 const chapter = (row, v) => arr(row.events).find(e => e.key === String(v)) || arr(row.events).find(e => e.title && e.title === text(v));
 const optionOf = (row, v) => { const [key, ...rest] = String(v && typeof v === 'object' ? '' : v).split('.'), e = rest.length ? arr(row.events).find(x => x.key === key) : null; return e ? { e, c: arr(e.choices).find((c, i) => (c.key || String(i + 1)) === rest.join('.')) } : null; };
+/* 助手可以用章名和选项文字指向别的章。改动之前先换成代号，改名或删除以后才接得上（studio_outline.py 的 keyed） */
+function keyed(list) {
+  const by = new Map(), back = [...arr(list)].reverse(), heads = e => [e.title, e.key].filter(Boolean);
+  for (const e of back) for (const h of heads(e)) arr(e.choices).forEach((c, i) => { if (c.text) by.set(`${h}.${c.text}`, `${e.key}.${c.key || i + 1}`); });
+  for (const e of back) for (const h of heads(e)) { arr(e.choices).forEach((c, i) => by.set(`${h}.${c.key || i + 1}`, `${e.key}.${c.key || i + 1}`)); by.set(h, e.key); }
+  const turn = v => Array.isArray(v) ? v.map(turn) : typeof v === 'string' ? by.get(v.trim()) ?? v : v;
+  for (const e of arr(list)) { for (const k of ['after', 'after_option', 'not_after', 'then']) if (e[k] !== undefined) e[k] = turn(e[k]); for (const c of arr(e.choices)) if (c.to) c.to = turn(c.to); if (Array.isArray(e.condition)) e.condition = e.condition.map(c => Array.isArray(c) && c[0] === 3 ? [...c.slice(0, 2), ...c.slice(2).map(turn)] : c); }
+}
+/* 章名改了：按原来的章名指向它的各处，趁还认得出来换成代号，与改名算同一步 */
+function retitled(P, r) {
+  const was = P.titled, list = arr(r?.events); P.titled = { id: P.id, by: new Map(list.map(e => [e.key, e.title])) }; if (!r || was?.id !== P.id || P.readOnly || !P.s.mine(T, P.id)) return;
+  if (!list.some(e => was.by.get(e.key) && was.by.get(e.key) !== e.title)) return; const next = structuredClone(list); for (const e of next) if (was.by.get(e.key)) e.title = was.by.get(e.key); keyed(next); next.forEach((e, i) => { if (list[i].title === undefined) delete e.title; else e.title = list[i].title; });
+  if (JSON.stringify(next) !== JSON.stringify(list)) { const id = P.id; queueMicrotask(() => P.follow(T, id, { events: next })); }
+}
 /* 没有代号的选项按次序引用（c1.2）。删掉其中一个之前先补上代号，其他章里的引用一起换，否则会指到后一个选项上 */
 function fixKeys(list, e) {
   const was = arr(e.choices).map((c, i) => c.key || String(i + 1)), taken = new Set(arr(e.choices).map(c => c.key).filter(Boolean)), to = new Map();
@@ -200,7 +214,7 @@ function glide(P, change, { hold = '', from = null } = {}) {
   for (const n of P.root.querySelectorAll('.ol>[data-key]')) { const a = was.get(n.dataset.key), b = n.getBoundingClientRect(); if (!a) { n.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.7,.2,1)' }); continue; } const y = a.top - b.top; if (Math.abs(y) > .5 && Math.abs(y) < 4000) n.animate([{ transform: `translateY(${y}px)` }, { transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.7,.2,1)' }); if (n.dataset.key === key && b.height > a.height + 4) n.querySelector('.ol-f')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' }); }
   return out;
 }
-const rowOf = P => P.s.get(T, P.id), put = (P, label, fn, opt) => glide(P, () => P.s.edit(label, () => { const row = structuredClone(rowOf(P)), out = fn(row.events, row); P.s.set(T, P.id, 'events', row.events, { key: null }); return out; }), opt);
+const rowOf = P => P.s.get(T, P.id), put = (P, label, fn, opt) => glide(P, () => P.s.edit(label, () => { const row = structuredClone(rowOf(P)); keyed(row.events); const out = fn(row.events, row); P.s.set(T, P.id, 'events', row.events, { key: null }); return out; }), opt);
 /* 把一章移到新的位置。原来与其他章首尾相接的，前置跟着改；互不相干的、由选项引出的、有多个前置的，只改排列 */
 function moveTo(list, i, to) {
   const e = list[i], alone = x => !listed(x.after_option).length && listed(x.after).length < 2, prior = x => String(listed(x.after)[0] ?? ''), tie = (x, v) => { if (v === undefined || v === '') delete x.after; else x.after = v; }, within = v => list.some(x => x.key === String(v)), was = new Map(list.map(x => [x, JSON.stringify(x.after)]));
@@ -363,7 +377,7 @@ D.page('outline', {
   menu: P => { const r = rowOf(P); return P.readOnly || !r || r.helped || r.state === AGREED ? [] : [{ label: '确认大纲', icon: 'check', note: '由 AI 助手编写时以此为准', disabled: !arr(r.events).length, run: () => acts['ol-agree'](P) }]; },
   edit: (P, r) => (r.next ? waiting(P, r) : '') + shown(P, r),
   side: (P, r, F) => `<header class="b-hd"><h2>整体</h2></header><div class="b-bd">${whole(P, r.next && num(P.ui.next) ? merged(r) : r, F)}</div>`,
-  after: settle,
+  after(P, r) { settle(P); retitled(P, r); },
 });
 /* 剧本没有读入时，各章的句数由后端统计 */
 const count = P => { D.plot.pair(P.s); return D.plot.refresh().then(() => P.s && P.paint()).catch(() => {}); };

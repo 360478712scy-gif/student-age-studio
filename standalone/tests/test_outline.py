@@ -448,7 +448,7 @@ class Words(Tools):
         self.assertTrue('旧磁带' in told and 'outline' in told, told)
         self.ask('save_outline', outline=1, title='旧磁带与雨', events=[{'key': 'rain', 'plot': '改成在天台避雨。'}])  # another title for the same story
         self.ask('save_outline', title='吉他社', events=other)
-        root, post = self.ask('save_messages', sender='罗晓', messages=['在吗', '想问你件事'])['root'], self.ask('save_post', by='罗晓', text='今天的晚霞')['post']
+        root, post = self.ask('save_messages', sender='罗晓', messages=['在吗，想问你件事'])['root'], self.ask('save_post', by='罗晓', text='今天的晚霞')['post']
         person, item = self.ask('save_person', name='小满', gender='女', introduction='转学生')['person'], {'name': '透明雨伞', 'desc': '下雨用。', 'price': 9, 'type': 2}
         for tool, given, there in (('save_messages', {'root': root, 'sender': '梁超', 'messages': ['打球去']}, '在吗'), ('save_post', {'post': post, 'by': '梁超', 'text': '谁来打球'}, '晚霞'),
                                    ('save_person', {'person': person, 'name': '阿福', 'gender': '男', 'introduction': '门卫', 'birthday': [1960, 1, 1]}, '小满'), ('save_records', {'set': {'ItemCfg': {'5133': item}}}, '草莓')):
