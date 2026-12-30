@@ -427,7 +427,7 @@ class Inside(base.Assisted):
         tried('放学后的结尾加两句，薛诗蕾说风大，树叶在响', 'written', event=EVENT, lines=self.LINES)
         tried('给放学后补一段', 'not_agreed', event=EVENT, lines=self.LINES)
         tried('放学后的结尾加两句，薛诗蕾说风大', 'not_agreed', event=EVENT, lines=more)  # far more than was said
-        tried('放学后，薛诗蕾发短信来道谢，问要不要一起走', 'written', 'save_messages', sender='薛诗蕾', messages=['今天谢谢你啦', '要不要一起走？'])
+        tried('放学后，薛诗蕾发短信来道谢，问要不要一起走', 'written', 'save_messages', sender='薛诗蕾', messages=['今天谢谢你啦，要不要一起走？'])
         chapter = {'events': [{'title': '借伞', 'when': '社交时', 'who': '薛诗蕾', 'time': '初一', 'lines': self.LINES}]}
         tried('写一段放学后下大雨，薛诗蕾没带伞，两个人在屋檐下等雨停的剧情', 'not_agreed', 'create_events', **chapter)  # a story of its own is shown first
         tried('写一段薛诗蕾借伞的剧情，直接写，不用大纲', 'written', 'create_events', **chapter)
