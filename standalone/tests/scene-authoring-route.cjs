@@ -57,8 +57,8 @@ test('played/paused alternative history retains its scene instead of replacing i
  const d=original();branch(d);d.talks[777]={id:777,bg:114,roles:[[0,1002,0,2,0]],nextTalk:[C]};d.backgrounds[114]={id:114};const b=editor(d);
  b.scenePlayer.select(C,[777,C]);b.scenePlayer.recordStart();b.scenePlayer.pause();b.stageMemo=[];b.renderPreview();assert.equal(b.currentStage().background,114);assert.deepEqual(plain(b.scenePlayer.trace),[777,C]);
 });
-test('event reset clears inherited authoring context',()=>{
- const d=original();branch(d);const s=edit(d),p=new Scene.Player({getDoc:()=>d,getContext:()=>({roots}),onRender:()=>{}});p.select(C,s.trace,s.routeInfo);p.choose({id:311001002,available:true,reset:true});assert.equal(p.scene.background,0);assert(!p.scene.routeInfo.authoring);assert.deepEqual(plain(p.trace),[311001002]);
+test('a following event clears the authoring context',()=>{
+ const d=original();branch(d);const s=edit(d),p=new Scene.Player({getDoc:()=>d,getContext:()=>({roots}),onRender:()=>{}});p.select(C,s.trace,s.routeInfo);p.choose({id:311001002,available:true,reset:true});assert.equal(p.scene.background,s.background,'the following event goes on in the same window');assert(!p.scene.routeInfo.authoring);assert.deepEqual(plain(p.trace),[...plain(s.trace),311001002]);
 });
 test('unloaded Remote route and actual editor synchronization preserve original staging without body requests',()=>{
  const d=original();branch(d);let requests=0;const descriptor={version:1,generation:'authoring',ids:Object.keys(d.talks),summaries:Object.fromEntries(Object.entries(d.talks).map(([id,row])=>{const {content,...record}=row;return [id,{record,fields:Object.keys(row),hasText:!!content,excerpt:content||''}];}))};

@@ -1452,9 +1452,11 @@ function phoneHome(id){
  const name=S.doc?.persons[id]?.name||'';
  return Number(values(S.doc?.backgrounds).find(r=>name&&String(r.name||'').includes(name)&&/家|卧室/.test(r.name))?.id)||100;
 }
-function configurePhone(e,caller=Number(e.npc)||0,bg=e.studioPhoneBackground||phoneHome(caller)){
- e.npc=caller;e.studioPhoneBackground=bg;
- const entry=S.doc.talks[ids(e.talkId)[0]];if(!entry)return;
+/* 选中的一句正是来电（屏幕效果 4007）时，换背景、换人才是改通话；挂断之后的各句按普通句子处理 */
+function callHere(){const e=phoneEvent();return e&&Number(talk()?.screenEffect?.[0])===4007?e:null;}
+function configurePhone(e,caller=Number(e.npc)||0,bg=e.studioPhoneBackground||phoneHome(caller),line=ids(e.talkId)[0]){
+ if(Number(line)===ids(e.talkId)[0]){e.npc=caller;e.studioPhoneBackground=bg;}
+ const entry=S.doc.talks[line];if(!entry)return;
  // Configure only the entry. Never erase subsequent speakers, actions, backgrounds or hang-ups.
  if(!entry.bg)entry.bg=S.doc.backgrounds[201011]?201011:100;
  entry.roles||=[];
@@ -1752,7 +1754,7 @@ let show=null,playMenu=null,savedSpot=null,notes=null,choice=null;
 /* 名字、图标和换算都从资料库里取；读好之前弹出的提示先用编号 */
 const noteContext=()=>{const store=window.Desk.docStore(S.project);return {store,persons:S.doc.persons||{},grade:S.grade,asset:path=>assetUrl(path)};};
 /* 这次播放经过的事件、选项和对话，用来判断“已触发”“已选择”一类的条件 */
-const seenSoFar=()=>{const trace=scenePlayer.trace;return {events:storyPreview.events,options:storyPreview.options,offered:storyPreview.offered,talks:new Set(trace)};};
+const seenSoFar=()=>{const trace=scenePlayer.trace;const young=S.grade===0,stage=Array.from({length:61},(_,i)=>i+1).filter(r=>r<27===young),own=window.Desk.when(S.doc.events[S.event]?.condition).rounds.filter(r=>r<27===young);return {events:storyPreview.events,options:storyPreview.options,offered:storyPreview.offered,talks:new Set(trace),gender:protagonistGender(),rounds:own.length?own:stage};};
 /* 按主角性别取出的下一句；没有就是 0，原版到这里直接结束 */
 const onward=row=>{const next=ids(row?.nextTalk);return next[protagonistGender()===2&&next.length>1?1:0]||0;};
 const judged=rows=>StudentAgeNotes.judge(rows,{seen:seenSoFar(),mode:previewSetting().judge});
@@ -2017,14 +2019,14 @@ function commitSceneDrag(roleId,dx,dy,context=null) {
 }
 function enterSceneRole(id,appearance={}) {
   id=Number(id);if(!talk()||!S.doc?.persons[id])return;
-  if(phoneEvent()){if(id!==0)mutate('更换通话对象',()=>{configurePhone(phoneEvent(),id,phoneHome(id));if(appearance.cloth!=null)setRoleCommand(talk(),id,3006,[Number(appearance.cloth)]);});selectStageRole(id);return;}
+  if(callHere()){if(id!==0)mutate('更换通话对象',()=>{configurePhone(callHere(),id,phoneHome(id),S.selected);if(appearance.cloth!=null)setRoleCommand(talk(),id,3006,[Number(appearance.cloth)]);});selectStageRole(id);return;}
   if(currentStage().roles[id]?.visible){selectStageRole(id);return;}
   const occupied=presentRoles(),axis=occupied.length===0?1:!occupied.some(r=>r.axis===2)?2:3;
   S.previewRole=id;mutate('人物登场',()=>{talk().roles=(talk().roles||[]).filter(r=>!(Number(r[0])===id&&[1001,1002,1003,2001,2002].includes(Number(r[1]))));talk().roles.push([id,1002,1,axis,0]);if(Number.isInteger(appearance.cloth)&&appearance.cloth>=0&&appearance.cloth<=9)setRoleCommand(talk(),id,3006,[appearance.cloth]);});
   selectStageRole(id);
 }
 function removeStageRole(id) {
-  id=Number(id);if(!talk())return;if(phoneEvent()){if(id===0)return;mutate('移除通话对象',()=>configurePhone(phoneEvent(),0));return;}const inherited=currentStage(true).roles[id]?.visible;
+  id=Number(id);if(!talk())return;if(callHere()){if(id===0)return;mutate('移除通话对象',()=>configurePhone(callHere(),0,Number(talk().screenEffect[1])||undefined,S.selected));return;}const inherited=currentStage(true).roles[id]?.visible;
   mutate('移除舞台人物',()=>{const row=talk();row.roles=(row.roles||[]).filter(r=>Number(r[0])!==id);if(inherited)row.roles.push([id,2002,0]);row.roleIds=ids(row.roleIds).filter(x=>x!==id);row.highlights=ids(row.highlights).filter(x=>x!==id);});
 }
 function flipStageRole(id,code=3005) {
@@ -2037,7 +2039,7 @@ function renderSceneWarnings(assetWarnings=[]) {S.assetWarnings=assetWarnings;}
 function openActorMenu(id,x,y) {
   if(S.project?.readOnly||sceneMode!=='edit')return;selectStageRole(id);
   const state=currentStage(),speaking=state.speakerIds.includes(id),lit=state.highlightIds.includes(id),axis=Number(initialEntry(id)?.axis);
-  window.Desk.menu({x,y},[{head:personName(id)},speaking?{label:'取消说话人',icon:'chat',run:()=>removeSpeaker(id)}:{label:'添加为说话人',icon:'chat',run:()=>addSpeaker(id)},speaking?null:{label:lit?'取消高光':'设为高光',icon:'sun',run:()=>lightRole(id,!lit)},'-',{head:'登场站位'},...[[1,'左侧'],[3,'中间'],[2,'右侧']].map(([v,label])=>({label,on:v===axis,run:()=>setInitialPosition(id,v)})),'-',{label:'转身',icon:'loop',run:()=>flipStageRole(id,3005)},{label:'立即转身',icon:'loop',run:()=>flipStageRole(id,3007)},phoneEvent()&&Number(id)===0?null:'-',phoneEvent()&&Number(id)===0?null:{label:'从本句移除',icon:'x',danger:true,run:()=>removeStageRole(id)}]);
+  window.Desk.menu({x,y},[{head:personName(id)},speaking?{label:'取消说话人',icon:'chat',run:()=>removeSpeaker(id)}:{label:'添加为说话人',icon:'chat',run:()=>addSpeaker(id)},speaking?null:{label:lit?'取消高光':'设为高光',icon:'sun',run:()=>lightRole(id,!lit)},'-',{head:'登场站位'},...[[1,'左侧'],[3,'中间'],[2,'右侧']].map(([v,label])=>({label,on:v===axis,run:()=>setInitialPosition(id,v)})),'-',{label:'转身',icon:'loop',run:()=>flipStageRole(id,3005)},{label:'立即转身',icon:'loop',run:()=>flipStageRole(id,3007)},callHere()&&Number(id)===0?null:'-',callHere()&&Number(id)===0?null:{label:'从本句移除',icon:'x',danger:true,run:()=>removeStageRole(id)}]);
 }
 function lightRole(id,on){mutate('设置人物高光',()=>{const row=talk();row.studioLighting||={};row.studioLighting[id]=on;row.highlights=ids(row.highlights).filter(v=>v!==id);if(on)row.highlights.push(id);});}
 function scenePlayerRender(state,flags) {
@@ -2066,8 +2068,9 @@ function outfits(id){
  id=Number(id);const store=window.Desk.docStore(S.project),person=S.doc.persons?.[id]||{},named=store.ref('PersonOutfitCfg',id)?.slots||{},out=new Map([[0,{id:0,name:'默认服装',on:true}]]);
  const live=g=>((g?person.l2d2:person.l2d)||[]).some(Boolean),worn=(row,g)=>{
   const model=live(g),stage=model||person.url?.length?g:1,blend=ids(row.blend),still=String((stage?person.url2:person.url)?.[0]||'').replaceAll('\\','/');if(!model&&(!still||/^(mods|textures|studentagestudio)\//i.test(still)))return false;
-  return blend.length?(stage&&blend.length>1?blend[1]:blend[0])>0:id===0?stage===1:!model&&!!row.name;};
+  return blend.length?(stage&&blend.length>1?blend[1]:blend[0])>0:id!==0&&!model&&!!row.name;};
  for(const [key,row] of Object.entries(store.refRows('ClothTypeCfg'))){if(!ids(row.roles).includes(id)||id===0&&row.sex&&row.sex!==protagonistGender())continue;const now=S.grade===0?0:1;if(worn(row,now)||worn(row,1-now))out.set(Number(key),{id:Number(key),name:row.label,on:worn(row,now)});}
+ if(id===0)return [...out.values()].map(o=>({...o,name:named[o.id]?.name||o.name})).sort((a,b)=>a.id-b.id);   // 主角只能穿服装表里的，其余编号会使游戏出错
  for(const key of Object.keys(S.doc.faces||{}))if(Math.floor(Number(key)/1000)===id){const k=Math.floor(Number(key)/100)%10;if(!out.has(k))out.set(k,{id:k,name:'服装 '+k,on:true});}
  for(const [k,v] of Object.entries(named))out.set(Number(k),{id:Number(k),name:v?.name||out.get(Number(k))?.name||'服装 '+k,on:true});
  return [...out.values()].sort((a,b)=>a.id-b.id);
@@ -2507,7 +2510,7 @@ function openAssetPicker(kind,options={}) {
   if(!editable())return;
   if(options.intent==='add-cg'&&!externalSession&&!S.doc?.events[S.event]){toast('请先选择事件，再添加 CG。','note');return;}
   if(options.intent!=='add-cg'&&!talk()){toast('请先添加或选择一句对话。','note');return;}
-  return window.STUDIO_ASSET_PICKER.open(kind,{...(kind==='background'&&!phoneEvent()?{selectDialogues:selectBackgroundDialogues}:{}),...options,selected:S.selected,event:S.event,folderKey:options.folderKey??S.activeFolder});
+  return window.STUDIO_ASSET_PICKER.open(kind,{...(kind==='background'&&!callHere()?{selectDialogues:selectBackgroundDialogues}:{}),...options,selected:S.selected,event:S.event,folderKey:options.folderKey??S.activeFolder});
 }
 /* 一次给多句换背景：先选句子，再回到素材窗选背景 */
 async function selectBackgroundDialogues(previous=[]){
@@ -2545,7 +2548,7 @@ window.STUDIO_USE_PICKED_ASSET=async(result,options={})=>{
   }else if(kind==='background'){
     if(!S.doc.backgrounds[id])throw Error('场景尚未载入，请重新打开素材目录。');
     if(options.backgroundTalkIds?.length){const targets=[...new Set(options.backgroundTalkIds)],allowed=new Set(externalSession?externalScope():(shown=>S.order.filter(t=>shown.has(t)))(shownWith(S.event)));if(targets.some(t=>!allowed.has(t)||!S.doc.talks[t]))throw Error('所选对话已变化，请重新选择。');await Remote.ensure(S.doc.talks,targets);mutate('批量更换背景',()=>{for(const t of targets)S.doc.talks[t].bg=id;});return true;}
-    mutate('设置场景',()=>{if(phoneEvent())configurePhone(phoneEvent(),Number(phoneEvent().npc)||0,id);else talk().bg=id;});
+    mutate('设置场景',()=>{const call=callHere(),t=talk();if(!call){t.bg=id;return;}t.screenEffect=[4007,id,...t.screenEffect.slice(2)];if(Number(t.id)===ids(call.talkId)[0])call.studioPhoneBackground=id;});
   }else if(kind==='cg'){
     if(!S.doc.cgs[id])throw Error('CG 尚未载入，请重新打开素材目录。');
     if(options.intent==='add-cg'){

@@ -4476,7 +4476,7 @@
         },
         {
           "name": "precondition",
-          "label": "出现条件",
+          "label": "可选条件",
           "type": "list<list<double>>",
           "editorType": "Condition",
           "description": "",

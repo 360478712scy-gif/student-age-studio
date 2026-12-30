@@ -185,7 +185,8 @@ function apply(doc,prior,talk,grade=1,recordTrace=true) {
   // 通话中换了背景：另一半画面收起，通话还没有结束，之后登场的人都不显示，直到挂断
   if(state.phone&&bg>0&&changesScene)state.phone={...state.phone,hidden:true};
   if(bg>0&&doc.backgrounds?.[bg])state.background=bg;   // 编号不存在时不换，原来的画面和人物都留着
-  if(bg>0&&!state.useCloth?.length){state.useCloth=list(doc.backgrounds?.[state.background]?.cloth);if(!state.useCloth.length)state.useCloth=[0];}
+  // 服装在第一句有文字的话时定下来：那时有背景就看背景，没有就是平常的，之后不再跟着背景变（RefreshCloth）
+  if(bg>=0&&!state.useCloth?.length){state.useCloth=list(doc.backgrounds?.[state.background]?.cloth);if(!state.useCloth.length)state.useCloth=[0];}
   // Character-page outfits are chosen by the map place where the player meets a character, never by a dialogue background:
   // in dialogue the game only follows explicit outfit changes and the event's own background rules, so the preview does too.
   const defaultCloth=id=>{if(state.roleCloths[id]!=null)return state.roleCloths[id];if(!state.useCloth?.length)state.useCloth=[0];const special=id===1?1:id===5?2:0;if(special&&doc.backgrounds?.[state.background])return list(doc.backgrounds[state.background].cloth)[special]||0;return state.useCloth[0]||0;};
@@ -394,6 +395,8 @@ function castLength(state){let end=0;for(const t of Object.values(state?.positio
 const diskStageCaches=new WeakMap();
 /* 这一句有没有文字。没有文字的句子，游戏只执行效果就走下一句 */
 const spoken=talk=>{const R=globalThis.StudentAgeRemoteTalks;if(typeof talk?.said==='boolean')return talk.said;return !talk||!('content' in talk)&&!R?.nodeInfo(talk)||(R?.nodeInfo(talk)?R.hasText(talk):!!String(talk.content??'').trim());};
+/* 接续事件沿用同一个窗口（OnRefreshTalk）：背景、人物、换过的服装和插画都留着，只有事件的默认服装重新决定 */
+const carried=(doc,state,route)=>{const event=doc.events?.[route.eventId];return {...state,useCloth:null,phoneEvent:event&&[70,71].includes(Number(event.type))?copy(event):null};};
 function reconstruct(doc,target,options={}) {
   const remote=globalThis.StudentAgeRemoteTalks?.info(doc.talks),source=doc.talks;
   if(remote)doc={...doc,talks:StudentAgeRemoteTalks.sceneTable(doc.talks,target)};
@@ -407,7 +410,7 @@ function reconstruct(doc,target,options={}) {
   let cache=long?diskStageCaches.get(source):null;
   if(long&&cache?.key!==cacheKey){cache={key:cacheKey,path:[],points:[],bytes:0};diskStageCaches.set(source,cache);}
   if(cache){let common=0;while(common<Math.min(cache.path.length,route.path.length)&&cache.path[common]===route.path[common])common++;const checkpoint=cache.points.filter(p=>p.index<=common&&p.index<route.path.length).at(-1);if(checkpoint){start=checkpoint.index;state=copy(checkpoint.state);trace=checkpoint.trace.slice();}cache.points=cache.points.filter(p=>p.index<=start);cache.bytes=cache.points.reduce((n,p)=>n+p.bytes,0);cache.path=route.path.slice();}
-  for(let index=start;index<route.path.length;index++){const id=route.path[index],talk=doc.talks?.[id];if(talk){if(state.talkId!==null&&routes(doc,doc.talks[state.talkId]).some(r=>r.id===Number(id)&&r.reset)){state=blank(options.reference||[2560,1440]);trace=[];}if(index<route.path.length-1&&!spoken(talk))state={...state,talkId:talk.id,content:''};else state=apply(doc,state,talk,options.grade??1,false);trace.push(talk.id);}
+  for(let index=start;index<route.path.length;index++){const id=route.path[index],talk=doc.talks?.[id];if(talk){const next=state.talkId!==null&&routes(doc,doc.talks[state.talkId]).find(r=>r.id===Number(id)&&r.reset);if(next)state=carried(doc,state,next);if(index<route.path.length-1&&!spoken(talk))state={...state,talkId:talk.id,content:''};else state=apply(doc,state,talk,options.grade??1,false);trace.push(talk.id);}
     if(cache&&(index+1)%64===0){const point={index:index+1,state:copy(state),trace:trace.slice()};point.state.content='';point.bytes=JSON.stringify(point).length*2;cache.points.push(point);cache.bytes+=point.bytes;while(cache.points.length>64||cache.bytes>4*1024*1024){const old=cache.points.shift();cache.bytes-=old.bytes;}}
   }
   state.trace=trace;state.routeInfo={found:route.found,...(route.inferred?{inferred:true}:{}),...(route.authoring?{authoring:true}:{})};
@@ -733,7 +736,7 @@ class Renderer {
     box.dataset.speakerGender=state.speakerGender===1?'male':state.speakerGender===2?'female':'neutral';box.dataset.lead=String((state.speakerIds||[])[0]??-1);
     // 名牌跟着说话的人：几个人一起说时取中间，左右不超出对话框
     box.style.setProperty('--plate',String(Math.round((state.plateX??-470)*100)/100));
-    const name=state.speaker||'旁白',strong=this.speakerButton.querySelector('strong');if(strong.textContent!==name)strong.textContent=name;
+    const name=state.speakerIds?.length?state.speaker||'旁白':'旁白',strong=this.speakerButton.querySelector('strong');if(strong.textContent!==name)strong.textContent=name;
     if(T){const wide=[...name].reduce((n,c)=>n+T.measure.width(c,SERIF,900),0)||1;strong.style.setProperty('--fit',String(Math.max(3,Math.min(35,Math.floor(270/wide)))));}
     this.speakerButton.disabled=!editable||!this.options.onChooseSpeaker;
     this.speakerButton.setAttribute('aria-label',editable?name+'，点击选择说话人':name);
@@ -907,7 +910,7 @@ class Player {
     if(this.options.loadTalk&&!route.end){const sequence=this.loadSequence=(this.loadSequence||0)+1,scene=this.scene;try{await this.options.loadTalk(route.id);}catch(error){this.pause();this.options.onWarning?.(error);return;}if(sequence!==this.loadSequence||scene!==this.scene)return;}
 this.recordStart('choice');if(route.optionId!==undefined||route.conditional||route.type==='alternate')this.options.onHistory?.({kind:'choice',route:copy(route)});if(route.end){this.ended=true;this.pause();this.options.onHistory?.({kind:'end'});this.render(false);return;}
     if(this.trace.length>=2000){this.pause();this.options.onWarning?.('这次预览已经经过很多句，请重置后继续。');return;}
-    if(route.reset){this.trace=[];this.routeInfo=null;}if(this.resumeAfterChoice){this.playing=true;this.resumeAfterChoice=false;}this.trace.push(route.id);this.scene=reconstruct(this.doc,route.id,{...this.options.getContext(),trace:this.trace,routeInfo:this.routeInfo});
+    if(route.reset)this.routeInfo=null;if(this.resumeAfterChoice){this.playing=true;this.resumeAfterChoice=false;}this.trace.push(route.id);this.scene=reconstruct(this.doc,route.id,{...this.options.getContext(),trace:this.trace,routeInfo:this.routeInfo});
     this.options.onHistory?.({kind:'line',talkId:route.id,scene:copy(this.scene)});this.options.onSelect?.(route.id);this.render(true);if(this.playing)this.schedule();
   }
   back(){this.pause();this.ended=false;if(this.trace.length<2)return;this.trace.pop();this.scene=reconstruct(this.doc,this.trace[this.trace.length-1],{...this.options.getContext(),trace:this.trace,routeInfo:this.routeInfo});this.options.onSelect?.(this.scene.talkId);this.render(false);}

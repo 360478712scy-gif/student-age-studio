@@ -489,7 +489,7 @@ class Context:
         found = self.__dict__.setdefault('_orders', {})
         if table not in found:
             fields = {f['name']: f for f in self.store.table_schema(table).get('fields', []) if isinstance(f, dict) and f.get('name')}
-            words = {'precondition': '出现条件', 'condition': '条件', 'cond': '出现条件', 'check': '判定条件', 'effect': '效果', 'effect2': '判定失败的效果', 'usingEffect': '使用效果', 'reward': '奖励'}
+            words = {'precondition': '可选条件', 'condition': '条件', 'cond': '出现条件', 'check': '判定条件', 'effect': '效果', 'effect2': '判定失败的效果', 'usingEffect': '使用效果', 'reward': '奖励'}
             title = lambda name: next((t for t in (fields[name].get('label'), words.get(name)) if t and t != name), name)
             found[table] = [(name, title(name), kind) for name, kind in references.commands(fields.values()).items()]
         return found[table]
@@ -537,7 +537,7 @@ def _dead(option):
 def _story(ctx, found):
     talks, options, events = ctx.rows('TalkCfg'), ctx.rows('OptionCfg'), ctx.rows('EvtCfg')
     links, choices = {}, {}
-    people, natives = ctx.rows('PersonCfg'), ctx.store.catalog_rows('PersonCfg')
+    people, natives, clothes = ctx.rows('PersonCfg'), ctx.store.catalog_rows('PersonCfg'), ctx.store.catalog_rows('ClothTypeCfg')
     for key, row in talks.items():  # tens of thousands of lines, most fields of most of them empty: ask only for what is there
         value = row.get
         after, other = _ids(value('nextTalk')), _ids(value('nextTalk2')) if value('nextTalk2') else ()
@@ -574,6 +574,11 @@ def _story(ctx, found):
         for table, ident, word in (('BgCfg', value('bg'), '背景'), ('AudioCfg', value('audio'), '背景音乐'), ('CGCfg', screen[1] if len(screen) > 1 and screen[0] == 4015 else 0, 'CG')):
             if ident and isinstance(ident, int) and ident > 0 and not ctx.has(table, ident):
                 found('bad', 'TalkCfg', key, f'{word} {ident} 已不存在。', kind={'BgCfg': 'background', 'AudioCfg': 'music', 'CGCfg': 'cg'}[table])
+        if str(row.get('roleName') or '').strip() and not [who for who in _list(row.get('roleIds')) if isinstance(who, (int, float)) and who >= 0]:
+            found('warn', 'TalkCfg', key, f'旁白没有名牌，填写的“{str(row["roleName"])[:20]}”不会显示。需要显示时，请选择一位说话人。', kind='nameless')
+        for who, code, *more in (a for a in _list(row.get('roles')) if isinstance(a, list) and len(a) > 2):
+            if (who, code) == (0, 3006) and clothes and str(int(more[0])) not in clothes:
+                found('bad', 'TalkCfg', key, f'主角的服装 {int(more[0])} 不在原版服装表中，播放到主角登场时会出错。', kind='no_clothes')
     for key, row in options.items():
         for field in ('talkId', 'talkId2'):
             for target in _ids(row.get(field)):
@@ -648,7 +653,7 @@ def _offer(ctx, found, key, offered):
     """A line with options of which every one may be locked, or of which one ends the story while the others go on."""
     asks = [[c for c in _list(o.get('precondition')) if isinstance(c, list) and c != ALWAYS] for _, o in offered]
     if asks and all(asks) and not any(len(a) == len(b) == 1 and _against(a[0], b[0]) for n, a in enumerate(asks) for b in asks[n + 1:]):
-        found('warn', 'TalkCfg', key, '每个选项都有出现条件，条件都不满足时无法选择，剧情停在这一句。请保留一个没有条件的选项。', kind='all_locked')
+        found('warn', 'TalkCfg', key, '每个选项都有可选条件，条件都不满足时无法选择，剧情停在这一句。请保留一个没有条件的选项。', kind='all_locked')
     for i, o in offered:  # whoever fails finds nothing, while whoever succeeds goes on
         if _list(o.get('check')) and _ids(o.get('talkId')) and not (_ids(o.get('talkId2')) or o.get('nextEvtId') or o.get('miniGame')):
             found('warn', 'OptionCfg', i, '成功判定失败后剧情直接结束，没有后续对话。', kind='no_failure', line=int(key))

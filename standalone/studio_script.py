@@ -353,7 +353,7 @@ def placed(rows):
             if option is not None and deep > option:
                 width = deep
             elif only and asked and gates:
-                raise AgentError(f'“{gates[0][1:-1]}”后面是选项。选项的出现条件写在选项末尾，如“- 翻墙 【条件：体魄达到 50】”。')
+                raise AgentError(f'“{gates[0][1:-1]}”后面是选项。选项的可选条件写在选项末尾，如“- 翻墙 【条件：体魄达到 50】”。')
             elif only and asked and ends and scene:  # a place or a mood is how the next branch begins; whatever is given, heard or done belongs to the line before it
                 begin(''.join(scene))
                 text, width = ''.join(m[0] for m in SIGN.finditer(text) if m[0] not in scene), width if option is None else option + 1

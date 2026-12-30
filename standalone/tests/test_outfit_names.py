@@ -24,7 +24,7 @@ class OutfitTests(unittest.TestCase):
         met_late, own = {'l2d': [], 'l2d2': ['b'], 'url': [], 'url2': ['role_b']}, {'url': ['Mods\\A\\1.png'], 'url2': ['Mods\\A\\1.png']}
         school, silk, apron, jeans = made(1, 'xiaofu', [1], 0, 101), made(2801, 'hanfu', [-1, 2], 0, 101), made(1101, 'weiqun', [], 1), made(3301, None, [], 0)
         for row, person, who, expected in ((school, live, 101, (True, True)), (school, live, 102, (False, False)), (silk, live, 101, (False, True)), (silk, met_late, 101, (True, True)), (silk, own, 101, (False, False)),
-                                           (apron, still, 1, (True, True)), (apron, own, 1, (False, False)), (jeans, live, 0, (False, True))):
+                                           (apron, still, 1, (True, True)), (apron, own, 1, (False, False)), (jeans, live, 0, (False, False))):
             with self.subTest(row=row['id'], who=who, person=person):
                 self.assertEqual(tuple(outfits.worn(row, person, who, grade) for grade in (0, 1)), expected)
 

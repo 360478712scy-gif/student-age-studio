@@ -33,5 +33,5 @@ def worn(row, person, ident, grade):
     if not live and (not still or still.startswith(('mods/', 'textures/', 'studentagestudio/'))):
         return False  # a picture of the mod's own has no other version of itself
     if not blend:
-        return stage == 1 if ident == 0 else not live and bool(row.get('name'))
+        return ident != 0 and not live and bool(row.get('name'))  # the protagonist is drawn as a moving figure, for which such a row has nothing
     return (blend[1] if stage and len(blend) > 1 else blend[0]) > 0

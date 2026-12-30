@@ -1799,7 +1799,7 @@ def _onward(author, draft, tid, given, names, notes):
     if 'check' in given:
         rows = author._checked('condition', [] if given['check'] in NOTHING else given['check'], names, 'check ')
         if rows and choices(row):
-            raise AgentError('这句之后是选项，游戏不会判断句子上的条件。选项自己的出现条件与成功判定用 set_options 的 condition 与 check 设置。')
+            raise AgentError('这句之后是选项，游戏不会判断句子上的条件。选项自己的可选条件与成功判定用 set_options 的 condition 与 check 设置。')
         if rows and _group(draft, tid):
             raise AgentError('这句之后已有作者设置的条件分支。请修改判断条件的那一句，编号见 get_event。')
         row['check'] = rows
@@ -2159,7 +2159,7 @@ def _overwritten(author, draft, option, given, names):
     was, terms = draft.doc['options'].get(str(option)) or {}, given.get('condition')
     if terms in (*NOTHING, []) or not was.get('precondition') or author._checked('condition', terms, names, 'condition ') == was['precondition']:
         return []
-    return [f'“{was.get("content")}”是已有的选项，改的是它的出现条件，原来为“{SEVERAL(_logic().say("condition", c, names[0]) for c in was["precondition"])}”。要另加一个同名的选项，把已有的这个也列出，写 id={option}。']
+    return [f'“{was.get("content")}”是已有的选项，改的是它的可选条件，原来为“{SEVERAL(_logic().say("condition", c, names[0]) for c in was["precondition"])}”。要另加一个同名的选项，把已有的这个也列出，写 id={option}。']
 
 
 def _given_again(author, draft, owner, tid, now):

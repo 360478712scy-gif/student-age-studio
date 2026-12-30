@@ -46,10 +46,12 @@ function effects(rows, ctx) {
 }
 
 /* ── 条件 ── */
-/* seen：这次播放经过的 events、options、talks，以及摆出来过的选项 offered；mode：'yes' 按满足、'no' 按不满足、'ask' 逐次选择。返回 true、false，或 null（需要指定） */
+/* seen：这次播放经过的 events、options、talks，摆出来过的选项 offered，预览选定的主角性别 gender，以及此刻可能是哪些回合 rounds（所选学段内，事件自己的时间条件允许的）；mode：'yes' 按满足、'no' 按不满足、'ask' 逐次选择。返回 true、false，或 null（需要指定） */
 const PAST = { 1: 'events', 2: 'options', 3: 'talks', 30: 'talks' };
 function known(row, seen) {
-  const [a, b, c, d, times] = row.map(Number); if (a === 999) return b === 1000 ? true : b === 999 ? false : null; if (a === 0 && b === 1) return Math.random() < c; const kind = a === 3 && PAST[Math.abs(b)]; if (!kind) return null;
+  const [a, b, c, d, times] = row.map(Number); if (a === 999) return b === 1000 ? true : b === 999 ? false : null; if (a === 0 && b === 1) return Math.random() < c; if (a === 1 && b === 99 && seen.gender) return c === seen.gender;
+  const time = seen.rounds?.length && window.Desk.when?.([row]); if (time?.timed) { const n = seen.rounds.filter(r => time.rounds.includes(r)).length; return n === seen.rounds.length ? true : n ? null : false; }
+  const kind = a === 3 && PAST[Math.abs(b)]; if (!kind) return null;
   // 经过的算发生过；选项摆出来了却没有选，算没选过；其余这次播放里看不出来
   const each = (d > 0 ? [c, d] : [c]).map(id => seen[kind]?.has(id) ? kind === 'events' && times > 1 ? null : true : kind === 'options' && seen.offered?.has(id) ? false : null);
   return b > 0 ? each.includes(true) || (each.includes(null) ? null : false) : each.includes(false) || (each.includes(null) ? null : false);
