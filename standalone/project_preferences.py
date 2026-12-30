@@ -25,7 +25,8 @@ class ProjectSettingsBusy(Exception):
 
 
 class RequestGate:
-    """Ordinary requests remain concurrent; a policy change drains them first."""
+    """Ordinary requests remain concurrent; a policy change drains them first. What `access` gives lets a reader go before its request is over:
+    whoever only sends the bytes of an open file, music that is being played for example, holds nobody up."""
     def __init__(self):
         self.condition = threading.Condition()
         self.readers = 0
@@ -44,13 +45,19 @@ class RequestGate:
             else:
                 self.condition.wait_for(lambda: not self.writer)
                 self.readers += 1
-        try:
-            yield
-        finally:
+        held = [True]
+
+        def leave():
             with self.condition:
+                if not held: return
+                held.clear()
                 if exclusive: self.writer = False
                 else: self.readers -= 1
                 self.condition.notify_all()
+        try:
+            yield leave
+        finally:
+            leave()
 
 
 class ProjectPreferences:
@@ -169,11 +176,14 @@ class ProjectPreferences:
             preview_root = auxiliary_cache(asset.settings_path.parent, 'PreviewCache').resolve()
             keep_previews = {str(Path(output)) for path,row in entries.items()
                              if not self.blocked(path) and isinstance(row,dict) for output in row.get('outputs', [])}
+            def spare(p):
+                try: p.unlink(missing_ok=True)
+                except OSError: pass  # it is being sent to the window at this moment, and Windows keeps it: nothing leads to it any more
             for path, row in list(entries.items()):
                 if not self.blocked(path): continue
                 for output in (row.get('outputs', []) if isinstance(row, dict) else []):
                     target = Path(output)
-                    if target.parent.resolve() == preview_root and re.fullmatch('[0-9a-f]{64}\\.webp', target.name): target.unlink(missing_ok=True)
+                    if target.parent.resolve() == preview_root and re.fullmatch('[0-9a-f]{64}\\.webp', target.name): spare(target)
                 del entries[path]
             api.atomic_write(manifest, api.json_bytes(entries), fsync=False)
             attempts = game_cache(store.game)/'warmup-attempts-v1.json'
@@ -186,7 +196,7 @@ class ProjectPreferences:
                     (auxiliary_cache(asset.settings_path.parent,'AssetCache/talk-heads'), '*.png')):
                 if folder.is_dir() and not folder.is_symlink():
                     for p in folder.glob(pattern):
-                        if str(p) not in keep_previews and re.fullmatch('[0-9a-f]{64}\\.(webp|png)', p.name): p.unlink(missing_ok=True)
+                        if str(p) not in keep_previews and re.fullmatch('[0-9a-f]{64}\\.(webp|png)', p.name): spare(p)
             store.projects()  # Persist a path index without the ignored metadata.
 
 

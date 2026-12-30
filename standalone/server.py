@@ -4332,6 +4332,9 @@ class StudioHandler(BaseHTTPRequestHandler):
     timeout = 60
     error_message_format = FAILED_PAGE
 
+    def leave_gate(self):
+        """Replaced for every request that goes through the gate of the mod settings; the assistant's own do not."""
+
     def log_message(self, *_):
         pass  # Never log URLs containing local session tokens or request bodies.
 
@@ -4451,10 +4454,12 @@ class StudioHandler(BaseHTTPRequestHandler):
             if self.close_connection:
                 self.send_header("Connection", "close")
             self.end_headers()
+            self.leave_gate()  # a player reads on only as it plays: the mod settings must not wait for the end of the music
             stream.seek(start)
             remaining = end - start + 1
             while remaining:
-                data = stream.read(min(65536, remaining))
+                try: data = stream.read(min(65536, remaining))
+                except OSError: data = b''  # the headers are out, an answer in words would only be taken for a part of the file
                 if not data:
                     self.close_connection = True  # File shrank: the promised length was not sent.
                     break
@@ -5063,7 +5068,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             tracked = route.startswith('/api/')
             if tracked: self.server.watchdog.begin(method, route)
             try:
-                with nullcontext() if update_independent else self.server.project_request_gate.access(exclusive=method == "POST" and route == "/api/project-preferences"):
+                with nullcontext(lambda: None) if update_independent else self.server.project_request_gate.access(exclusive=method == "POST" and route == "/api/project-preferences") as self.leave_gate:
                     with nullcontext() if independent else self.server.location_lock:
                         acquired = time.monotonic()
                         if tracked: self.server.watchdog.running()

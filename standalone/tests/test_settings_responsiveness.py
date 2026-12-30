@@ -1,6 +1,7 @@
 """A stalled update connection must not stall settings, editing, or policy changes."""
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -73,6 +74,16 @@ class SettingsResponsivenessTests(unittest.TestCase):
             finally:
                 release.set()
             self.assertEqual(check.result(timeout=4)['status'], 'error')
+
+    def test_music_that_is_still_playing_does_not_hold_up_the_mod_settings(self):
+        music = Path(self.app.store.mods).parent / 'music.mp3'
+        with music.open('wb') as file: file.truncate(24_000_000)
+        with patch('editor_music.media', return_value=music), socket.create_connection(('127.0.0.1', self.app.server_port), timeout=5) as player:
+            player.sendall(('GET /api/editor-music-file?id=x&token=' + self.app.token + ' HTTP/1.1\r\nHost: 127.0.0.1:'
+                            + str(self.app.server_port) + '\r\n\r\n').encode())
+            self.assertIn(b' 200 ', player.recv(1024))  # the player has what it needs for now and reads no further
+            self.assertEqual(self.request('project-preferences', {'ignoredProjectIds': []})['ignoredProjectIds'], [])
+            self.assertEqual(self.app.project_request_gate.readers, 0)
 
     def test_independent_update_requests_still_require_session_token(self):
         with patch.object(self.app.updates, 'check') as check:
