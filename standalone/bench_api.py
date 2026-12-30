@@ -25,7 +25,7 @@ from platform_support import file_fingerprint
 OWN_ROUTE = {'TalkCfg', 'OptionCfg', 'EvtCfg', 'PersonCfg', 'KZoneContentCfg', 'KZoneCommentCfg'}
 # Just enough of a row to show it in a picker: name first, then what the picker draws next to it.
 REF_FIELDS = {
-    'ClothTypeCfg': ('name', 'roles', 'blend', 'label', 'sex'), 'PersonOutfitCfg': ('slots',), 'AttrUnitCfg': ('values',), 'AttrUnitCondCfg': ('value',), 'PersonCfg': ('name', 'gender', 'url', 'url2', 'kzoneHeadId', 'init'), 'PersonStateCfg': ('name', 'icon', 'desc', 'attrId', 'duration'), 'TraitsCfg': ('name', 'effect'), 'ItemCfg': ('name', 'icon', 'type', 'desc', 'value', 'sell', 'itemTag'),
+    'ClothTypeCfg': ('name', 'roles', 'blend', 'label', 'sex'), 'PersonOutfitCfg': ('slots',), 'AttrUnitCfg': ('values',), 'AttrUnitCondCfg': ('value',), 'PersonCfg': ('name', 'gender', 'url', 'url2', 'kzoneHeadId', 'init', 'introduction'), 'PersonStateCfg': ('name', 'icon', 'desc', 'attrId', 'duration'), 'TraitsCfg': ('name', 'effect'), 'ItemCfg': ('name', 'icon', 'type', 'desc', 'value', 'sell', 'itemTag'),
     'BookCfg': ('name', 'icon', 'type', 'desc', 'value', 'sell'), 'PersonAttrCfg': ('name', 'tag', 'min', 'max', 'valueInUI', 'sprite', 'order'), 'MapCfg': ('name', 'shortName', 'bg', 'type'),
     'EvtCfg': ('title', 'type', 'npc', 'mapId', 'content'), 'BgCfg': ('name', 'url'), 'CGCfg': ('name', 'urls'), 'AudioCfg': ('name', 'url', 'type'),
     'PersonGrowCfg': ('speciality', 'trait', 'minigame', 'focusAttrId', 'ItemPref'), 'KZoneAvatarCfg': ('name', 'icon', 'url'), 'IntentCfg': ('name', 'title', 'npc'), 'ActionCfg': ('name', 'icon', 'map'), 'EndingPartCfg': ('title', 'desc', 'step', 'type', 'texture'), 'LoveBreakfastCfg': ('npc', 'msgTxt'), 'KZoneContentCfg': ('role', 'content', 'title'), 'KZoneFontCfg': ('name', 'colors', 'show'),
@@ -471,7 +471,7 @@ def read(store, project_id, tables, refs, known, api):
             hidden = {k: merged.pop(k) for k in _goal_images(project, api) if k in merged} if name == 'PersonCfg' else {}
             if hidden:
                 links['PersonCfg:goal'] = {k: {f: v[f] for f in ('name', 'url', 'url2') if v.get(f)} for k, v in hidden.items() if isinstance(v, dict)}
-            links[name] = {key: ({f: row[f] for f in fields if row.get(f) not in (None, '', [], 0)} if fields else {'name': label(row)})
+            links[name] = {key: {**({'id': int(key)} if str(key).lstrip('-').isdigit() else {}), **({f: row[f] for f in fields if row.get(f) not in (None, '', [], 0)} if fields else {'name': label(row)})}
                            for key, row in merged.items() if isinstance(row, dict)}
             if name == 'ToggleCfg':
                 links[name] = _switch_rows(store, project, links[name], api)

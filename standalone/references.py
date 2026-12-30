@@ -34,7 +34,7 @@ PAIRS = {
 GIVING = {'effect', 'effect1', 'effect2', 'effects', 'usingEffect', 'reward', 'expReward', 'fail', 'win', 'cost', 'pressure'}
 ASKING = {'condition', 'conditions', 'cond', 'check', 'precondition'}
 # What the `npc` of an event stands for depends on the kind of the event.
-EVENT_OBJECT = {62: ANY_ITEM, 60: 'PersonStateCfg', 30: None, 131: None}
+EVENT_OBJECT = {62: ANY_ITEM, 60: 'PersonStateCfg', 30: None, 131: 'ClubDailyCfg'}
 
 
 def tables(name):

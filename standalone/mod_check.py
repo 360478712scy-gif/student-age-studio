@@ -261,6 +261,9 @@ def _action(row, ctx):
 
 def _goal(row, ctx):
     ident, group = int(row.get('id') or 0), row.get('group') or 0
+    said = _list(row.get('finishTalk'))
+    if said and not all(said[:2]) and row.get('finishType') != 1:  # the game hands out the reward when the talk is over, and a talk without a number never begins
+        yield 'bad', '完成对话写有空编号，领取时不会获得奖励。', {'put': {'finishTalk': [talk for talk in said if talk]}}
     if str(ident) in ctx.store.catalog_rows('IntentCfg') or row.get('condition') or group in (100, 12) or ident in ctx.brought()['goals']:
         return
     if group == 999 or not any(r.get('next') == group and r.get('id') != ident for rows in (ctx.rows('IntentCfg'), ctx.store.catalog_rows('IntentCfg')) for r in rows.values()):

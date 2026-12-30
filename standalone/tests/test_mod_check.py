@@ -457,6 +457,11 @@ class Check(World):
             with self.subTest(table=name, **row):
                 self.assertIn((name, str(row['id'])), self.named((name, row)))
 
+    def test_a_goal_that_would_give_no_reward_is_named(self):
+        for talk, bad in ([], False), ([0], True):
+            found = self.faults(('IntentCfg', {'id': 40, 'name': '早起', 'npc': 7001, 'finishTalk': talk, 'finishType': 0, 'condition': [[2, 100, 3]]}))
+            self.assertEqual(found, [('IntentCfg', '40', 'bad')] if bad else [])
+
     def test_a_goal_a_gift_or_a_chat_that_plays_a_missing_line_is_named(self):
         self.game()
         gone = 909999001

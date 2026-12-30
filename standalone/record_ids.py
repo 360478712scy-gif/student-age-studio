@@ -458,7 +458,20 @@ class RecordIds:
                         mappings.setdefault(child,{})[key]=old*factor+int(key)%factor
             if table=='EvtCfg':derive('TalkCfg',1000);derive('OptionCfg',100)
             if table==POST:derive(COMMENT,100)
-            if table=='PersonCfg':derive('ModFaceCfg',1000)
+            if table=='PersonCfg':derive('ModFaceCfg',1000);derive('LoveDrawCfg',100);derive('LoveRibbonCfg',100)
+            if table=='EndingPartCfg':
+                # The game tells an ending by going on with the next number until a part begins another one. All of them move together.
+                merged={**self.store.catalog_rows(table),**rows[table]};begins=lambda number:merged[str(number)].get('step') or 0
+                def story(first):
+                    parts=[first]
+                    while str(parts[-1]+1) in merged and not begins(parts[-1]+1):parts.append(parts[-1]+1)
+                    return parts
+                own=story(old);there=story(new) if swap and new not in own else [];swap=bool(there)
+                places=range(new,new+len(own));alien=lambda number:str(number) in merged and number not in own and number not in there
+                if swap and len(own)!=len(there) or any(alien(number) for number in places[1:]) or not begins(old) and alien(new-1) or alien(places[-1]+1) and not begins(places[-1]+1):
+                    raise self.b.ApiError(f'该故事共 {len(own)} 段，须使用连续的空编号，且不得与其他故事相接。')
+                for part,place in [*zip(own,places),*zip(there,own)]:
+                    rows[table].setdefault(str(part),clone(merged[str(part)]));mappings[table][str(part)]=place
             for child in CHILDREN.get(table,[]):
                 row=rows.get(child,{}).get(str(old))
                 if row is None and str(old) in self.store.catalog_rows(table):row=self.store.catalog_rows(child).get(str(old))

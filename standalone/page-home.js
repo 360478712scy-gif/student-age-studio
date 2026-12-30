@@ -101,6 +101,12 @@ ${ro ? '' : `<div class="hub-new"><span>新建</span>${NEW.map(([k, l]) => `<but
     destroy() { dead = true; watch?.disconnect(); window.removeEventListener('desk-synced', onSync); window.removeEventListener('desk-index', onIndex); window.removeEventListener('desk-saved', paint); window.removeEventListener('desk-fold', draw); }, dirty: () => false, save: async () => {}, navigation: { capture: () => ({ view }), restore(v) { if (v?.view) view = { ...view, ...v.view }; draw(); } } };
 } });
 
+/* 选择一个已安装的模组，返回包标识。装了几十个时可以输入名称查找 */
+const pickMod = (at, list) => new Promise(done => { let q = '', value = null; D.pop(at, `<div class="ev-jump"><label class="b-find">${ico('search')}<input type="search" placeholder="搜索模组" aria-label="搜索模组" autocomplete="off" spellcheck="false"></label><div></div></div>`, { width: 320, setup(n, close) {
+  const box = n.querySelector('.ev-jump>div'), input = n.querySelector('input'), draw = () => morph(box, list.filter(p => !q || D.matches(q, p.name)).map(p => `<button type="button" data-id="${esc(p.packageId)}" data-key="${esc(p.id)}"><span>${esc(p.name)}</span></button>`).join('') || '<p class="note">未找到模组</p>'); draw(); input.focus();
+  input.oninput = () => { q = input.value.trim(); draw(); }; input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { const b = box.querySelector('button'); if (b) { value = b.dataset.id; close(); } } }; n.onclick = e => { const b = e.target.closest('[data-id]'); if (b) { value = b.dataset.id; close(); } };
+} }).then?.(() => done(value)); });
+
 /* ── 模组信息 ── 左边填写，右边是创意工坊里看到的样子 */
 const TAGS = ['剧情', '其他'];   // 创意工坊只有这两类，与 workshop_publish.py 的 WORKSHOP_TAGS 相同
 D.page('manifest', { create(node, ctx) {
@@ -123,7 +129,7 @@ D.page('manifest', { create(node, ctx) {
     try {
       if (s.nav) nav().action(s.nav); else if ('doctor' in s) window.STUDIO_CONFIG_DOCTOR.open(); else if (s.untag) edit(m => { m.tags = m.tags.filter((_, i) => i !== Number(s.untag)); }); else if (s.undep) edit(m => { m.dependencies = m.dependencies.filter((_, i) => i !== Number(s.undep)); }); else if (s.visible) edit(m => { m.visible = Number(s.visible); });
       else if (s.tag) edit(m => { m.tags = [...new Set([...(m.tags || []), s.tag])]; });
-      else if ('dep' in s) { const list = (window.STUDIO_PROJECTS?.() || []).filter(p => p.id !== id && p.packageId && !(now.dependencies || []).map(String).includes(String(p.packageId))); const it = await D.menu(b, list.length ? list.slice(0, 40).map(p => ({ label: p.name, v: p.packageId })) : [{ head: '暂无其他已安装模组' }]); if (it) edit(m => { m.dependencies = [...(m.dependencies || []), it.v]; }); }
+      else if ('dep' in s) { const list = (window.STUDIO_PROJECTS?.() || []).filter(p => p.id !== id && p.packageId && !(now.dependencies || []).map(String).includes(String(p.packageId))); if (!list.length) await D.menu(b, [{ head: '暂无其他已安装模组' }]); else { const it = await pickMod(b, list); if (it) edit(m => { m.dependencies = [...(m.dependencies || []), it]; }); } }
       else if ('cover' in s) node.querySelector('input[type=file]').click();
       else if ('remove' in s) await window.STUDIO_REMOVE_PROJECT(ctx.project);
     } catch (x) { fail(x); }

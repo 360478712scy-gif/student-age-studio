@@ -151,12 +151,15 @@ async function openTalk(table, id) {
   if (!own?.mine) return window.Desk.readTalk(project, own?.id || id, own?.title);
   return nav().openStory(async () => { if (await window.STUDIO_OPEN_TALK(table, Number(id), { from }) === false) throw Error('该对话已不存在。'); });
 }
+/* 没有自己一页的小表：在所属的内容里修改。[所属的表, 编号除以几] */
+const WITHIN = { PersonGrowCfg: ['PersonCfg', 1], ModFaceCfg: ['PersonCfg', 1000], KZoneCommentCfg: ['KZoneContentCfg', 100], ActionEvtCfg: ['ActionCfg', 1], NewsCommentCfg: ['NewsCfg', 100], KZoneMessageBoardCfg: ['KZoneProfileCfg', 100] };
 async function openRecord(table, id, name) {
+  if (WITHIN[table]) { const [home, n] = WITHIN[table]; table = home; id = Math.floor(Number(id) / n); }
   if (table === 'TalkCfg' || table === 'OptionCfg') return openTalk(table, id);
   const page = pageOfTable(table); if (!page) return;
   remember({ k: table + ':' + id, p: window.STUDIO_CURRENT_PROJECT?.(), table, id: String(id), name, page, at: Date.now() });
   if (table === 'EvtCfg') return nav().openPage('story', async () => { const ok = await window.STUDIO_ENTER_EVENT(Number(id)); if (ok !== false) await window.STUDIO_SHOW_STAGE(); });
-  return nav().openPage(page, () => window.STUDIO_WORKSHOP_NAV.select?.(table, String(id)));
+  return nav().openPage(page, async () => { if (await window.STUDIO_WORKSHOP_NAV.select?.(table, String(id)) === false) window.Desk.toast('未找到这条内容，它可能已被删除。', 'note'); });
 }
 /* 功能目录里的名称和说明，按旧版的叫法也搜得到 */
 const called = id => { const f = info.features.find(f => f.id === id); return f ? f.label + ' ' + (f.description || '') : ''; };

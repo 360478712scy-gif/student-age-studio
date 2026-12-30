@@ -235,7 +235,7 @@ class Pages(World):
         self.unsaved()
         page = self.ask(bench_api.read, 'ItemCfg,SwitchNoteCfg', 'PersonCfg,TalkCfg', '')
         self.assertEqual((page['tables']['ItemCfg']['local'], page['tables']['ItemCfg']['original']), ({'5001': {'id': 5001, 'name': '草莓'}}, {'10': {'id': 10, 'name': '原版橡皮'}}))
-        self.assertEqual(page['refs'], {'PersonCfg': {'3': {'name': '原版同学'}, '7001': {'name': '林晓'}}, 'PersonCfg:own': ['7001']}, 'dialogue is never sent whole')
+        self.assertEqual(page['refs'], {'PersonCfg': {'3': {'id': 3, 'name': '原版同学'}, '7001': {'id': 7001, 'name': '林晓'}}, 'PersonCfg:own': ['7001']}, 'dialogue is never sent whole')
         self.assertEqual(page['tables']['SwitchNoteCfg']['local'], {})
         again = self.ask(bench_api.read, 'ItemCfg,PersonCfg', '', page['stamp'] + ':ItemCfg')
         self.assertEqual(['original' in again['tables'][n] for n in ('ItemCfg', 'PersonCfg')], [False, True])

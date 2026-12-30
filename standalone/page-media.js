@@ -18,7 +18,7 @@ D.page('television', {
   edit(P, r, F) {
     const channels = [...new Set(Object.values(P.s.all('TVCfg')).map(x => x.groupName).filter(Boolean))];
     return sr.all(F.text('sub', '本集标题', { ph: '鼠标悬停在节目上时显示，可留空' }), F.drop('groupName', '频道', [...channels.map(c => [c, c]), ['-', '-'], ['@new', '自定义…']], { set: async (Q, id, v) => { if (v !== '@new') return Q.s.set('TVCfg', id, 'groupName', v, { key: null }); setTimeout(async () => { const n = await D.ask({ title: '频道名称', input: { placeholder: '例如：校园频道', max: 12 }, yes: '使用' }); if (n) Q.s.set('TVCfg', id, 'groupName', String(n).trim(), { key: null }); }); } }),
-      F.grades('cond', '播放年级', { note: gradesOf(r.cond) ? '' : '<span class="bad">未选择年级，该节目不会播出。</span>' }),
+      F.grades('cond', '播放年级', { note: (r.cond || []).length ? '' : '<span class="bad">未选择年级，该节目不会播出。</span>' }),
       F.effect('effect', '观看后', { tip: '节目右侧图标取第一项', add: '添加属性', empty: '无属性变化', quick: (r.effect || []).length || F.ro ? [] : [['心情', [1, 1, 0, 2]], ['阅历', [1, 1, 10, 1]], ['智力', [1, 1, 1, 2]]] }), F.lines('talks', '主角台词', { tip: '观看后每次随机显示一句', ph: '输入观看后的感想', add: '添加台词' }));
   },
   side(P, r) {
