@@ -56,6 +56,33 @@ class ModMergeTests(unittest.TestCase):
         self.assertEqual(read('message-state.json')['titles'], {'1500000001': '甲', '1600000001': '乙'})
         self.assertEqual((state['externalDialogueIds'], set(state['externalDialogueFolders']), len(state['assetAssociations']['cg'])), ([1500000001, 1600000001], {'甲', '乙'}, 2))
 
+    def test_what_is_kept_beside_a_record_comes_from_the_mod_whose_record_is_taken(self):
+        side = lambda project, name, value: (project.path / 'StudentAgeStudio' / name).write_bytes(b.json_bytes(value))
+        line = lambda text: {'1500000001': {'id': 1500000001, 'content': text}, '1500000002': {'id': 1500000002, 'content': '同一句'}}
+        option = lambda to: {'150000001': {'id': 150000001, 'content': '去', 'talkId': [to]}}
+        folder = {'1': {'id': 1, 'name': '主线', 'order': 1, 'events': [1500000]}}
+        for project, name, to in ((self.a, '甲', 1500000002), (self.b, '乙', 1500000003)):
+            self.write(project, 'EvtCfg', {'1500000': {'id': 1500000, 'title': name, 'talkId': [1500000001]}})
+            self.write(project, 'TalkCfg', line(name))
+            self.write(project, 'OptionCfg', option(to))
+            side(project, 'event-notes.json', {'1500000': {'note': name}})
+            side(project, 'character-outfits.json', {'3': {'1': {'name': name}}})
+            side(project, 'audio-cues.json', {'version': 1, 'sfx': {'1500000002': [name], **({'1500000001': ['甲']} if name == '甲' else {})}, 'bgm': [{'id': name, 'audioId': 1, 'talkIds': [1500000001, 1500000002]}]})
+            side(project, 'editor-state.json', {'branchFolders': {'1500000001:150000001': {'talkIds': [to]}}})
+            side(project, 'event-folders.json', folder)
+            side(project, 'outlines.json', {'1': {'id': 1, 'title': '大纲', 'order': 1, 'events': []}})
+        manifest = b.read_json(self.b.path / 'manifest.json', {})
+        (self.b.path / 'manifest.json').write_bytes(b.json_bytes({**manifest, 'dependencies': [self.a.package, 'other']}))
+        chosen = {f'{kind}:{table}:{key}': self.b.id for kind, table, key in (('record', 'EvtCfg', '1500000'), ('record', 'TalkCfg', '1500000001'), ('record', 'OptionCfg', '150000001'), ('person', 'PersonCfg', '3'))}
+        merged = self.store.project(mod_merge.merge(self.store, [self.a.id, self.b.id], chosen, '合并')['id'])
+        read = lambda name: json.loads((merged.path / 'StudentAgeStudio' / name).read_text(encoding='utf-8'))
+        self.assertEqual((read('event-notes.json'), read('character-outfits.json')), ({'1500000': {'note': '乙'}}, {'3': {'1': {'name': '乙'}}}))
+        cues = read('audio-cues.json')
+        self.assertEqual((cues['sfx'], [(g['id'], g['talkIds']) for g in cues['bgm']]), ({'1500000002': ['甲']}, [('甲', [1500000002]), ('乙', [1500000001])]))
+        self.assertEqual(read('editor-state.json')['branchFolders'], {'1500000001:150000001': {'talkIds': [1500000003]}})
+        self.assertEqual((read('event-folders.json'), len(read('outlines.json'))), (folder, 1), 'what both have is there once')
+        self.assertEqual(json.loads((merged.path / 'manifest.json').read_text(encoding='utf-8'))['dependencies'], ['other'])
+
     def test_merge_creates_a_new_mod_with_the_union_and_chosen_versions(self):
         result = mod_merge.merge(self.store, [self.a.id, self.b.id], {'person:PersonCfg:3': self.b.id, 'file::Textures/Role/hong.png': self.b.id}, '合并测试')
         merged = self.store.project(result['id'])

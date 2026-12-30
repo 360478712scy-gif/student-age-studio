@@ -78,6 +78,16 @@ function joined(base, mine, fresh, out) {
 const lay = (rows, patch) => { const out = { ...rows }; for (const [k, v] of Object.entries(patch.set || {})) out[k] = patch.base?.[k] && rows?.[k] ? merge(patch.base[k], v, rows[k]) : v; for (const k of patch.remove || []) delete out[k]; return out; };
 
 const works = new Map();
+/* 编辑器自己的说明：不进入游戏，提到的编号由各自的页面处理。BESIDE 里的与所属内容编号相同 */
+const NOTES = new Set(['EventFolderCfg', 'EventNoteCfg', 'SwitchNoteCfg', 'StoryOutlineCfg', 'PersonOutfitCfg', 'PersonRomanceCfg']), BESIDE = { ToggleCfg: ['SwitchNoteCfg'], PersonCfg: ['PersonOutfitCfg', 'PersonRomanceCfg'] };
+/* 上次读取之后换过的编号，逐次补上 */
+async function follow(project, w, count) {
+  if (count < w.moves) { w.moves = count; return; }   // 服务重新启动过，从头计数
+  for (const moved of (await api('ids/moves?' + new URLSearchParams({ projectId: project.id, after: w.moves }))).moves) {
+    w.carry(moved); w.moves++; const ids = [...new Set(Object.values(moved).flatMap(m => Object.keys(m)))]; if (!ids.length) continue;
+    const rows = w.referring(new RegExp('(?<![0-9])(' + ids.join('|') + ')(?![0-9])')); if (rows.length) (await api('ids/loose', { projectId: project.id, mappings: moved, loose: rows.map(([t, r]) => [t, r]) })).loose.forEach((v, i) => rows[i][2](v));
+  }
+}
 class Work {
   constructor(id) { this.id = id; this.revision = null; this.base = {}; this.now = {}; this.orig = {}; this.meta = {}; this.past = []; this.future = []; this.depth = 0; this.cache = {}; this.listeners = new Set(); this.unreadable = new Set(); this.saves = 0; this.doubt = null; this.lost = new Map(); }
   static of(id) { let w = works.get(String(id)); if (!w) works.set(String(id), w = new Work(String(id))); return w; }
@@ -101,6 +111,21 @@ class Work {
   miss(t) { return (k, list) => { for (const [path, other] of list) this.lost.set([t, k, JSON.stringify(path)].join('|'), { t, k, path, other }); }; }
   replaced() {
     return [...this.lost].flatMap(([key, x]) => { const row = this.now[x.t]?.[x.k], old = this.base[x.t]?.[x.k] || this.orig[x.t]?.[x.k], kept = spot(row, x.path); return !row || !old || same(kept, spot(old, x.path)) || same(kept, x.other) ? [] : [{ key, table: x.t, id: x.k, path: x.path, other: x.other, kept: kept ?? '' }]; });
+  }
+  /* 已保存的内容换了编号（在本窗口或另一个窗口改的）：底稿、未保存的行和撤销记录都换到新编号上，免得旧内容写回原来的编号，或写到互换过来的另一条上 */
+  carry(moved) {
+    const all = { ...moved }; for (const [t, more] of Object.entries(BESIDE)) if (moved[t]) for (const x of more) all[x] = moved[t];
+    const to = (t, k) => own(all, t) && own(all[t], k) ? String(all[t][k]) : k, made = new Map(), turn = (t, k, r) => { if (!r || to(t, k) === k) return r; if (!made.has(r)) made.set(r, { ...r, id: Number(to(t, k)) }); return made.get(r); };
+    const shift = tables => Object.fromEntries(Object.entries(tables).map(([t, rows]) => [t, own(all, t) ? Object.fromEntries(Object.entries(rows).map(([k, r]) => [to(t, k), turn(t, k, r)])) : rows]));
+    this.now = shift(this.now); this.base = shift(this.base); this.cache = {};
+    for (const e of [...this.past, ...this.future]) for (const r of e.rows) { const k = r[1]; r[1] = to(r[0], k); for (const i of [2, 3]) r[i] = turn(r[0], k, r[i]); }
+  }
+  /* 未保存的行和撤销记录里提到这些编号的行，连同放回去的办法。其间又改过的不再放回 */
+  referring(pattern) {
+    const out = [], add = (t, row, put) => { if (row && /Cfg$/.test(t) && !NOTES.has(t) && pattern.test(JSON.stringify(row))) out.push([t, row, put]); };
+    for (const [t, c] of Object.entries(this.patch())) for (const [k, row] of Object.entries(c.set)) add(t, row, v => { if (this.now[t]?.[k] === row) this.now = { ...this.now, [t]: { ...this.now[t], [k]: v } }; });
+    for (const e of [...this.past, ...this.future]) for (const r of e.rows) for (const i of [2, 3]) { const row = r[i]; add(r[0], row, v => { if (r[i] === row) r[i] = v; }); }
+    return out;
   }
   /* 这里新增、还没保存的行，编号恰好被别处新增的另一行占用：它仍算新增，保存时由后端改用空号，两边都保留。内容相同也是两行 */
   apart(t, rows, mine, fresh) { const hit = Object.keys(mine).filter(k => k in rows && !this.orig[t]?.[k] && fresh(k)); if (!hit.length) return rows; const out = { ...rows }; for (const k of hit) delete out[k]; return out; }
@@ -166,6 +191,7 @@ class Store {
   async load(tables, refs = []) {
     const known = originals.stamp ? originals.stamp + ':' + Object.keys(originals.tables).join(',') : '', saves = this.w.saves;
     const data = await api('bench?' + new URLSearchParams({ projectId: this.project.id, tables: tables.join(','), refs: refs.filter(r => !tables.includes(r)).join(','), known })); if (this.w.saves !== saves) return this.load(tables, refs);   // 读取期间保存过，读到的可能是保存前的内容
+    if (this.w.moves === undefined) this.w.moves = data.moves ?? 0; else if (this.w.following || (data.moves ?? 0) !== this.w.moves) { await (this.w.following ||= follow(this.project, this.w, data.moves ?? 0).finally(() => { this.w.following = null; })); return this.load(tables, refs); }
     if (originals.stamp !== data.stamp) { originals.stamp = data.stamp; originals.tables = {}; }
     this.revision = data.revision; this.tables = tables; this.warnings = [];
     for (const [t, d] of Object.entries(data.tables)) {

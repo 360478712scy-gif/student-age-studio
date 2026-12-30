@@ -92,8 +92,10 @@ const setFolder = (P, id, v, label) => keep(P, label, FD, rows => { rows[id] = {
 /* 事件换了编号，剧情线和备注跟着换；撤销换号时也会收到同样的消息 */
 addEventListener('studio-events-renumbered', async e => {
   const to = id => num(e.detail[id]), id = window.STUDIO_CURRENT_PROJECT?.(), project = window.STUDIO_PROJECTS?.().find(p => p.id === id); if (!project) return; const w = D.Work.of(id); if (!w.now[FD] || !w.now[NT]) try { await new D.Store(project).load([FD, NT]); } catch (x) { return fail(x); }
+  const line = x => x && { ...x, events: arr(x.events).map(v => to(v) || num(v)) }, note = (k, x) => x && to(k) ? { ...x, id: to(k) } : x;
+  for (const steps of [w.past, w.future]) for (const s of steps) for (const r of s.rows) if (r[0] === FD) for (const i of [2, 3]) r[i] = line(r[i]); else if (r[0] === NT) { const k = r[1]; r[1] = String(to(k) || k); for (const i of [2, 3]) r[i] = note(k, r[i]); }   // 撤销记录里的也一样
   const f = w.now[FD] || {}, n = w.now[NT] || {}; if (!Object.values(f).some(x => arr(x.events).some(to)) && !Object.keys(n).some(to)) return;
-  w.edit(() => { w.now = { ...w.now, [FD]: Object.fromEntries(Object.entries(f).map(([k, x]) => [k, { ...x, events: arr(x.events).map(v => to(v) || num(v)) }])), [NT]: Object.fromEntries(Object.entries(n).map(([k, x]) => [String(to(k) || k), to(k) ? { ...x, id: to(k) } : x])) }; }, null);
+  w.edit(() => { w.now = { ...w.now, [FD]: Object.fromEntries(Object.entries(f).map(([k, x]) => [k, line(x)])), [NT]: Object.fromEntries(Object.entries(n).map(([k, x]) => [String(to(k) || k), note(k, x)])) }; }, null);
 });
 
 /* ── 清单 ── */

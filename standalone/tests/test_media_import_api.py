@@ -251,7 +251,7 @@ class MediaImportAPITests(unittest.TestCase):
                 release.set()
             self.assertEqual(future.result(timeout=20)[0], 201)
 
-    def test_external_source_or_destination_changes_reject_after_conversion(self):
+    def test_a_changed_source_is_refused_after_the_conversion_and_a_story_saved_meanwhile_is_not(self):
         folder = self.root / 'CustomVideo'
         folder.mkdir()
         source = folder / 'source.webm'
@@ -278,10 +278,13 @@ class MediaImportAPITests(unittest.TestCase):
                     expected = self.snapshot()
                 finally:
                     release.set()
-                status, error, _ = future.result(timeout=20)
-                self.assertEqual((status, error['code']), (409, 'conflict'))
-                self.assertEqual(self.snapshot(), expected)
-        self.assertFalse((self.project.path / 'ScreenVideo').exists())
+                status, told, _ = future.result(timeout=20)
+                if changed == 'source':
+                    self.assertEqual((status, told['code'], self.snapshot()), (409, 'conflict', expected))
+                    self.assertFalse((self.project.path / 'ScreenVideo').exists())
+                else:
+                    self.assertEqual((status, {k: v for k, v in self.snapshot().items() if k in expected}), (201, expected), 'the movie is there and so is what was saved')
+                    self.assertTrue((self.project.path / told['assetPath']).is_file())
 
     def test_bad_video_and_aac_input_never_write_mod_files(self):
         before = self.snapshot()

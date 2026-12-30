@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 import gameplay_features
-from workshop_publish import BINDING_FILES
+from workshop_publish import BINDING_FILES, published_id
 
 PERSON_TABLES = {'PersonCfg': '人物', 'PersonGrowCfg': '人物成长', 'KZoneProfileCfg': '企鹅个人档', 'ModFaceCfg': '人物表情',
                  'BirthdayPaintGuessCfg': '生日画作'}
@@ -162,7 +162,13 @@ def preview(store, project_ids):
         summary = {'records': sum(len(rows) for tables in tables_by_project.values() for rows in tables.values()),
                    'files': sum(len(f) for f in files_by_project.values()), 'bytes': total}
         return {'projects': [{'id': p.id, 'name': p.name, 'package': p.package} for p in projects],
-                'conflicts': conflicts, 'problems': problems, 'summary': summary}
+                'conflicts': conflicts, 'problems': problems, 'summary': summary, 'drafts': [p.id for p in projects if _unsaved(p)]}
+
+
+def _unsaved(project):
+    """Whether something of this mod only stands in a draft. Merging reads the files."""
+    import save_all
+    return any((value := save_all._read_draft(path)) and any(value['data'].get(k) for k in ('tables', 'story', 'loose')) for _, path in save_all._draft_files(project))
 
 
 def _choose(choices, kind, table, key, entries):
@@ -173,19 +179,36 @@ def _choose(choices, kind, table, key, entries):
     return entries[0][1]
 
 
-def _join(target, value):
-    """Bookkeeping of a later mod beside that of the earlier ones. Under a number stands one record: the first keeps it."""
+# What the editor keeps beside a record stands under the number of that record. The mod whose record is taken also gives what is kept beside it.
+BESIDE = {'event-notes.json': 'EvtCfg', 'deleted-talks.json': 'EvtCfg', 'character-outfits.json': 'PersonCfg', 'character-romance.json': 'PersonCfg',
+          'goal-images.json': 'PersonCfg', 'switch-names.json': 'ToggleCfg'}
+UNDER = {'sfx': 'TalkCfg', 'talkOwners': 'TalkCfg', 'eventGrades': 'EvtCfg', 'titles': 'PhoneMsgCfg'}
+
+
+def _join(target, value, table=None, taken=lambda table, key: False):
+    """Bookkeeping of a later mod beside that of the earlier ones. Under a number stands one record: the first keeps it unless the record itself was `taken` from this mod."""
+    for key in [k for k in target if k not in value]:
+        if table and str(key).isdigit() and taken(table, key):
+            del target[key]  # the record that is taken has nothing beside it
+        elif key in UNDER and isinstance(target[key], dict):
+            _join(target[key], {}, UNDER[key], taken)
     for key, item in value.items():
         there = target.get(key)
         if key not in target:
             target[key] = copy.deepcopy(item)
         elif str(key).isdigit():
-            continue
+            if taken(table, key):
+                target[key] = copy.deepcopy(item)
         elif key == 'bgm' and isinstance(there, list) and isinstance(item, list):  # a line belongs to one range of music
-            taken = {t for g in there if isinstance(g, dict) for t in g.get('talkIds') or []}
+            mine = {t for g in item if isinstance(g, dict) for t in g.get('talkIds') or [] if taken('TalkCfg', t)}
+            for group in there:
+                if isinstance(group, dict) and mine & set(group.get('talkIds') or []):
+                    group['talkIds'] = [t for t in group['talkIds'] if t not in mine]
+            there[:] = [g for g in there if not isinstance(g, dict) or g.get('talkIds') != []]
+            held = {t for g in there if isinstance(g, dict) for t in g.get('talkIds') or []}
             used = {str(g.get('id')) for g in there if isinstance(g, dict)}
             for group in item:
-                lines = [t for t in group.get('talkIds') or [] if t not in taken] if isinstance(group, dict) else []
+                lines = [t for t in group.get('talkIds') or [] if t not in held] if isinstance(group, dict) else []
                 if lines:
                     name, step = str(group.get('id')), 1
                     while name in used:
@@ -193,16 +216,48 @@ def _join(target, value):
                         name = f"{group.get('id')}-{step}"
                     used.add(name)
                     there.append({**copy.deepcopy(group), 'talkIds': lines, **({'id': name} if name != str(group.get('id')) else {})})
+        elif key == 'branchFolders' and isinstance(there, dict) and isinstance(item, dict):
+            for name, folder in item.items():  # “line:option”: the lines of a choice are those the choice that was taken leads to
+                line, _, option = str(name).partition(':')
+                if name not in there or taken('OptionCfg', option) or taken('TalkCfg', line) and not option.isdigit():
+                    there[name] = copy.deepcopy(folder)
         elif isinstance(there, dict) and isinstance(item, dict):
-            _join(there, item)
+            _join(there, item, UNDER.get(key, table), taken)
         elif isinstance(there, list) and isinstance(item, list) and key != 'saves':
             there += [v for v in copy.deepcopy(item) if v not in there]
 
 
+def _join_folders(current, data):
+    """Storylines: an event lies in one of them. What a copy of a mod has unchanged is not there twice."""
+    placed = {e for v in current.values() if isinstance(v, dict) for e in v.get('events') or []}
+    for v in (v for v in data.values() if isinstance(v, dict)):
+        events = [e for e in v.get('events') or [] if e not in placed]
+        placed.update(events)
+        same = next((w for w in current.values() if isinstance(w, dict) and w.get('name') == v.get('name')), None)
+        if same:
+            same['events'] = [*(same.get('events') or []), *events]
+        elif events or not v.get('events'):
+            _append(current, {**v, 'events': events})
+
+
+def _join_outlines(current, data):
+    bare = lambda v: json.dumps({k: x for k, x in v.items() if k not in ('id', 'order')}, sort_keys=True, ensure_ascii=False)
+    there = {bare(v) for v in current.values() if isinstance(v, dict)}
+    for v in (v for v in data.values() if isinstance(v, dict)):
+        if bare(v) not in there:
+            _append(current, v)
+
+
+def _append(current, value):
+    """Every mod numbers its storylines and outlines from 1: a later one gets a new number and its place after the others."""
+    ident = max((int(k) for k in current if str(k).isdigit()), default=0) + 1
+    current[str(ident)] = {**value, 'id': ident, 'order': max((v.get('order') or 0 for v in current.values() if isinstance(v, dict)), default=0) + 1}
+
+
 def _merge_state(states):
-    """editor-state.json across mods: unions where keys are ids, concatenation for order."""
+    """editor-state.json across mods, [(state, taken)]: unions where keys are ids, concatenation for order."""
     merged = {}
-    for state in states:
+    for state, taken in states:
         if not isinstance(state, dict):
             continue
         for key, value in state.items():
@@ -225,7 +280,7 @@ def _merge_state(states):
                         new_id = str(int(new_id) + 1000) if str(new_id).isdigit() else new_id + '_'
                     target[new_id] = {**premise, 'id': int(new_id) if str(new_id).isdigit() else premise.get('id')}
             else:
-                _join(merged, {key: value})
+                _join(merged, {key: value}, None, taken)
     return merged
 
 
@@ -256,6 +311,7 @@ def merge(store, project_ids, choices=None, name=''):
             # Tables: union, chosen source on conflict, first mod otherwise.
             tables_by_project = {p.id: _tables(store, p)[0] for p in projects}
             all_tables = sorted({t for tables in tables_by_project.values() for t in tables})
+            given = {}  # {table: {number: the mod its record comes from}}
             for table in all_tables:
                 merged = {}
                 holders = {}
@@ -264,6 +320,7 @@ def merge(store, project_ids, choices=None, name=''):
                         holders.setdefault(key, []).append((project.id, row))
                 for key, entries in holders.items():
                     merged[key] = copy.deepcopy(_choose(choices, 'person' if table in PERSON_TABLES else 'record', table, key, entries))
+                    given.setdefault(table, {})[str(key)] = next(pid for pid, row in entries if row == merged[key])
                     if isinstance(merged[key], dict) and str(key).isdigit():
                         merged[key]['id'] = int(key)
                 api.atomic_write(destination.path / 'Cfgs/zh-cn' / (table + '.json'), api.json_bytes(remap(merged)))
@@ -283,28 +340,25 @@ def merge(store, project_ids, choices=None, name=''):
                 api.stable_copy(source, target)
             # Editor state and other JSON bookkeeping.
             states, others = [], {}
+            beside = {f.name for p in projects if (p.path / STATE_DIR).is_dir() for f in (p.path / STATE_DIR).iterdir() if f.is_file() and not f.is_symlink() and f.name not in BINDING_FILES}
             for project in projects:
-                folder = project.path / STATE_DIR
-                if not folder.is_dir():
-                    continue
-                for file in folder.iterdir():
-                    if file.is_symlink() or not file.is_file() or file.name in BINDING_FILES:
+                taken = lambda table, key, pid=project.id: given.get(table, {}).get(str(key)) == pid
+                for name in sorted(beside):
+                    file = project.path / STATE_DIR / name
+                    if file.is_symlink() or not file.is_file():
+                        if isinstance(others.get(name), dict) and (name in BESIDE or name == 'audio-cues.json'): _join(others[name], {}, BESIDE.get(name), taken)
                         continue
                     if file.name == 'editor-state.json':
-                        try: states.append(api.read_json(file, {}))
+                        try: states.append((api.read_json(file, {}), taken))
                         except api.ApiError: pass
                     elif file.suffix == '.json':
                         try: data = api.read_json(file, {})
                         except api.ApiError: continue
                         current = others.get(file.name)
                         if file.name in ('event-folders.json', 'outlines.json') and isinstance(data, dict) and isinstance(current, dict):
-                            # Every mod numbers its storylines and outlines from 1: give the later ones new numbers and put them after the others.
-                            last = max((int(k) for k in current if str(k).isdigit()), default=0)
-                            order = max((v.get('order') or 0 for v in current.values() if isinstance(v, dict)), default=0)
-                            for step, v in enumerate((v for v in data.values() if isinstance(v, dict)), 1):
-                                current[str(last + step)] = {**v, 'id': last + step, 'order': order + step}
+                            (_join_folders if file.name == 'event-folders.json' else _join_outlines)(current, data)
                         elif isinstance(data, dict) and isinstance(current, dict):
-                            _join(current, data)
+                            _join(current, data, BESIDE.get(file.name), taken)
                         elif file.name not in others:
                             others[file.name] = data
             state_dir = destination.path / STATE_DIR
@@ -314,10 +368,11 @@ def merge(store, project_ids, choices=None, name=''):
             for filename, data in others.items():
                 api.atomic_write(state_dir / filename, api.json_bytes(remap(data)))
             manifest = api.read_json(destination.path / 'manifest.json', {})
-            dependencies = []
+            dependencies, manifests = [], {p.id: api.read_json(p.path / 'manifest.json', {}) for p in projects}
+            within = {str(name) for p in projects for name in (p.package, p.path.name, published_id(p, manifests[p.id]))}  # what is in here now needs no subscription
             for project in projects:
-                for dep in (api.read_json(project.path / 'manifest.json', {}).get('dependencies') or []):
-                    if dep not in dependencies: dependencies.append(dep)
+                for dep in manifests[project.id].get('dependencies') or []:
+                    if dep not in dependencies and str(dep) not in within: dependencies.append(dep)
             manifest['dependencies'] = dependencies
             manifest['description'] = '由 ' + '、'.join(p.name for p in projects) + ' 合并而成'
             api.atomic_write(destination.path / 'manifest.json', api.json_bytes(manifest))

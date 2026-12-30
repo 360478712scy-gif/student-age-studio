@@ -4607,6 +4607,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_json(self.server.startup.get())
             if route == "/api/ids":
                 return self.send_json(self.server.store.record_ids.public(query.get('projectId',[''])[0], wire=True))
+            if route == "/api/ids/moves":
+                return self.send_json({'moves': self.server.store.record_ids.moved(query.get('projectId', [''])[0], int(query.get('after', ['0'])[0] or 0))})
             if route == "/api/space-head":
                 return self.send_file(self.server.store.space.head(query.get('projectId',[''])[0],query.get('personId',[''])[0]))
             if route == "/api/minigame-image":
@@ -4979,6 +4981,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send_json(self.server.store.record_ids.rename(payload))
             if route == "/api/ids/undo":
                 return self.send_json(self.server.store.record_ids.undo(payload))
+            if route == "/api/ids/loose":
+                return self.send_json(self.server.store.record_ids.loose(payload))
             if route == "/api/goals-save":
                 import goal_workbench
                 return self.send_json(save_review.perform(lambda value: goal_workbench.save(self.server.store, value, sys.modules[__name__]), payload, ApiError))

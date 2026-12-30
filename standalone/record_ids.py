@@ -51,6 +51,7 @@ class RecordIds:
     def __init__(self, store, backend):
         self.store, self.b = store, backend
         self.cache, self.reserved, self.history = {}, set(), {}
+        self.moves = {}  # {mod: every change of numbers since the start of the program}. Windows bring what they hold along by it
         self.files, self.changed, self.base = None, False, None
 
     def shelf(self):
@@ -489,11 +490,22 @@ class RecordIds:
         backup=self.store.commit(project,changes,revision,allowed_record_ids={name:set(mapping.values()) for name,mapping in mappings.items()})
         import save_all
         save_all.renumbered(project,mappings,self.b)  # words another save has replaced belong to the same record
+        self.moves.setdefault(project.id,[]).append(mappings)
         after=self.store.revision(project);token=secrets.token_hex(16)
         self.history[token]={'project':project.id,'revision':after,'changes':original,'mappings':{table:{str(v):int(k) for k,v in m.items()} for table,m in mappings.items()}}
         while len(self.history)>1 and (len(self.history)>30 or sum(len(raw) for entry in self.history.values() for raw in entry['changes'].values())>64*1024*1024):self.history.pop(next(iter(self.history)))
         return {'ok':True,'revision':after,'mappings':mappings,'undoToken':token,'backup':backup,
                 'updatedTables':[Path(name).stem for name in changes if name.startswith('Cfgs/')]}
+
+    def moved(self,project_id,after=0):
+        return self.moves.get(project_id,[])[max(0,after):]
+
+    def loose(self,payload):
+        """Rows a window still holds, unsaved or to go back to, with the new numbers of what they refer to."""
+        mappings={self.store.table_name(table):{str(self._id(before)):self._id(after) for before,after in mapping.items()} for table,mapping in (payload.get('mappings') or {}).items()}
+        rows=payload.get('loose') or []
+        if any(not isinstance(entry,list) or len(entry)!=2 or not isinstance(entry[1],dict) for entry in rows):raise self.b.ApiError('待改写的内容格式无效。')
+        return {'loose':[self.rewrite(self.store.table_name(table),{'0':row},mappings)['0'] for table,row in rows]}
 
     def undo(self,payload):
         with self.store.lock:

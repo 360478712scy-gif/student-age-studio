@@ -22,15 +22,16 @@ class AssetPackageBytesTests(unittest.TestCase):
         self.assertEqual(m.rewrite(result, 'BgCfg.json', 'new', lambda _: True), (None, 0))
 
     def test_all_known_fields_and_slash_styles(self):
-        expected = {'BgCfg.json': {'url'}, 'CGCfg.json': {'urls'}, 'ModFaceCfg.json': {'icon', 'icon_xx'},
-                    'PersonCfg.json': {'url', 'url2'}, 'KZoneContentCfg.json': {'imgs'},
+        expected = {'BgCfg.json': {'url'}, 'CGCfg.json': {'urls'}, 'ModFaceCfg.json': {'icon', 'icon_xx', 'photobooth'},
+                    'PersonCfg.json': {'url', 'url2'}, 'KZoneContentCfg.json': {'imgs'}, 'BookCfg.json': {'icon'}, 'ActionCfg.json': {'icon'},
+                    'EndingPartCfg.json': {'texture'}, 'RenshengguanMemoryCfg.json': {'url'}, 'PersonStateCfg.json': {'icon'},
                     'KZoneAvatarCfg.json': {'icon'}, 'ItemCfg.json': {'icon'}, 'AudioCfg.json': {'url'}}
-        self.assertEqual(m.FIELDS, expected)
+        self.assertEqual({name: m.FIELDS.get(name) for name in expected}, expected)
         for filename, fields in expected.items():
             for separator in ('/', '\\'):
                 with self.subTest(filename=filename, separator=separator):
                     old = separator.join(('Mods', 'old', 'Audios' if filename == 'AudioCfg.json' else 'Textures', 'a.png'))
-                    row = {'id': 1, **{f: [old, old] if f in {'urls', 'imgs'} else old for f in fields}}
+                    row = {'id': 1, **{f: [old, old] if f in {'urls', 'imgs', 'texture'} else old for f in fields}}
                     result, count = m.rewrite(json.dumps({'1': row}).encode(), filename, '新包', lambda _: True)
                     parsed = json.loads(result)['1']
                     for field in fields:

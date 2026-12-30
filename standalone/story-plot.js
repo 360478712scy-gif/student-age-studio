@@ -74,6 +74,8 @@ addEventListener('studio-lines-renumbered', e => {
 });
 
 /* 章与事件的名称相同时，改了一边另一边跟着换，撤销、别处的修改也一样；各取各的名称以后互不影响。跟着换的一边不单独算一步 */
+/* 事件换编号时，剧情线、备注和章节先后跟着换，其间不比较；换完以后重新记下两边的名称。由 app.js 在发出换号的消息之前调用 */
+const hold = () => { pairing = true; setTimeout(() => { pairing = false; pairs = new Map(); pair(); }); };
 let pairs = new Map(), pairsOf = '', pairing = false, renames = new Map(), book = null;   // book：大纲页读到的事件名称
 const called = id => { const doc = loaded() && A()?.S?.doc, rows = doc ? doc.events : String(book?.project.id) === String(pid()) ? book.refs.EvtCfg : null, e = rows?.[id]; return renames.get(id)?.[1] ?? (e ? bare(doc ? e.title : D.nameOf(e)) : null); };
 /* 剧情还没有读入时，先读入再改 */
@@ -289,5 +291,5 @@ addEventListener('studio-event-shown', () => { if (!A()?.S?.doc || !project()) r
 let heard = null; const hear = () => { const w = pid() && work(); if (!w) return; if (heard !== w) { heard?.listeners.delete(pair); heard = w; w.listeners.add(pair); } pair(); };
 for (const k of ['studio-project-ready', 'studio-event-shown', 'studio-story-change', 'desk-synced', 'desk-read']) addEventListener(k, () => hear());
 if (host()) { new ResizeObserver(settle).observe(host()); document.getElementById('talk-list')?.addEventListener('scroll', e => { top0 = e.target.scrollTop; }, { passive: true }); }
-D.plot = { split, alike, follow, seat, carry, progress, at, chapter, idle, count, refresh, spot, draw, row, stage, create, link, unlink, adopt, shelve, settings, setPlot, tick, pair, get view() { return { ...view, now }; } };
+D.plot = { split, alike, follow, seat, carry, progress, at, chapter, idle, count, refresh, spot, draw, row, stage, create, link, unlink, adopt, shelve, settings, setPlot, tick, pair, hold, get view() { return { ...view, now }; } };
 })();

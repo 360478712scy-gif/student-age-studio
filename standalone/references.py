@@ -24,7 +24,7 @@ POINTS = {
     'BgCfg': {'audio': 'AudioCfg', 'gaozhongUrl': 'BgCfg'}, 'MapCfg': {'bg': 'BgCfg', 'bg2': 'BgCfg'}, 'CGCfg': {'startTalks': 'TalkCfg'}, 'AudioCfg': {'uiType': 'PersonCfg'},
     'EndingPartCfg': {'evt': 'EvtCfg'}, 'EndingOptionCfg': {'part': 'EndingPartCfg', 'part2': 'EndingPartCfg'}, 'EndingDatingCfg': {'jump': 'EndingPartCfg'},
     'MinigameActionCfg': {'startTalk': 'TalkCfg', 'winTalk': 'TalkCfg', 'loseTalk': 'TalkCfg'}, 'NegotiationCfg': {'talks': 'TalkCfg', 'talks2': 'TalkCfg'}, 'TalkInputMinigameCfg': {'talkId': 'TalkCfg', 'jumps': 'TalkCfg'},
-    'LoveDrawCfg': {'talkId': 'TalkCfg'}, 'LoveGreetingCfg': {'talkId': 'TalkCfg'}, 'NpcActivityCfg': {'talkId': 'TalkCfg'}, 'ClubMemberCfg': {'headId': 'PersonCfg'}, 'RenshengguanMemoryCfg': {'npcId': 'PersonCfg'},
+    'LoveDrawCfg': {'talkId': 'TalkCfg'}, 'LoveGreetingCfg': {'talkId': 'TalkCfg'}, 'NpcActivityCfg': {'talkId': 'TalkCfg'}, 'ClubMemberCfg': {'headId': 'PersonCfg'}, 'RenshengguanMemoryCfg': {'npcId': 'PersonCfg', 'sceneId': 'BgCfg'},
 }
 # Lists of small lists, in which only one place is a number of a record: {field: [(place, table)]}
 PAIRS = {

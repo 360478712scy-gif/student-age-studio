@@ -476,7 +476,7 @@ def read(store, project_id, tables, refs, known, api):
             if name == 'ToggleCfg':
                 links[name] = _switch_rows(store, project, links[name], api)
             links[name + ':own'] = [k for k in local] if isinstance(local, dict) else []
-        return {'project': project.public(), 'revision': store.revision(project), 'stamp': stamp, 'tables': out, 'refs': links}
+        return {'project': project.public(), 'revision': store.revision(project), 'stamp': stamp, 'tables': out, 'refs': links, 'moves': len(store.record_ids.moved(project.id))}
 
 
 def save(store, payload, api):

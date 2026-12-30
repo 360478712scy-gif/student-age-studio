@@ -215,7 +215,8 @@ function show(at) {
   }; } });
 }
 async function drop() {
-  const id = pid(); if (running) await running.catch(() => {}); work(id).discard(); await window.STUDIO_DISCARD_STORY?.(); link(); failed = []; notes = []; kept.delete(id); leftover.delete(id); for (const h of loose.values()) h.drop?.();
+  const id = pid(); if (running) await running.catch(() => {}); await window.STUDIO_DISCARD_STORY?.(); await wait(0); work(id).discard(); link();   // 剧情退回原来的编号时，剧情线、备注和大纲会跟着换号，等它们换完再退回
+  failed = []; notes = []; kept.delete(id); leftover.delete(id); for (const h of loose.values()) h.drop?.();
   await keep(true).catch(() => {}); await window.DeskHost?.reload?.(); tell();
 }
 /* 换模组或关闭窗口前：修改都进草稿 */
