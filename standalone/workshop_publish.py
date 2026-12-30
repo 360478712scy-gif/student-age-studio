@@ -261,6 +261,10 @@ def resolve_preview(api, project, manifest, payload):
     return resolved
 
 
+def _about(manifest, project):
+    return {'title': manifest.get('title', project.name), 'description': manifest.get('description', ''), 'tags': _usable(manifest.get('tags')), 'visibility': manifest.get('visible')}
+
+
 class PublishJob:
     def __init__(self, job_id, project_id):
         self.id = job_id
@@ -422,9 +426,18 @@ class Publisher:
             current_job = next((job.public() for job in reversed(list(self._jobs.values())) if job.project_id == project.id and (job.state not in self.TERMINAL or job.binding_pending)), None)
         return {'currentJob': current_job, 'ready': steam['available'] and manifest_check['ok'] and preview_check['ok'] and binding_check['ok'],
                 'steam': steam, 'manifest': manifest_check, 'preview': preview_check, 'binding': binding_check,
-                'revision': revision, 'fields': fields, 'defaults': {'title': manifest.get('title', project.name),
-                'description': manifest.get('description', ''), 'tags': _usable(manifest.get('tags')),
-                'visibility': binding.get('visibility', manifest.get('visible') if manifest.get('visible') in VISIBILITIES else VISIBILITY_PRIVATE)}, 'warnings': []}
+                'revision': revision, 'fields': fields, 'defaults': self._defaults(project, manifest, binding), 'warnings': []}
+
+    @staticmethod
+    def _defaults(project, manifest, binding):
+        """What the form begins with: the mod's own data, and where these have not changed since the last upload, what was written into the form then."""
+        now = _about(manifest, project)
+        sent, then = (binding.get(k) if isinstance(binding.get(k), dict) else {} for k in ('sent', 'mod'))
+        out = {k: sent[k] if k in sent and then.get(k) == v else v for k, v in now.items()}
+        if 'visibility' not in sent and binding.get('lastChangeNote') and binding.get('visibility') in VISIBILITIES:
+            out['visibility'] = binding['visibility']  # uploaded by a version that wrote down nothing else
+        cover = sent.get('cover')
+        return {**out, 'visibility': out['visibility'] if out['visibility'] in VISIBILITIES else VISIBILITY_PRIVATE, **({'cover': cover} if isinstance(cover, str) and Path(cover).is_file() else {})}
 
     def start(self, store, api, payload, bridge=None):
         if not isinstance(payload, dict):
@@ -458,6 +471,8 @@ class Publisher:
                 except (ValueError, TypeError):
                     raise PublishError('工坊条目编号无效，请修复绑定。', 422, 'publish_binding_invalid')
                 preview_source = resolve_preview(api, project, manifest, payload)
+                if payload.get('previewPath') not in (None, 'preview.jpg'):
+                    fields['cover'] = str(preview_source)  # chosen for the Workshop alone: offered again next time
             job = PublishJob(secrets.token_hex(8), project.id)
             job.fields = fields
             self._register(job)
@@ -501,7 +516,7 @@ class Publisher:
                 target = project.path / SIDECAR
                 if target.exists():
                     api.atomic_write(target.with_name('workshop-binding-backup.json'), target.read_bytes())
-                self._write_sidecar(api, project, int(value), {})
+                self._write_sidecar(api, project, int(value), {})  # nothing is known yet of how the item is shown
                 (project.path / 'StudentAgeStudio/workshop-pending.json').unlink(missing_ok=True)
             return {'publishedFileId': value, 'revision': store.revision(project)}
 
@@ -658,7 +673,10 @@ class Publisher:
     @staticmethod
     def _write_sidecar(api, project, file_id, fields):
         body = {'publishedFileId': int(file_id), 'itemUrl': ITEM_URL.format(id=file_id),
-                'visibility': fields.get('visibility', VISIBILITY_PRIVATE), 'lastPublishedAt': _utcnow(), 'lastChangeNote': fields.get('changeNote', ''), 'appId': APP_ID}
+                'lastPublishedAt': _utcnow(), 'lastChangeNote': fields.get('changeNote', ''), 'appId': APP_ID}
+        if fields:
+            manifest = api.read_json(project.path / 'manifest.json', {})
+            body |= {'visibility': fields.get('visibility', VISIBILITY_PRIVATE), 'sent': {k: fields[k] for k in ('title', 'description', 'tags', 'visibility', 'cover') if k in fields}, 'mod': _about(manifest if isinstance(manifest, dict) else {}, project)}
         target = project.path / SIDECAR
         target.parent.mkdir(parents=True, exist_ok=True)
         api.atomic_write(target, api.json_bytes(body))

@@ -544,6 +544,12 @@ def nested_deletions(flat):
     return result
 
 
+def tombstones(value, rows):
+    """The deleted lines among the records. Where a line has been written again since, by the game's own editor or another program, it is there."""
+    spoken = lambda row: isinstance(row, dict) and (bool(str(row.get('content') or '').strip()) or any(row.get(f) for f in ('effect', 'effect2', 'option', 'check', 'screenEffect', 'miniGame', 'roles')))
+    return {key: entry for key, entry in flat_deletions(value).items() if not spoken((rows or {}).get(key))}
+
+
 def inert_talk(ident, targets):
     row = {field: [] for field in ("check", "effect", "effect2", "highlights", "miniGame", "nextTalk2", "option",
                                       "replace", "roleIds", "roles", "screenEffect", "vocals")}
@@ -1077,10 +1083,12 @@ class StudioStore:
             catalog = self.catalog()
             result = {"project": project.public(), "revision": revision, "localIds": {},
                       "catalogAvailable": bool(catalog), "warnings": [], "unreadableTables": {}}
+            local_talks = {}
             for name, filename in TABLES.items():
                 try:
                     local = parsed[name] if parsed and name in parsed else read_json(safe_path(project.path, "Cfgs/zh-cn/" + filename), {})
                     local, mismatches = normalize_loaded_map(local, filename)
+                    if name == 'talks': local_talks = local
                 except ApiError as error:
                     if error.status not in (400, 422) or error.code != 'invalid_request': raise
                     local = {}
@@ -1108,7 +1116,7 @@ class StudioStore:
                         catalog_ids += [key for key in local if key in base and key not in inherited]
                 result.setdefault("catalogIds", {})[name] = catalog_ids
             self.attach_original_dialogue(project, result, original_events)
-            deleted = flat_deletions(read_json(safe_path(project.path, "StudentAgeStudio/deleted-talks.json"), {}))
+            deleted = tombstones(read_json(safe_path(project.path, "StudentAgeStudio/deleted-talks.json"), {}), local_talks)
             result["deletedIds"] = [int(key) for key in deleted]
             result["replacements"] = deleted
             for key in deleted:
@@ -1164,8 +1172,8 @@ class StudioStore:
             if not self.original_dialogue.available():
                 raise ApiError('原版对话数据库尚未就绪，请先读取游戏资源。', 409)
             talks, options = self.original_dialogue.reachable(event.get('talkId', []), event.get('options', []), set(), set())
-            markers = flat_deletions(read_json(project.path / 'StudentAgeStudio/deleted-talks.json', {}))
             local_talks = read_json(project.path / 'Cfgs/zh-cn/TalkCfg.json', {})
+            markers = tombstones(read_json(project.path / 'StudentAgeStudio/deleted-talks.json', {}), local_talks)
             local_options = read_json(project.path / 'Cfgs/zh-cn/OptionCfg.json', {})
             events = read_json(project.path / 'Cfgs/zh-cn/EvtCfg.json', {})
             events.setdefault(ident, {**clone(event), 'studioOverride': True})
@@ -1554,6 +1562,17 @@ class StudioStore:
                 try: stage.unlink(missing_ok=True)
                 except OSError: pass
 
+    def folder_natives(self, folders):
+        """Original lines and options that folders speak of. They are in a store of their own, not among the tables of the catalogue."""
+        talks, options = set(), set()
+        for folder in folders.values() if isinstance(folders, dict) else ():
+            if isinstance(folder, dict):
+                goes_on = folder.get('continuation') if isinstance(folder.get('continuation'), dict) else {}
+                talks.update(str(i) for value in (folder.get('parentTalkId'), folder.get('routerId'), folder.get('exitId'), folder.get('endId'), goes_on.get('talkId')) for i in [value] if valid_id(i))
+                talks.update(str(i) for value in (folder.get('talkIds'), folder.get('baseNext'), folder.get('failureNext'), goes_on.get('targets')) if isinstance(value, list) for i in value if valid_id(i))
+                options.update(str(i) for i in [folder.get('optionId')] if valid_id(i))
+        return {'TalkCfg': self.original_dialogue.rows('TalkCfg', sorted(talks)), 'OptionCfg': self.original_dialogue.rows('OptionCfg', sorted(options))}
+
     def normalize_branch_folders(self, incoming, previous, all_maps, original_maps, catalog, redirects, removed_options):
         """Validate editor ownership only; runtime edges remain exclusively in the submitted Cfg rows."""
         if not isinstance(incoming, dict) or not isinstance(previous, dict):
@@ -1569,8 +1588,10 @@ class StudioStore:
                 result[key] = preserve_unknown(result.get(key), value) if isinstance(value, dict) else clone(value)
             return result
 
+        natives = self.folder_natives(incoming)
+
         def merged(table, maps):
-            return {**self.catalog_rows(table, catalog), **maps.get(table + ".json", {})}
+            return {**self.catalog_rows(table, catalog), **natives.get(table, {}), **maps.get(table + ".json", {})}
 
         talks = merged("TalkCfg", all_maps)
         old_talks = merged("TalkCfg", original_maps)
@@ -1706,13 +1727,12 @@ class StudioStore:
 
     def native_story_rows(self, payload):
         """Which of these lines and options exist in the original game, so that restoring an event restores them too."""
-        project = self.project(payload.get('projectId'))
+        self.project(payload.get('projectId'))
         out = {}
         for key, table in (('talks', 'TalkCfg'), ('options', 'OptionCfg')):
             asked = [str(i) for i in payload.get(key) or [] if valid_id(i)][:20000]
-            local = read_json(safe_path(project.path, 'Cfgs/zh-cn/' + table + '.json'), {})
             known = {**{i: 1 for i in asked if i in self.catalog_rows(table)}, **self.original_dialogue.rows(table, asked)}
-            out[key] = [int(i) for i in asked if i in known and i in local]
+            out[key] = [int(i) for i in asked if i in known]  # also those the mod has never changed: taken for lines of the author, they would be deleted from the game
         return out
 
     def renumber_rows(self, payload):
@@ -2026,7 +2046,7 @@ class StudioStore:
                 if set(rows) & {str(v) for v in deleted}:
                     raise ApiError('同一对话不能同时修改和删除；原文件未修改。')
                 current = {**self.catalog_rows('TalkCfg', catalog), **all_maps.get('TalkCfg.json', {})}
-                prior = flat_deletions(read_json(safe_path(project.path, 'StudentAgeStudio/deleted-talks.json'), {}))
+                prior = tombstones(read_json(safe_path(project.path, 'StudentAgeStudio/deleted-talks.json'), {}), all_maps.get('TalkCfg.json', {}))
                 for key in prior: current.pop(key, None)
                 for key in deleted: current.pop(str(key), None)
                 current.update(rows)
@@ -2097,7 +2117,7 @@ class StudioStore:
                     if rewritten != all_maps[filename]:
                         all_maps[filename] = rewritten
                         touched.add(filename)
-            from event_ownership import ownership, deletion
+            from event_ownership import ownership, deletion, still_used
             if not isinstance(premise_state, dict):
                 save_warnings.append('编辑记录格式无效，已重建。'); premise_state = {}
             old_owners = premise_state.get('talkOwners', {})
@@ -2118,6 +2138,9 @@ class StudioStore:
                     kept=interaction_talks(all_maps.get('InteractCfg.json',{}),all_maps.get('TalkCfg.json',{}),all_maps.get('OptionCfg.json',{}))
                     cascade_deleted-=kept
                     cascade_options-={str(o) for t in kept for o in all_maps.get('TalkCfg.json',{}).get(t,{}).get('option',[])}
+                # What another event leads to by now, connected in this very save, is no longer the deleted event's alone.
+                used_talks, used_options = still_used({**self.catalog_rows('EvtCfg', catalog), **all_maps.get('EvtCfg.json', {})}, all_maps.get('TalkCfg.json', {}), all_maps.get('OptionCfg.json', {}), old_owners, removed_event_ids, cascade_deleted)
+                cascade_deleted -= used_talks; cascade_options -= used_options
                 for t in cascade_deleted: all_maps.setdefault('TalkCfg.json', {}).pop(t, None)
                 for o in cascade_options: all_maps.setdefault('OptionCfg.json', {}).pop(o, None)
                 for name, field in [('TalkCfg.json','option'), ('EvtCfg.json','options')]:
@@ -2134,6 +2157,10 @@ class StudioStore:
                 # Gift entry conditions reference the owning event; remove its dialogue slots before reference validation.
                 for key,row in list(all_maps.get('GiftEvtCfg.json', {}).items()):
                     slots={i for i,roots in enumerate(row.get('talkId',[])) if isinstance(roots,list) and any(str(t) in cascade_deleted for t in roots)}
+                    # A reaction that belonged to the event goes with it. Another one only loses the dialogue it had borrowed.
+                    mine={v.get('index') for e in removed_event_ids for v in original_maps.get('EvtCfg.json',{}).get(e,{}).get('studioGiftBindings') or [] if isinstance(v,dict) and str(v.get('id'))==key}
+                    for i in slots-mine:row['talkId'][i]=[t for t in row['talkId'][i] if str(t) not in cascade_deleted]
+                    slots&=mine
                     if not slots: continue
                     for field in ('npc','talkId','type'):
                         if isinstance(row.get(field),list):row[field]=[v for i,v in enumerate(row[field]) if i not in slots]
@@ -2141,8 +2168,8 @@ class StudioStore:
                     for remaining in all_maps.get('EvtCfg.json',{}).values():
                         if not isinstance(remaining.get('studioGiftBindings'),list):continue
                         remaining['studioGiftBindings']=[{**v,'index':int(v.get('index',0))-sum(i<int(v.get('index',0)) for i in slots)} if str(v.get('id'))==key else v for v in remaining['studioGiftBindings'] if str(v.get('id'))!=key or int(v.get('index',0)) not in slots]
-                for key,row in list(all_maps.get('InteractCfg.json', {}).items()):
-                    if str(row.get('talkId')) in cascade_deleted: del all_maps['InteractCfg.json'][key]
+                for row in all_maps.get('InteractCfg.json', {}).values():
+                    if str(row.get('talkId')) in cascade_deleted: row['talkId'] = 0  # the chat itself, its person and conditions stay
             reconciled_state = {} if simple_snapshot else clone(premise_state)
             if 'premises' in payload: reconciled_state['premises'] = clone(payload['premises'])
             reconcile_premises(reconciled_state, premise_state, all_maps, original_maps)
@@ -2165,7 +2192,7 @@ class StudioStore:
             # from disk; only explicit deletions and existing tombstones stay removed.
             removed = set(str(ident) for ident in deleted) | cascade_deleted
             if "talks" in payload:
-                prior_markers = flat_deletions(read_json(project.path / "StudentAgeStudio/deleted-talks.json", {}))
+                prior_markers = tombstones(read_json(project.path / "StudentAgeStudio/deleted-talks.json", {}), original_talks)
                 undeclared = set(original_talks) - set(payload["talks"]) - removed - set(prior_markers) - restored
                 if undeclared:
                     sample = ", ".join(sorted(undeclared)[:5])
@@ -2183,7 +2210,7 @@ class StudioStore:
             if not isinstance(replacements, dict):
                 save_warnings.append("对话替换关系格式无效，已忽略。"); replacements = {}
             prior_deleted = read_json(safe_path(project.path, "StudentAgeStudio/deleted-talks.json"), {})
-            prior_redirects = flat_deletions(prior_deleted)
+            prior_redirects = tombstones(prior_deleted, original_talks)
             redirects = {k: v for k, v in clone(prior_redirects).items() if k not in restored}
             # Existing native redirect overrides must survive even before a base-game catalog is exported.
             native_tombstones = set(prior_redirects).intersection(original_talks)
@@ -2238,6 +2265,10 @@ class StudioStore:
                     for row in table.values():
                         if not isinstance(row, dict):
                             continue
+                        for field in ('talks', 'talks2') if filename == 'NegotiationCfg.json' else ():  # opening, success, failure: each keeps its place
+                            if isinstance(row.get(field), list) and any(str(ident) in redirects for ident in row[field]):
+                                row[field] = [next(iter(resolve(ident)), 0) if str(ident) in redirects else ident for ident in row[field]]
+                                if not any(row[field]): row[field] = []
                         for field in TALK_FIELDS.intersection(row):
                             value = row[field]
                             if isinstance(value, list) and all(isinstance(entry, int) and not isinstance(entry, bool) for entry in value):
@@ -2371,7 +2402,7 @@ class StudioStore:
             previous_folders = state.get("branchFolders", {})
             incoming_folders = payload.get("branchFolders", previous_folders)
             from branch_folders import reconcile_branch_folders, warning as branch_warning
-            incoming_folders, stale_folders = reconcile_branch_folders({**self.catalog_rows('TalkCfg', catalog), **all_maps.get('TalkCfg.json', {})}, incoming_folders)
+            incoming_folders, stale_folders = reconcile_branch_folders({**self.catalog_rows('TalkCfg', catalog), **self.folder_natives(incoming_folders)['TalkCfg'], **all_maps.get('TalkCfg.json', {})}, incoming_folders)
             if stale_folders: save_warnings.append(branch_warning(stale_folders))
             try:
                 folders = self.normalize_branch_folders(incoming_folders, previous_folders, all_maps, original_maps, catalog, redirects, removed_options)
@@ -2736,7 +2767,7 @@ class StudioStore:
             rows.update(local)
             if project.original_mode: rows = original_mode.visible_rows(self, project, name, local, warnings_list)
             if name == "TalkCfg":
-                markers = flat_deletions(read_json(safe_path(project.path, "StudentAgeStudio/deleted-talks.json"), {}))
+                markers = tombstones(read_json(safe_path(project.path, "StudentAgeStudio/deleted-talks.json"), {}), local)
                 for key in markers:
                     rows.pop(key, None)
             if _reference_revision is None and revision != self.revision(project):
@@ -3132,7 +3163,8 @@ class StudioStore:
                         raise ApiError("模组说明不接受密钥或认证字段。")
                     result[key] = merge(old.get(key, {}), value) if isinstance(value, dict) and isinstance(old.get(key, {}), dict) else clone(value)
                 return result
-            revised = merge(original, incoming)
+            merged = merge(original, incoming)  # looks for keys that do not belong here
+            revised = clone(incoming) if payload.get('whole') else merged
             old_meta = original.get("metadata") or {}
             metadata = revised.get("metadata") or {}
             if not isinstance(metadata, dict):

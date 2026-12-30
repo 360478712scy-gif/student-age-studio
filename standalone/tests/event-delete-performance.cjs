@@ -44,7 +44,7 @@ for(const [kind,make] of Object.entries(factories)){
  assert.deepEqual([doc.options[900001].talkId,doc.options[900001].talkId2],[[],[2002]]);
  assert.deepEqual(Object.keys(doc.events),['2']);assert.deepEqual(copy(doc.eventGrades),{});
  assert.deepEqual(doc.actionEvents[1].evts,[2]);assert.equal(doc.actionEvents[2].evts,keptEvents,'unrelated action lists are not rewritten');
- assert.deepEqual([doc.actions[1].evtId,doc.actions[2].evtId],[0,2]);assert.deepEqual(Object.keys(doc.interactions),['6']);
+ assert.deepEqual([doc.actions[1].evtId,doc.actions[2].evtId],[0,2]);assert.deepEqual(Object.values(doc.interactions).map(r=>r.talkId>0),[false,true]);
  assert.deepEqual(copy(doc.audioCues),{sfx:{2001:[2]},bgm:[{id:1,talkIds:[2001]}]});
  assert.deepEqual(copy(S.deleted),[1001,1002,1003,1004]);assert.deepEqual(copy(S.replacements),{1001:[],1002:[],1003:[],1004:[]});assert.deepEqual(copy(S.order),[2001,2002,9001]);
  assert.deepEqual(copy(S.branchFolders),{'2001:100102':{parentTalkId:2001,optionId:100102,talkIds:[2002],continuation:{kind:'end'}}});

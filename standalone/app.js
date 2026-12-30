@@ -705,7 +705,7 @@ async function deleteTalkChecked(requested) {
     const index=Math.max(0,S.order.indexOf(selected[0])),optionIds=new Set([...removed].flatMap(id=>ids(S.doc.talks[id]?.option)));
     for(const id of removed){delete S.doc.talks[id];delete S.doc.audioCues.sfx[id];if(S.doc.audioCues.nativeAudio)delete S.doc.audioCues.nativeAudio[id];}
     S.order=S.order.filter(id=>!removed.has(id));S.deleted=[...new Set([...S.deleted,...removed])];
-    for(const [id,targets]of Object.entries(S.replacements))S.replacements[id]=targets.flatMap(n=>removed.has(Number(n))?replacements[n]:[n]);
+    for(const [id,targets]of Object.entries(S.replacements))if(Array.isArray(targets))S.replacements[id]=targets.flatMap(n=>removed.has(Number(n))?replacements[n]:[n]);
     Object.assign(S.replacements,replacements);Timeline.replaceMany(S.doc,S.branchFolders,replacements);
     S.doc.audioCues.bgm=S.doc.audioCues.bgm.map(g=>({...g,talkIds:ids(g.talkIds).filter(id=>!removed.has(id))})).filter(g=>g.talkIds.length);
     for(const key of folderKeys){delete S.branchFolders[key];delete S.folderOpen[key];}
@@ -961,7 +961,7 @@ function installProject(id,data,preserve,oldSelection,oldEvent){
   const computedOrder=made.order||initialOrder();const storedOrder=ids(data.order).filter(id=>id in S.doc.talks);S.order=[...new Set([...storedOrder,...computedOrder])];S.event=preserve&&(oldEvent==='all'||S.doc.events[oldEvent])?oldEvent:(values(S.doc.events)[0]?.id || 'all');
   searchStamp='';++searchSequence;S.segmentSearch=null;
   S.pinned={talks:new Set((data.pinnedIds?.talks||[]).map(Number)),options:new Set((data.pinnedIds?.options||[]).map(Number)),events:new Set((data.pinnedIds?.events||[]).map(Number))};S.catalogAll=Object.fromEntries(MAPS.map(k=>[k,new Set((data.catalogIds?.[k]||[]).map(String))]));
-  const every=Remote.info(S.doc.talks)?.keys()||Object.keys(S.doc.talks),localTalkIds=new Set((S.localIds.talks||[]).map(Number));S.catalogTalkIds=new Set(every.map(Number).filter(id=>!localTalkIds.has(id)));S.catalogIds=Object.fromEntries(MAPS.map(k=>{const local=new Set((S.localIds[k]||[]).map(String));return [k,new Set((k==='talks'?every:Object.keys(S.doc[k]||{})).filter(id=>!local.has(String(id))))];}));S.idMappings={};S.deleted=[];S.replacements={};S.undo=[];S.redo=[];S.coalesce=null;S.replaced=[];S.saved=currentSignature();S.dirty=false;S.saves=data.saves||[];S.saveCount=S.saves.at(-1)?.n||0;
+  const every=Remote.info(S.doc.talks)?.keys()||Object.keys(S.doc.talks),localTalkIds=new Set((S.localIds.talks||[]).map(Number));S.catalogTalkIds=new Set(every.map(Number).filter(id=>!localTalkIds.has(id)));S.catalogIds=Object.fromEntries(MAPS.map(k=>{const local=new Set((S.localIds[k]||[]).map(String));return [k,new Set((k==='talks'?every:Object.keys(S.doc[k]||{})).filter(id=>!local.has(String(id))))];}));S.idMappings={};S.deleted=[];S.buried=(data.deletedIds||[]).map(Number);S.replacements={};S.undo=[];S.redo=[];S.coalesce=null;S.replaced=[];S.saved=currentSignature();S.dirty=false;S.saves=data.saves||[];S.saveCount=S.saves.at(-1)?.n||0;
 }
 async function loadProject(id,preserve=false,quiet=false) {
   if(externalSession&&(!preserve||String(S.project?.id)!==String(id)))window.STUDIO_LEAVE_DIALOGUE();
@@ -1214,7 +1214,7 @@ function withState(state,fn){const live=Object.fromEntries([...FIELDS,'event','s
 
 /* ── 编号被别处整理过 ── 把还没保存的改动换成新的编号 */
 function idMapper(mappings){
- const pick=t=>{const by=new Map(Object.entries(mappings[t]||{}).map(([a,b])=>[Number(a),Number(b)]));return id=>{const n=Number(id),v=by.get(n);return v===undefined?n:v;};},mt=pick('TalkCfg'),mo=pick('OptionCfg'),me=pick('EvtCfg'),all=arr=>ids(arr).map(mt);
+ const pick=t=>{const by=new Map(Object.entries(mappings[t]||{}).map(([a,b])=>[Number(a),Number(b)]));return id=>{const n=Number(id),v=by.get(n);return v===undefined?n:v;};},mt=pick('TalkCfg'),mo=pick('OptionCfg'),me=pick('EvtCfg'),all=arr=>arr==='native'?arr:ids(arr).map(mt);
  const key=k=>{if(!k)return k;const parts=String(k).split(':');parts[0]=String(mt(parts[0]));if(parts.length===2&&/^\d+$/.test(parts[1]))parts[1]=String(mo(parts[1]));return parts.join(':');};
  const folder=f=>{const g=clone(f);for(const field of ['parentTalkId','routerId','exitId','endId'])if(g[field]!==undefined)g[field]=mt(g[field]);for(const field of ['talkIds','baseNext','failureNext'])if(Array.isArray(g[field]))g[field]=all(g[field]);if(g.optionId!==undefined)g.optionId=mo(g.optionId);if(g.continuation?.kind==='talk')g.continuation.talkId=mt(g.continuation.talkId);if(g.continuation?.kind==='event')g.continuation.eventId=me(g.continuation.eventId);if(g.continuation?.kind==='targets')g.continuation.targets=all(g.continuation.targets);return g;};
  const external=f=>{const g=clone(f);g.talkIds=all(g.talkIds);if(g.giftEventId)g.giftEventId=me(g.giftEventId);for(const u of g.uses||[])u.entryId=mt(u.entryId);return g;};
@@ -1514,7 +1514,7 @@ function deleteEvents(eventIds,{before=null}={}) {
  if(references.length&&!before)toast('已删除的事件仍被引用：'+[...new Set(references)].join('、')+'。这些跳转已指向不存在的事件，请手动调整。','note');
  mutate('删除事件及专属对话',()=>{before?.();
   removePremises(Object.keys(S.premises).filter(k=>selected.includes(Number(S.premises[k].eventId))));for(const id of selected){StudentAgeEventBindings.clearSocialBindings(S.doc,S.doc.events[id]);delete S.doc.events[id];delete S.doc.eventGrades?.[id];}
-  for(const row of values(S.doc.actionEvents))if(ids(row.evts).some(value=>selected.includes(value)))row.evts=ids(row.evts).filter(value=>!selected.includes(value));for(const row of values(S.doc.actions))if(selected.includes(Number(row.evtId)))row.evtId=0;for(const row of values(S.doc.interactions))if(owned.has(Number(row.talkId)))delete S.doc.interactions[row.id];
+  for(const row of values(S.doc.actionEvents))if(ids(row.evts).some(value=>selected.includes(value)))row.evts=ids(row.evts).filter(value=>!selected.includes(value));for(const row of values(S.doc.actions))if(selected.includes(Number(row.evtId)))row.evtId=0;for(const row of values(S.doc.interactions))if(owned.has(Number(row.talkId)))row.talkId=0;
   const replacements={},owners={...S.doc.talkOwners};for(const tid of owned){delete S.doc.talks[tid];delete owners[tid];S.deleted.push(tid);replacements[tid]=[];delete S.doc.audioCues.sfx[tid];if(S.doc.audioCues.nativeAudio)delete S.doc.audioCues.nativeAudio[tid];}if(owned.size)S.doc.talkOwners=owners;
   // Repair links in one pass that leaves untouched rows alone. A pass per deleted line rewrote every dialogue each
   // time, which froze large mods and left the whole table marked as edited for every later edit.
@@ -2442,10 +2442,12 @@ window.STUDIO_RESTORE_ORIGINAL_EVENT=async id=>{
  if(S.project?.id!==projectId||!data.referenceRows?.[id])throw Error('原版事件已变化，请重新选择。');
  // 只属于这个事件的对话和选项一起恢复：原版有的去掉修改，原版没有的是作者加进来的，一并移除。与其他已修改事件共用的保留
  const lines=[...shownWith(id)].filter(t=>S.doc.talks[t]&&ids(S.doc.talkOwners?.[t]).every(e=>Number(e)===Number(id)||!S.doc.events[e])),mine=new Set(lines.map(Number)),options=[...new Set(lines.flatMap(t=>Branches.choices(S.doc.talks[t])))].filter(o=>S.doc.options[o]&&!talkOptionLists().some(([t,list])=>!mine.has(Number(t))&&list.includes(o)));
- const kept=new Set((S.localIds?.talks||[]).map(Number));if(sameValue(S.doc.events[id],data.referenceRows[id])&&!lines.some(t=>kept.has(Number(t))))return 'same';
- const native=new Set((await api('/api/story/native',{projectId,talks:lines,options:[]})).talks.map(Number));if(S.project?.id!==projectId)return false;
+ // 这次或以前删掉的原版句子也要回来，它们已经不在剧本里
+ const cut=[...new Set([...S.deleted,...S.buried||[]].map(Number))].filter(t=>Math.floor(t/1000)===Number(id)&&!mine.has(t)&&!S.doc.talks[t]);
+ const kept=new Set((S.localIds?.talks||[]).map(Number));if(sameValue(S.doc.events[id],data.referenceRows[id])&&!lines.some(t=>kept.has(Number(t)))&&!cut.length)return 'same';
+ const native=new Set((await api('/api/story/native',{projectId,talks:[...lines,...cut],options:[]})).talks.map(Number));if(S.project?.id!==projectId)return false;
  mutate('恢复原版',()=>{
-  const owners={...S.doc.talkOwners};for(const t of mine){delete S.doc.talks[t];delete owners[t];delete S.doc.audioCues.sfx?.[t];delete S.doc.audioCues.nativeAudio?.[t];if(!S.deleted.includes(t))S.deleted.push(t);S.replacements[t]=native.has(t)?'native':[];}S.doc.talkOwners=owners;for(const o of options)delete S.doc.options[o];
+  const owners={...S.doc.talkOwners};for(const t of mine){delete S.doc.talks[t];delete owners[t];delete S.doc.audioCues.sfx?.[t];delete S.doc.audioCues.nativeAudio?.[t];if(!S.deleted.includes(t))S.deleted.push(t);S.replacements[t]=native.has(t)?'native':[];}for(const t of cut)if(native.has(t))S.replacements[t]='native';S.doc.talkOwners=owners;for(const o of options)delete S.doc.options[o];
   for(const [k,f]of Object.entries(S.branchFolders))if(mine.has(Number(f.parentTalkId)))delete S.branchFolders[k];S.doc.audioCues.bgm=S.doc.audioCues.bgm.map(g=>({...g,talkIds:ids(g.talkIds).filter(t=>!mine.has(t))})).filter(g=>g.talkIds.length);S.order=S.order.filter(t=>!mine.has(t));
   delete S.doc.events[id];delete S.doc.eventGrades?.[id];if(Number(S.event)===Number(id)){S.event=values(S.doc.events)[0]?.id||'all';S.selected=null;S.activeFolder=null;}
  });

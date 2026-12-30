@@ -98,6 +98,20 @@ def _listed(forward, more):
     return out
 
 
+def still_used(events, talks, options, owners, gone, doomed):
+    """(lines, options) of deleted events that what stays leads to: from the entries of the other events and from the lines that belong to them."""
+    stays={e for e in events if e not in gone}
+    edges=_links(talks,options,{})
+    todo=[t for e in stays for t in ids(events[e].get('talkId'))+[d for o in ids(events[e].get('options')) for f in ('talkId','talkId2') for d in ids((options.get(o) or {}).get(f))]]
+    todo+=[t for t in talks if t not in doomed and ((n:=_number(t)) is not None and str(n//1000) in stays or any(e in stays for e in ids((owners or {}).get(t))))]
+    seen=set()
+    while todo:
+        t=todo.pop()
+        if t in seen or t not in talks: continue
+        seen.add(t);todo+=edges.get(t,())
+    return seen&set(doomed),{o for t in seen for o in ids(talks[t].get('option'))}|{o for e in stays for o in ids(events[e].get('options'))}
+
+
 def display_ownership(events, talks, options, folders, band=None):
     """Lines to show while an event is open. This does not make them members of the event.
 

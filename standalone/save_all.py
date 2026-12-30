@@ -437,7 +437,7 @@ def _manifest(store, project_id, rows, notes, api, over):
     stamp = store.revision(project)
     manifest = rows.over({'0': api.read_json(project.path / 'manifest.json', {})}, lost=found)['0']
     over += [(MANIFEST, *entry) for entry in found]
-    payload = {'projectId': project_id, 'revision': stamp, 'manifest': manifest}
+    payload = {'projectId': project_id, 'revision': stamp, 'manifest': manifest, 'whole': True}  # what the author has taken out is not in it any more
     result = save_review.perform(store.manifest_save, payload, api.ApiError, accept=True, strict=True)
     notes += [{'table': MANIFEST, 'message': text} for text in result.get('warnings') or []]
     return result.get('manifest') or manifest
@@ -537,6 +537,11 @@ def _expand(store, project, story, current, api, over=None):
             continue
         local = store.editing_rows(project, filename[:-5])
         out[key] = lay_rows(filename[:-5], rows, {k: v for k, v in local.items() if k not in gone})
+    # Lines of the original that were deleted in an earlier save are given back without being among the changes of this one.
+    back = [k for k, v in (story.get('replacements') or {}).items() if v == 'native' and str(k).isdigit()] if isinstance(story.get('replacements'), dict) else []
+    if back:
+        out.setdefault('talkPatch', {'version': 1, 'upsert': {}, 'deleted': []})
+        out['replacements'] = {**(out.get('replacements') or {}), **{k: 'native' for k in back if k not in out['talkPatch']['upsert']}}
     maps, outside = story.get('maps') or {}, story.get('external')
     state = editor_state(project, api) if maps or outside or story.get('pins') else {}
     for name in FOLDERS:

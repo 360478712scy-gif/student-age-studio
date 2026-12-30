@@ -53,11 +53,19 @@ def _tolerant(store, project, warnings):
     return state
 
 
+def _native_keys(store, table, local):
+    """Numbers of the original among these rows. Dialogue and options are in a store of their own."""
+    keys = set(store.catalog_rows(table))
+    if table in ('TalkCfg', 'OptionCfg') and hasattr(store, 'original_dialogue'):
+        keys |= set(store.original_dialogue.rows(table, list(local)))
+    return keys
+
+
 def visible_rows(store, project, table, local, warnings=None):
     if not project.original_mode:
         return local
     native = store.catalog_rows(table)
-    keys = set(native) | set(_tolerant(store, project, warnings).get(table, []))
+    keys = _native_keys(store, table, local) | set(_tolerant(store, project, warnings).get(table, []))
     return {**clone(native), **{k:v for k,v in local.items() if k in keys}}
 
 
@@ -69,7 +77,7 @@ def preserve_rows(store, project, table, rows, warnings=None):
     read_json, safe_path, validate_map = api.read_json, api.safe_path, api.validate_map
     local = read_json(safe_path(project.path, 'Cfgs/zh-cn/'+table+'.json'), {})
     validate_map(local, table, allow_zero=True)
-    keys = set(store.catalog_rows(table)) | set(owned(store, project).get(table, []))
+    keys = _native_keys(store, table, local) | set(owned(store, project).get(table, []))
     return {**{k:v for k,v in local.items() if k not in keys}, **rows}
 
 
