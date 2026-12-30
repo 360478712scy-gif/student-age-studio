@@ -223,6 +223,17 @@ class Start(unittest.TestCase):
                 self.assertEqual(self.boots(), ['甲'], 'the folder the game itself uses is found without any settings')
                 self.assertEqual([path.read_bytes() for path in kept], before, 'whoever wants to repair the file still has it')
 
+    def test_a_window_state_that_cannot_be_read_stays_beside_the_new_one(self):
+        self.mod(self.usual / 'A', '甲')
+        for text in DAMAGED:
+            with self.subTest(text=text):
+                path = self.put('desk-state.json', text)
+                before = path.read_bytes()
+                self.open()
+                self.ask('/api/desk-state', {'set': {'recent': ['天台']}})
+                self.assertEqual((self.ask('/api/desk-state'), path.with_name('desk-state.json.damaged').read_bytes()), ({'recent': ['天台']}, before))
+                path.with_name('desk-state.json.damaged').unlink()
+
     def test_no_damaged_settings_file_keeps_the_editor_closed(self):
         self.mod(self.usual / 'A', '甲')
         for name in ('display-settings.json', 'project-preferences.json', 'backup-location.json'):

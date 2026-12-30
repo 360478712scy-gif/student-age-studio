@@ -18,6 +18,7 @@ import weakref
 from pathlib import Path
 
 import assistant_rules
+import outfits
 import save_all
 import server
 from game_locator import GameLocations
@@ -700,10 +701,12 @@ class Studio:
         return bench_api._side(self.store, self.store.project(pid), name, server)
 
     def _outfit(self, pid, person, value, doc=None):
-        """Clothes by name or number: those the author has named, and the two every person of the original has (0 at home, 1 at school)."""
+        """Clothes by name or number: those the author has named, the two every person of the original has (0 at home, 1 at school) and those the original has made for this one."""
         row, slots = ((doc or {}).get('persons') or {}).get(str(person)) or {}, (self._side(pid, 'PersonOutfitCfg').get(str(person)) or {}).get('slots') or {}
-        drawn = [n for n, url in enumerate(row.get('url2') or row.get('url') or []) if url] if doc and not any(row.get(k) for k in ('l2d', 'l2d2')) else []
-        names = {**{n: {0: '便服', 1: '校服'}.get(n, f'服装 {n}') for n in drawn or (0, 1)}, **{int(k): (v or {}).get('name') or f'服装 {k}' for k, v in slots.items() if str(k).isdigit()}}
+        # A figure that is a picture has the outfits there are pictures of, by the number of the expression: person, outfit, face.
+        drawn = sorted({0, *(int(k) // 100 % 10 for k in doc.get('faces', {}) if str(k).isdigit() and int(k) // 1000 == int(person))}) if doc and not any(row.get(k) for k in ('l2d', 'l2d2')) else []
+        made = {int(k): outfits.NAMES.get(int(k)) or f'服装 {k}' for k, r in self.store.catalog_rows('ClothTypeCfg').items() if int(k) not in (0, 1, 2) and any(outfits.worn(r, row, int(person), g) for g in (0, 1))}
+        names = {**{n: {0: '便服', 1: '校服'}.get(n, f'服装 {n}') for n in drawn or (0, 1)}, **made, **{int(k): (v or {}).get('name') or f'服装 {k}' for k, v in slots.items() if str(k).isdigit()}}
         found = int(value) if is_number(value) else next((n for n, name in names.items() if name == str(value).strip()), None)
         if found is None and len(near_ := [n for n, name in names.items() if str(value).strip() and str(value).strip() in name]) == 1:
             found = near_[0]

@@ -9,6 +9,7 @@ import re
 from types import SimpleNamespace
 
 import craft
+import outfits
 import wording
 
 from studio_agent import ACTION_NAMES, AXIS_NAMES, CHOICE_LIMITS, ENTRY, EXIT, PROTAGONIST, SEVERAL, SHOW, AgentError, acts, choices, ids, is_number, near
@@ -177,7 +178,7 @@ def beginnings(author, doc, owner, line=None):
 # ── in words ──
 def outfit(author, pid, person, number):
     slots = (author._side(pid, 'PersonOutfitCfg').get(str(person)) or {}).get('slots') or {}
-    return (slots.get(str(number)) or {}).get('name') or {0: '便服', 1: '校服'}.get(number) or f'服装 {number}'
+    return (slots.get(str(number)) or {}).get('name') or {0: '便服', 1: '校服'}.get(number) or outfits.NAMES.get(number) or f'服装 {number}'
 
 
 def paper(doc, ident):

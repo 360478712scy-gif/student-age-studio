@@ -2602,6 +2602,14 @@ class Habits(Tools):
         self.assertEqual([craft.ground(t, moved=m)[:1] for t, m in (('你把她扶到医务室。', True), ('他趴在课桌上。', False), ('夜里，你坐在书桌前。', False), ('她看了看课桌。', True))], [[202201], [202011], [201033], []], 'a place, things that belong to one, and nobody has gone anywhere')
         self.assertEqual((craft.whereabouts('老城区，你别问了。', '晚上十点，手机响了。'), craft.whereabouts('我在街上，风好大。', '夜里'), craft.whereabouts('我刚写完作业。', '夜里')), (204212, 204043, None))
 
+    def test_clothes_of_the_original_go_by_name(self):
+        plain, silk = self.store.catalog_rows, {'2801': {'id': 2801, 'name': 'hanfu', 'blend': [-1, 2], 'roles': [101]}}
+        with mock.patch.dict(plain('PersonCfg')['101'], l2d=['a'], l2d2=['b']), mock.patch.object(self.store, 'catalog_rows', lambda table, *more: silk if table == 'ClothTypeCfg' else plain(table, *more)):
+            event, (line,) = self.event({'speaker': '罗晓', 'text': '好看吗？', 'outfit': {'罗晓': '汉服'}})
+            self.assertIn([101, 3006, 2801], self.talk(line)['roles'])
+            self.assertIn('汉服', json.dumps(self.ask('get_event', event=event), ensure_ascii=False))
+            self.assertIn('没有服装“汉服”', self.refused('edit_line', talk_id=line, outfit={'梁超': '汉服'}), 'made for somebody else')
+
     def test_whoever_says_that_they_go_is_somewhere_else_soon(self):
         lines = [{'text': '放学了，你收拾好书包。', 'cast': {'罗晓': '左', '主角': '右'}, 'background': 202011}, {'speaker': '主角', 'text': '走吧，去走廊看看。'}, {'text': '罗晓跟在你身后。'}, *({'speaker': w, 'text': t} for w, t in (('罗晓', '好安静。'), ('主角', '人都走光了。'), ('罗晓', '我们也走吧。')))]
         with mock.patch.dict(self.store.catalog_rows('BgCfg')['202051'], name='走廊'):

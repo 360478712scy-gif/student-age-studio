@@ -15,15 +15,17 @@ import threading
 import uuid
 from pathlib import Path
 
+import outfits
 import references
 import save_review
+import user_preferences
 from platform_support import file_fingerprint
 
 # These tables carry cross-table bookkeeping and keep their own save routes.
 OWN_ROUTE = {'TalkCfg', 'OptionCfg', 'EvtCfg', 'PersonCfg', 'KZoneContentCfg', 'KZoneCommentCfg'}
 # Just enough of a row to show it in a picker: name first, then what the picker draws next to it.
 REF_FIELDS = {
-    'ClothTypeCfg': ('name', 'roles'), 'AttrUnitCfg': ('values',), 'AttrUnitCondCfg': ('value',), 'PersonCfg': ('name', 'gender', 'url', 'url2', 'kzoneHeadId', 'init'), 'PersonStateCfg': ('name', 'icon', 'desc', 'attrId', 'duration'), 'TraitsCfg': ('name', 'effect'), 'ItemCfg': ('name', 'icon', 'type', 'desc', 'value', 'sell', 'itemTag'),
+    'ClothTypeCfg': ('name', 'roles', 'blend', 'label', 'sex'), 'PersonOutfitCfg': ('slots',), 'AttrUnitCfg': ('values',), 'AttrUnitCondCfg': ('value',), 'PersonCfg': ('name', 'gender', 'url', 'url2', 'kzoneHeadId', 'init'), 'PersonStateCfg': ('name', 'icon', 'desc', 'attrId', 'duration'), 'TraitsCfg': ('name', 'effect'), 'ItemCfg': ('name', 'icon', 'type', 'desc', 'value', 'sell', 'itemTag'),
     'BookCfg': ('name', 'icon', 'type', 'desc', 'value', 'sell'), 'PersonAttrCfg': ('name', 'tag', 'min', 'max', 'valueInUI', 'sprite', 'order'), 'MapCfg': ('name', 'shortName', 'bg', 'type'),
     'EvtCfg': ('title', 'type', 'npc', 'mapId', 'content'), 'BgCfg': ('name', 'url'), 'CGCfg': ('name', 'urls'), 'AudioCfg': ('name', 'url', 'type'),
     'PersonGrowCfg': ('speciality', 'trait', 'minigame', 'focusAttrId', 'ItemPref'), 'KZoneAvatarCfg': ('name', 'icon', 'url'), 'IntentCfg': ('name', 'title', 'npc'), 'ActionCfg': ('name', 'icon', 'map'), 'EndingPartCfg': ('title', 'desc', 'step', 'type', 'texture'), 'LoveBreakfastCfg': ('npc', 'msgTxt'), 'KZoneContentCfg': ('role', 'content', 'title'), 'KZoneFontCfg': ('name', 'colors', 'show'),
@@ -460,10 +462,12 @@ def read(store, project_id, tables, refs, known, api):
                 continue  # Dialogue is looked up by ID, never sent whole.
             fields = REF_FIELDS.get(name)
             try:
-                local = _local(store, project, name, api)
+                local = _side(store, project, name, api) if name in SIDE else _local(store, project, name, api)
             except api.ApiError:
                 local = {}
             merged = {**store.catalog_rows(name), **(local if isinstance(local, dict) else {})}
+            if name == 'ClothTypeCfg':
+                merged = outfits.described(merged)
             hidden = {k: merged.pop(k) for k in _goal_images(project, api) if k in merged} if name == 'PersonCfg' else {}
             if hidden:
                 links['PersonCfg:goal'] = {k: {f: v[f] for f in ('name', 'url', 'url2') if v.get(f)} for k, v in hidden.items() if isinstance(v, dict)}
@@ -1234,18 +1238,14 @@ class DeskState:
         self.path, self.api, self.lock = Path(path), api, threading.Lock()
 
     def load(self):
-        try:
-            data = json.loads(self.path.read_text(encoding='utf-8'))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        return user_preferences.read(self.path) or {}
 
     def update(self, payload):
         change = payload.get('set')
         if not isinstance(change, dict) or any(not isinstance(k, str) or len(k) > 80 for k in change):
             raise self.api.ApiError('界面状态格式无效。')
         with self.lock:
-            data = {**self.load(), **change}
+            data = {**(user_preferences.latest(self.path, self.api, '界面状态') or {}), **change}
             data = {k: v for k, v in data.items() if v is not None}
             encoded = self.api.json_bytes(data)
             if len(encoded) > self.LIMIT:

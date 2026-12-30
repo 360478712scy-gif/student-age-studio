@@ -2060,6 +2060,19 @@ function scenePlayerRender(state,flags) {
   if(flags.ended)stageAudio?.stop();else if(sceneMode==='play'&&flags.animate)stageAudio?.enter(state.talkId,state.trace);
 }
 const sceneOptions=more=>({grade:()=>S.grade,portraitGeometryPending:path=>portraitSizePending.has(S.project?.id+':'+path),portraitModelPending:scenePortraitModelPending,itemOf:id=>{const store=window.Desk.docStore(S.project),row=noteItem(id);if(!row&&!store.refs.ItemCfg)store.need('ItemCfg','BookCfg').then(()=>{if(largeScene?.state&&!storyPreview)largeScene.draw(S.doc,largeScene.state,{edit:largeScene.edit});}).catch(()=>{});return row;},assetUrl,emojiAtlas:'/api/social-emojis?token='+encodeURIComponent(token),talkUi:{manifest:'/api/talk-ui?token='+encodeURIComponent(token),resource:name=>'/api/talk-ui?resource='+encodeURIComponent(name)+'&token='+encodeURIComponent(token)},...more});
+/* 人物能换的服装：原版的取自服装表 ClothTypeCfg（名称见 outfits.py），模组自己的在人物页建立。[{id,name,on}]，on 为假表示当前学段没有这一套。
+   动态立绘看 blend，小学取第一个数，中学取第二个，不大于 0 的仍是平常的样子；静态立绘换成带服装后缀的图片。规则与 outfits.py 的 worn 相同 */
+function outfits(id){
+ id=Number(id);const store=window.Desk.docStore(S.project),person=S.doc.persons?.[id]||{},named=store.ref('PersonOutfitCfg',id)?.slots||{},out=new Map([[0,{id:0,name:'默认服装',on:true}]]);
+ const live=g=>((g?person.l2d2:person.l2d)||[]).some(Boolean),worn=(row,g)=>{
+  const model=live(g),stage=model||person.url?.length?g:1,blend=ids(row.blend),still=String((stage?person.url2:person.url)?.[0]||'').replaceAll('\\','/');if(!model&&(!still||/^(mods|textures|studentagestudio)\//i.test(still)))return false;
+  return blend.length?(stage&&blend.length>1?blend[1]:blend[0])>0:id===0?stage===1:!model&&!!row.name;};
+ for(const [key,row] of Object.entries(store.refRows('ClothTypeCfg'))){if(!ids(row.roles).includes(id)||id===0&&row.sex&&row.sex!==protagonistGender())continue;const now=S.grade===0?0:1;if(worn(row,now)||worn(row,1-now))out.set(Number(key),{id:Number(key),name:row.label,on:worn(row,now)});}
+ for(const key of Object.keys(S.doc.faces||{}))if(Math.floor(Number(key)/1000)===id){const k=Math.floor(Number(key)/100)%10;if(!out.has(k))out.set(k,{id:k,name:'服装 '+k,on:true});}
+ for(const [k,v] of Object.entries(named))out.set(Number(k),{id:Number(k),name:v?.name||out.get(Number(k))?.name||'服装 '+k,on:true});
+ return [...out.values()].sort((a,b)=>a.id-b.id);
+}
+const outfitName=(id,n)=>outfits(id).find(o=>o.id===Number(n))?.name||window.Desk.docStore(S.project).ref('ClothTypeCfg',n)?.label||(Number(n)?'服装 '+n:'默认服装');
 /* 服装的名字第一次用到才读，读好之后只换立绘 */
 StudentAgeScene.clothOf=id=>{
  if(!S.project)return null;const store=window.Desk.docStore(S.project),row=store.ref('ClothTypeCfg',id);if(row||store.refs.ClothTypeCfg)return row;
@@ -2378,7 +2391,7 @@ window.STUDIO_DOC={S,Remote,Timeline,Branches,idMapper,deadEnd,eventRoots,links,
  /* 只列人物当前服装实际拥有的表情；画好的带上缩略图 */
  faces(id){const person=S.doc.persons[id],metadata=portraitAvailability.get(portraitMetadataKey(id,S.grade,S.cloth)),ready=new Set(metadata?.available||[]);return StudentAgeExpressions.choices({person,faces:S.doc.faces,roleId:id,grade:S.grade,cloth:S.cloth,metadata}).map(f=>({...f,path:f.path||(ready.has(f.id)?'portrait-cache/'+portraitIdentity(id)+'-'+S.grade+'-'+S.cloth+'-'+f.id+'.png':null)}));},
  facesBusy(id){const person=S.doc.persons[id],metadata=portraitAvailability.get(portraitMetadataKey(id,S.grade,S.cloth));return !!(S.grade===0?person?.l2d:person?.l2d2)?.length&&(!metadata||!!metadata.active);},
- clothes(id){const person=S.doc.persons[id],models=person?.[S.grade===0?'l2d':'l2d2']||[],images=person?.[S.grade===0?'url':'url2']||[];return [...new Set([0,...models.map((v,i)=>v?i:0),...images.map((v,i)=>v?i:0)])].sort((a,b)=>a-b);},
+ outfits,outfitName,
  setFace(face){S.face=Number(face);S.previewCG=false;if(S.project?.readOnly)renderInspector();else applyExpression();},setCloth(cloth){S.cloth=Number(cloth);if(S.project?.readOnly){renderInspector();return;}mutate('更换服装',()=>{if(cloth<0){const row=talk();row.roles=(row.roles||[]).filter(r=>!(Number(r[0])===Number(S.previewRole)&&Number(r[1])===3006));}else setRoleCommand(talk(),Number(S.previewRole),3006,[Number(cloth)]);});},
  liveText(table,id,path){if(table==='TalkCfg'&&Number(id)===Number(S.selected)){updateTalkTextCard(path!=='content');updatePreviewText();}else if(table==='OptionCfg'&&path==='content')updateOptionTextCard(Number(id),S.doc.options[id].content);},
  setOptionTarget(oid,field,value,sex=0){mutate('设置选项去向',()=>{const o=S.doc.options[oid];o[field]=aimed(o[field],value,sex);if(field==='talkId'){o.nextEvtId=0;const go=Branches.queuedEvent(o);if(go)Branches.queueEvent(o,go,false);}if(field==='talkId')for(const f of Object.values(S.branchFolders))if(Number(f.optionId)===Number(oid)&&!f.talkIds?.length)f.continuation=value?{kind:'talk',talkId:Number(value)}:{kind:'end'};});},
