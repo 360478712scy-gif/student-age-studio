@@ -17,5 +17,8 @@ const item=(id,name)=>({id,name,type:1,desc:'',value:1,effect:[]}),tables={ItemC
  // The same without a look at the other window in between: the change is written to the record as it is called now, also when two of them have changed places.
  await set(other,1500050,'desc','甲的说明');await set(other,1500002,'desc','丙的说明');await rename(page,1500050,1500060);await rename(page,1500002,1500003);await save(other);
  assert.deepEqual(names(),{1500002:'乙',1500003:'丙',1500060:'另一个窗口的名字'});assert.deepEqual([server.read('ItemCfg')[1500060].desc,server.read('ItemCfg')[1500003].desc,server.read('ItemCfg')[1500002].desc!=='丙的说明'],['甲的说明','丙的说明',true]);
+ // A window that has read no table at all, only what others are called, can still save.
+ await rename(page,1500060,1500061);await other.evaluate(()=>{const w=Desk.Work.of(STUDIO_CURRENT_PROJECT());w.now={};w.base={};w.orig={};});await other.evaluate(async()=>{const w=Desk.Work.of(STUDIO_CURRENT_PROJECT()),s=new Desk.Store(STUDIO_PROJECTS()[0]);w.moves--;w.now={BookCfg:{}};w.base={BookCfg:{}};s.edit('新书',()=>s.add('BookCfg',{name:'新书',effect:[]},3000099));w.base={};});
+ assert.equal(await save(other),true);assert.equal(server.read('BookCfg')[3000099].name,'新书');
  assert.deepEqual(errors,[]);console.log('ok');
 }finally{await browser?.close();await server?.stop?.();}})().catch(e=>{console.error(e);process.exit(1);});

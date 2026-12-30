@@ -49,7 +49,7 @@ async function go(id, { quiet = false }) {
     if (job?.patch.id) await keep(true).catch(() => {});
     let r; try { r = await api('save-all', { projectId: id, window: alone, open: story()?.window?.() || null, ...(job ? { story: { ...job.patch, seen: job.seen || 0, force: k > 2 && !!job.plain } } : {}), ...(some ? { tables } : {}), ...(w.moves === undefined ? {} : { moves: w.moves }), ...(over.length ? { replaced: over } : {}), ...(k ? { again: k } : {}) }); } catch (e) { await job?.back(false); if (some) w.doubt = sent; bad.push({ table: '', message: window.STUDIO_TELL(e) }); break; }
     // 别处改过编号：先换成新编号再写，否则会写回原编号，或写到换过来的另一条上
-    if (r.follow) { await job?.back(true); if (k > 8) { bad.push({ table: '', message: '内容编号正在被其他窗口修改，稍后自动重试。' }); break; } try { await reload(id, Object.keys(w.base).filter(t => /Cfg$/.test(t))); if (job) await story().rebase(); continue; } catch (e) { bad.push({ table: '', message: window.STUDIO_TELL(e) }); break; } }
+    if (r.follow) { await job?.back(true); if (k > 8) { bad.push({ table: '', message: '内容编号正在被其他窗口修改，稍后自动重试。' }); break; } try { await new D.Store(project(id)).load(Object.keys(w.base).filter(t => /Cfg$/.test(t))); window.DeskHost?.page?.s?.onChange?.(true); if (job) await story().rebase(); continue; } catch (e) { bad.push({ table: '', message: window.STUDIO_TELL(e) }); break; } }
     // 文件在此期间被别处改过：先读入新内容，把修改接在上面再写。一直有人在写时，只改过原有内容的改由后端直接合并；
     // 有新写的内容、动过先后或整理过编号的不能这样合并：会盖掉那边的内容或接错。重接过一次仍没赶上时，后端让其他窗口和助手稍等，
     // 这里先写完（save_all.py 的“轮流”）；错开片刻再接一次。别处整理过编号时后端同样要求重接
