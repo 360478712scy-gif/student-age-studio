@@ -307,7 +307,7 @@ class Stage:
                 did['ghost'].append(who)
                 if r.axis == -1 and r.slot is None:
                     r.x, r.y = 0, 0
-        if talking and who_says[0] in self.roles:
+        if talking and who_says[0] in self.roles and not (did['cg'] or self.cg):  # behind a picture nobody moves the name plate, nor on the line that takes it away
             self.side = self.roles[who_says[0]].aim if self.roles[who_says[0]].aim > 0 else self.side
         did['on'] = {k: (r.axis, r.x, r.y, r.face, r.pose) for k, r in self.roles.items()}
         for who in gone:

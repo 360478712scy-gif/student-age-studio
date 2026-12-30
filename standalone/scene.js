@@ -245,7 +245,8 @@ function apply(doc,prior,talk,grade=1,recordTrace=true) {
     state.callers=[];for(const role of Object.values(state.roles)){delete role.call;role.away=false;}
   }
   // 名牌跟着说话的人走：取几位说话人的平均位置，左右各不超过 470；没有人说话时不变
-  const plate=()=>{if(!talkers.length)return;state.talkingAxis=talkers[0].home;state.plateX=Math.max(-470,Math.min(470,talkers.reduce((n,r)=>n+r.nativeTargetX,0)/talkers.length));};plate();
+  // 插画、漫画盖住对话框时名牌不动，收起的那一句也还没有动
+  const plate=()=>{if(!talkers.length||covered||state.cg||state.nativeComic)return;state.talkingAxis=talkers[0].home;state.plateX=Math.max(-470,Math.min(470,talkers.reduce((n,r)=>n+r.nativeTargetX,0)/talkers.length));};plate();
 
   // ── 站位 ── 同一处来第二个人时向旁边错开；离得近的 Live2D 人物，后站过来的在前面
   function place(role,layer,out){

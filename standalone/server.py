@@ -4153,7 +4153,7 @@ class StudioServer(ThreadingHTTPServer):
                     for shortcut in value.values():
                         if not isinstance(shortcut, str) or len(shortcut) > 64:
                             raise ApiError('快捷键格式无效。')
-                        if not shortcut: continue
+                        if not shortcut or shortcut in (saved.get('dialogueShortcuts') or {}).values(): continue  # one from before a rule was added does not hold the other up
                         if '+' not in shortcut or not re.fullmatch(r'(?:Mod\+)?(?:Alt\+)?(?:Shift\+)?(?:Arrow(?:Up|Down|Left|Right)|Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2])|Home|End|PageUp|PageDown|Equal|Minus)', shortcut):
                             raise ApiError('请使用带修饰键的组合快捷键。')
                         parts = shortcut.split('+'); key = parts[-1]
@@ -4343,7 +4343,7 @@ class StudioServer(ThreadingHTTPServer):
             if project: state['selectedProjectId'] = project.id
         return state
 
-    def prepare_game(self):
+    def prepare_game(self, tell=False):
         if not self.location_state().get('active'): raise ApiError("请先选择游戏目录。",409)
         before = self.store.catalog_prepared()
         if not before or self.store.catalog_outdated():
@@ -4361,6 +4361,7 @@ class StudioServer(ThreadingHTTPServer):
                 # The game has been updated and its new tables cannot be read. Those of the version before are still there to work with.
                 self.store._catalog_tried = tried
                 self.error_logs.write(error, operation='读取更新后的游戏配置')
+                if tell: raise ApiError('游戏已更新，但新的配置未能读取，继续使用原有的配置。' + error.message, 503)
         return self.location_state()
 
 
@@ -5052,8 +5053,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             if route == "/api/audio-refresh":
                 return self.send_json(self.server.audio_resources.start(retry=True), 202)
             if route == "/api/resource-refresh":
-                if self.server.store.catalog_outdated(): self.server.prepare_game()
-                return self.send_json(self.server.resources.start(retry=True), 202)
+                self.server.store._catalog_tried = None  # asked for by hand: tables that could not be read are tried again
+                try:
+                    if self.server.store.catalog_outdated(): self.server.prepare_game(tell=True)
+                finally: started = self.server.resources.start(retry=True)
+                return self.send_json(started, 202)
             if route == "/api/editor-music":
                 import editor_music
                 return self.send_json(editor_music.access(self.server.store,sys.modules[__name__],payload))

@@ -737,6 +737,9 @@ def run(store, payload, api):
     project_id, notes, me = payload.get('projectId'), [], _window(payload.get('window'))
     project = store.project(project_id, writable=True)
     _wait_for_turn(project, me)
+    if isinstance(payload.get('moves'), int) and payload['moves'] != len(store.record_ids.moved(project.id)):
+        # records have got other numbers since this window last read: under the old ones its changes would come back as new records, or land on another
+        return {'ok': False, 'follow': True, 'failed': [], 'notes': [], 'revision': store.revision(project)}
     out, window = {'ok': True, 'failed': []}, payload.get('open') if isinstance(payload.get('open'), dict) else {}
     trail, lost = store.trail(reset=True), []
     with store.lock:

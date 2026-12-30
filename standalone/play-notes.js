@@ -37,8 +37,9 @@ function effects(rows, ctx) {
     if (a === 1 && (b === 1 || b === 22)) last.push(...attribute(c, b === 1 ? num(d) : num(d) * unit(store, c, step), ctx));
     else if (a === 20 && (b === 1 || b === 22)) { const v = b === 1 ? num(d) : num(d) * unit(store, 9006, step), p = persons[c]; if (v) first.push({ html: esc(c === -1 ? '已结识人物' : p?.name || '人物 ' + c) + '的好感' + amount(v), icon: c === -1 ? '' : face(p, ctx) }); }
     else if (a === 20 && b === 2) first.push({ html: `${esc(persons[c]?.name || '人物 ' + c)}成为你的${d === 520 ? '恋人' : name('OtherRelationCfg', d) || ['', '熟人', '朋友', '好友', '密友', '挚友', '至交'][d] || '朋友'}` });
-    else if (a === 60 && b === 1) { const it = store.ref('ItemCfg', c) || store.ref('BookCfg', c); if (it) first.push({ html: '获得物品' + esc(it.name || ''), icon: ctx.asset(it.icon || 'item/img_item') }); }
-    else if (a === 60 && b === 2) first.push({ html: '获得书籍' + name('BookCfg', c) }); else if (a === 70 && b === 1) first.push({ html: '新的目标：' + name('IntentCfg', c) });
+    else if (a === 60 && (b === 1 || b === 2)) { const book = store.ref('BookCfg', c), it = book || store.ref('ItemCfg', c); if (it) first.push(book ? { html: '获得书籍' + name('BookCfg', c) } : { html: '获得物品' + esc(it.name || ''), icon: ctx.asset(it.icon || 'item/img_item') }); }   // 是物品还是书籍看编号，与写法无关（AddItem）
+    else if (a === 6 && b === 1 && d) first.push({ html: name('SkillCfg', c) + '经验' + amount(d) }); else if (a === 90 && b === 3 && c === 2 && d) first.push({ html: '气氛' + amount(d) });
+    else if (a === 70 && b === 1) first.push({ html: '新的目标：' + name('IntentCfg', c) });
     else if (a === 2 && b === 998 && c === 109 && d === 1) first.push({ html: MOODS[num(r[4])] ? '心态转变为' + MOODS[num(r[4])] : '' }); else if (a === 52 && b === 6) first.push({ html: '你和' + esc(window.StudentAgePreviewText?.fill('{521}', { persons, grade }) || '恋人') + '分手了' });
     else if (a === 7 && Math.abs(b) === 2) first.push({ html: `${b > 0 ? '获得' : '失去'}状态“${name('PersonStateCfg', c)}”` }); else if (a === 999 && b === 10) first.push({ html: name('TextCfg', c) });
   }

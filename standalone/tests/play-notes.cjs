@@ -31,6 +31,10 @@ assert.equal(say([4,44,1,1.5],mine),'智力≥240');assert.equal(say([4,44,1,1.5
 const anything={ref:t=>t==='TextCfg'?{name:'甲{0}乙{1}丙{2}'}:{name:'名'},S:{grade:1},doc:{}};for(const t of conditions)for(const text of [say(t.template,anything),tip(t.template,true,anything)?.html||''])assert(!/自定义|undefined|NaN|null|\[/.test(text),t.label+' → '+text);
 same(tip([8,1,31],false,mine),{html:'<span style="color:#ff0000">×具有状态<span style="color:#0070ff">生病</span></span>'});same(tip([1,12,1,7],false,mine),{html:'初一或以上'});assert.equal(tip([3,2,1],true,mine),null);
 
+// 获得的是物品还是书籍看编号；技能经验和派对气氛也有提示
+{const shop={...tables,ItemCfg:named({1001:'存钱罐'}),BookCfg:named({3001:'《围城》'}),SkillCfg:named({2:'篮球'})},said=rows=>effects(rows,{store:store({},shop),persons:{},grade:1,asset:x=>x}).map(n=>n.html.replace(/<[^>]*>/g,''));
+ same(said([[60,1,3001,1]]),['获得书籍《围城》']);same(said([[60,2,1001,1]]),['获得物品存钱罐']);same(said([[60,2,3001,1],[60,1,1001,1]]),['获得书籍《围城》','获得物品存钱罐']);same(said([[6,1,2,10],[90,3,2,-5]]),['篮球经验+10','气氛-5']);}
+
 // 判定：经过的算发生过，摆出来却没有选的选项算没选过，看不出来的由菜单决定
 const seen={events:new Set([5]),options:new Set([1]),offered:new Set([1,2]),talks:new Set([9])},sure=(row,mode='yes')=>{const v=judge([row],{seen,mode});return [v.ok,v.sure];};
 same(sure([3,2,1]),[true,true]);same(sure([3,2,2]),[false,true]);same(sure([3,-2,2],'no'),[true,true]);same(sure([3,-2,1]),[false,true]);same(sure([3,2,3]),[true,false]);same(sure([3,2,3],'no'),[false,false]);same(sure([3,2,3],'ask'),[null,false]);

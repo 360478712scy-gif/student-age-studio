@@ -32,7 +32,7 @@ FILE = re.compile(r'\.(png|jpe?g|webp|ogg|mp3|wav)$', re.I)
 PICTURES = {'url', 'urls', 'url2', 'icon', 'img', 'imgs', 'gaozhongUrl'}
 ENTER, LEAVE = (1001, 1002, 1003), (2001, 2002)  # movements of NewTalkView: come in and go
 GAMES = {5, 6, 7, 8, 9, 10, 11, 13, 14, 17, 18, 19, 20, 21, 22, 23, 26, 27, 34, 41, 46}  # minigames an option begins that are won or lost
-FREE = {2, 4, 20, 21, 22, 36, 37, 38, 41, 62, 500, 520, 521, 522, 523}  # kinds of events for which the game never asks the chance
+FREE = {2, 4, 20, 21, 22, 36, 37, 38, 62, 500, 520, 522, 523}  # kinds of events for which the game never asks the chance
 
 
 def quote(text, size=16):
@@ -581,7 +581,8 @@ def _story(ctx, found):
             found('warn', 'TalkCfg', key, f'旁白没有名牌，填写的“{str(row["roleName"])[:20]}”不会显示。需要显示时，请选择一位说话人。', kind='nameless')
         for who, code, *more in (a for a in _list(row.get('roles')) if isinstance(a, list) and len(a) > 2):
             if (who, code) == (0, 3006) and clothes and str(int(more[0])) not in clothes:
-                found('bad', 'TalkCfg', key, f'主角的服装 {int(more[0])} 不在原版服装表中，播放到主角登场时会出错。', kind='no_clothes')
+                comes = any(isinstance(a, list) and len(a) > 1 and a[0] == 0 and a[1] in ENTER for a in _list(row.get('roles')))  # on stage already, the game does nothing; it stops where he is put there
+                found('bad' if comes else 'warn', 'TalkCfg', key, f'主角的服装 {int(more[0])} 不在原版服装表中，' + ('播放到此处会出错。' if comes else '画面不会变化，主角此后再次登场时会出错。'), kind='no_clothes')
     for key, row in options.items():
         for field in ('talkId', 'talkId2'):
             for target in _ids(row.get(field)):

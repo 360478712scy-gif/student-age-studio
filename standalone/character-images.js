@@ -27,7 +27,7 @@ async function select(ctx, kind, gender) {
     const image = await options.api('/api/image-import', { projectId: options.project.id, revision: S.revision, fileName: chosen.name, data }); S.revision = image.revision;
     if (S.selected !== selected) return;
     if (kind === 'photoButton') { S.busy = false; change(() => { const id = Number(selected) * 1000 + cloth * 100 + expression; S.tables.ModFaceCfg[id] = { id, name: expression ? '表情 ' + expression : '默认', icon: '', icon_xx: '', ...structuredClone(all('ModFaceCfg')[id] || {}), photobooth: image.url }; }); return; }
-    const target = ['comic', 'comicHead'].includes(kind) ? 0 : grade, p = person(), key = target ? 'url2' : 'url', slot = p.id === 0 && gender === 2 ? 1 : 0, base = p[key]?.[slot] || p[target ? 'url' : 'url2']?.[slot];
+    const target = ['comic', 'comicHead'].includes(kind) ? 0 : grade, p = person(), slot = p.id === 0 && gender === 2 ? 1 : 0, own = target ? 'url2' : 'url', key = p[own]?.[slot] ? own : target ? 'url' : 'url2', base = p[key]?.[slot];   // 只有一个学段的立绘时，两个学段都用它：写进空着的那一格会让大小、位置与表情跟着换掉
     if (!base) throw Error('请先添加该学段的剧情立绘，再添加配套图片。');
     const result = await options.api('/api/character-companion', { projectId: options.project.id, revision: S.revision, kind: kind === 'comicHead' ? 'comic' : kind, base: custom(base) ? base : 'role_full/' + base, source: image.url }); S.revision = result.revision;
     if (S.selected !== selected) return; S.busy = false; change(() => { const row = person(); row[key] = [...(row[key] || [])]; while (row[key].length <= slot) row[key].push(''); row[key][slot] = result.url; });

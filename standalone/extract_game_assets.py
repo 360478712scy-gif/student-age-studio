@@ -642,14 +642,40 @@ def measure_catalog(game):
             'bundleOutputs': cache.get('bundleOutputs') or {}}
 
 
+def whole_pictures(game, resources, folder):
+    """Pictures of the game in their own size, {resource: file}. What is kept for the editor is smaller, and must not go back into a mod."""
+    game, folder = Path(game), Path(folder)
+    catalog = measure_catalog(game)
+    wanted = {str(r).replace('\\', '/').lower(): r for r in resources}
+    exported = {catalog['assetMap'].get(r) or catalog['assetMap'].get(r.lower()) for r in wanted.values()} - {None}
+    found = {}
+    for relative, outputs in catalog['bundleOutputs'].items():
+        path = game / relative
+        if len(found) == len(wanted) or not exported.intersection(outputs) or not path.is_file():
+            continue
+        for name, pointer in UnityPy.load(str(path)).container.items():
+            resource = resource_name(name, 'textures')
+            if not resource or resource.lower() not in wanted:
+                continue
+            reader = pointer.deref() if hasattr(pointer, 'deref') else pointer
+            if reader.type.name == 'Texture2D' or reader.type.name == 'Sprite' and wanted[resource.lower()] not in found:
+                target = folder / f'{len(found)}.png' if wanted[resource.lower()] not in found else found[wanted[resource.lower()]]
+                reader.parse_as_object().image.save(target, format='PNG', compress_level=1)
+                found[wanted[resource.lower()]] = target
+    return found
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--game', default=str(DEFAULT_GAME))
     parser.add_argument('--portrait-measure', action='store_true')
     parser.add_argument('--paths', default='[]')
+    parser.add_argument('--whole', help='folder that gets the pictures of --paths in their own size')
     parser.add_argument('--retry', action='store_true', help='open bundles again in which something could not be read')
     args = parser.parse_args()
-    if args.portrait_measure:
+    if args.whole:
+        print(json.dumps({key: str(path) for key, path in whole_pictures(args.game, json.loads(args.paths), args.whole).items()}, ensure_ascii=False), flush=True)
+    elif args.portrait_measure:
         try:
             paths = json.loads(args.paths)
         except ValueError:

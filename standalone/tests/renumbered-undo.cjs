@@ -14,5 +14,8 @@ const item=(id,name)=>({id,name,type:1,desc:'',value:1,effect:[]}),tables={ItemC
  await set(page,1500002,'name','乙乙');await rename(page,1500002,1500003);await set(page,1500003,'desc','说明');await save(page);await undo(page);await undo(page);await save(page);assert.deepEqual(names(),{1500002:'丙',1500003:'乙',1500099:'原名'});
  // Another window has not saved its own change yet.
  const other=await open();await set(other,1500099,'name','另一个窗口的名字');await rename(page,1500099,1500050);await other.evaluate(()=>Desk.save.sync());assert.deepEqual(await other.evaluate(()=>Object.keys(DeskHost.page.s.now.ItemCfg)),['1500002','1500003','1500050']);await save(other);assert.deepEqual(names(),{1500002:'丙',1500003:'乙',1500050:'另一个窗口的名字'});
+ // The same without a look at the other window in between: the change is written to the record as it is called now, also when two of them have changed places.
+ await set(other,1500050,'desc','甲的说明');await set(other,1500002,'desc','丙的说明');await rename(page,1500050,1500060);await rename(page,1500002,1500003);await save(other);
+ assert.deepEqual(names(),{1500002:'乙',1500003:'丙',1500060:'另一个窗口的名字'});assert.deepEqual([server.read('ItemCfg')[1500060].desc,server.read('ItemCfg')[1500003].desc,server.read('ItemCfg')[1500002].desc!=='丙的说明'],['甲的说明','丙的说明',true]);
  assert.deepEqual(errors,[]);console.log('ok');
 }finally{await browser?.close();await server?.stop?.();}})().catch(e=>{console.error(e);process.exit(1);});

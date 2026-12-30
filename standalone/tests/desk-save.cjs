@@ -284,7 +284,7 @@ check('what two closed windows left behind comes together in the next one',async
 });
 check('giving up all changes empties the window and the draft, also of what came from a closed window',async(server,clock)=>{
  const w=await open(server,clock);w.type(5001,'name','不要了');w.save.hold('line',{get:()=>'写到一半'});await w.close();const next=await open(server,clock);next.type(5002,'name','也不要了');
- assert.deepEqual(next.save.list().map(x=>[x.t,x.k]),[['ItemCfg','5001'],['ItemCfg','5002']]);assert.equal(server.drafts.size,1);await next.save.drop();assert.equal(server.drafts.size,0);await clock.tick(5000);assert.equal(server.drafts.size,0);
+ assert.deepEqual(next.save.list().map(x=>[x.t,x.k]),[['ItemCfg','5001'],['ItemCfg','5002']]);assert.equal(server.drafts.size,1);const gone=next.save.drop();await clock.tick();await gone;assert.equal(server.drafts.size,0);await clock.tick(5000);assert.equal(server.drafts.size,0);
  assert.deepEqual(next.s.now.ItemCfg,DISK.ItemCfg);assert.equal(next.save.dirty(),false);assert.equal(next.save.take('line'),null);assert.equal(next.s.undo(),null);assert.deepEqual(server.disk,DISK);
 });
 
