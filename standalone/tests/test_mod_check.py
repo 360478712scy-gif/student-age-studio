@@ -54,6 +54,21 @@ class Check(World):
         result = self.run_check()
         self.assertEqual({k: result[k] for k in ('issues', 'bad', 'warn', 'more')}, {'issues': [], 'bad': 0, 'warn': 0, 'more': False})
 
+    def test_notices_need_a_condition_and_no_lines(self):
+        notice = lambda **more: ('EvtCfg', event(901009, '商场开业', [], type=50, condition=[[2, 0, 9]], content='可以去商场了。', **more))
+        self.assertEqual(self.faults(notice()), [])
+        self.assertEqual(self.named(('EvtCfg', {**notice()[1], 'condition': []})), [('EvtCfg', '901009')], 'the game never shows one without a condition')
+        self.assertEqual(self.named(('EvtCfg', {**notice()[1], 'content': ''})), [('EvtCfg', '901009')])
+        self.assertEqual(self.faults(('EvtCfg', {**notice()[1], 'content': '', 'condition': [[999, 999]]})), [], 'switched off')
+
+    def test_what_a_goal_counts_is_no_condition_of_an_event(self):
+        counting = [[13, 1, 3]]
+        self.assertEqual(self.named(('EvtCfg', {'id': 901001, 'condition': counting})), [('EvtCfg', '901001')])
+        self.assertEqual(self.faults(('IntentCfg', {'id': 40, 'name': '读书', 'npc': 7001, 'demand': counting, 'condition': [[2, 100, 3]]})), [])
+
+    def test_the_chance_of_an_event_is_written_in_two_ways(self):
+        self.assertEqual(self.faults(('EvtCfg', {'id': 901001, 'rate': 0, 'probability': [1]})), [])
+
     def test_a_story_that_builds_on_the_original_game_is_not_mentioned(self):
         self.game(talks={1001001: line(1001001, '原版一', [1001002], roleIds=[3]), 1001002: line(1001002, '原版二', roleIds=[3], option=[100101])}, options={100101: {'id': 100101, 'content': '原版选项'}},
                   EvtCfg={1001: event(1001, '原版事件', [1001001])}, MapCfg={5: {'id': 5, 'name': '教室'}}, EvtTypeCfg={1: {'id': 1}, 2: {'id': 2}}, PersonCfg={3: {'id': 3, 'name': '梁超杰', 'init': [2]}})

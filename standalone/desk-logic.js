@@ -100,7 +100,7 @@ async function pickParam(store, t, at, i, p, anchor) {
 }
 const acts = {
   async 'lg-add'(P, b) {
-    await ready(); const kind = b.dataset.kind, at = b.dataset.at, [table, id, path] = split(at), t = await chooseTemplate(b, kind, P.def.logicOnly?.[path], P.s); if (!t) return;
+    await ready(); const kind = b.dataset.kind, at = b.dataset.at, [table, id, path] = split(at), only = P.def.logicOnly?.[path], t = await chooseTemplate(b, kind, x => (!x.goal || table === 'IntentCfg' && path === 'demand') && (!only || only(x)), P.s); if (!t) return;
     if (t.raw) { const v = await D.ask({ title: '自定义指令', text: '数字以逗号分隔，与游戏内格式一致。', input: { placeholder: kind === 'cond' ? '例如：2, 0, 9' : '例如：1, 1, 100, 5', max: 400 }, yes: '添加' }); if (!v) return; const row = String(v).replace(/[[\]]/g, '').split(/[,，\s]+/).filter(Boolean).map(Number); if (!row.length || row.some(n => !Number.isFinite(n))) throw Error('指令须为以逗号分隔的数字。'); return P.s.list(table, id, path, l => { l.push(row); }, '添加自定义指令'); }
     if (t.rows) return P.s.list(table, id, path, l => { l.push(...copy(t.rows)); }, '添加' + SETS);
     const first = (t.parameters || []).find(p => p.range?.table), row = t.template.slice(); if (first) await P.s.need(...first.range.table.split(/\s*\/\s*/).filter(x => !['TalkCfg', 'OptionCfg'].includes(x)));

@@ -108,10 +108,10 @@ function grid(P, table, cols, { ids, ro = P.s.readOnly, add = '', make = null, r
   return `<div class="gd">${head ? `<div class="sec">${esc(head)}</div>` : ''}${note ? `<p class="fd-n solo">${note}</p>` : ''}<div class="gd-t" role="table"><div class="gd-h" role="row">${cols.map(c => `<span style="flex:${c.flex || 1}" ${c.tip ? `data-tip="${esc(c.tip)}"` : ''}>${esc(c.label)}</span>`).join('')}<span class="tb-x"></span></div>${list.map(id => { const mine = S.mine(table, id), base = S.native(table, id); return `<div class="gd-r${mine && base ? ' edited' : ''}${mark?.(S.get(table, id), id) ? ' on' : ''}" role="row" data-key="${id}">${cols.map(c => `<span style="flex:${c.flex || 1}${c.bar ? `;--bar:${Math.abs(Number(S.value(table, id, c.k)) || 0) / peak[c.k] * 100}%` : ''}" class="${c.bar ? 'bar' : ''}">${c.show ? c.show(S.get(table, id), id, P) : cellHTML(P, table, id, c.k, c, ro)}</span>`).join('')}<span class="tb-x">${ro || !mine || !remove && !add && !base ? '' : `<button type="button" class="icon-button bare" data-do="gdcut" data-table="${table}" data-id="${id}" data-tip="${base ? '恢复原版' : '删除'}" aria-label="${base ? '恢复原版' : '删除'}">${ico(base ? 'undo' : 'x')}</button>`}</span></div>`; }).join('')}</div>${add && !ro ? `<button type="button" class="tb-add" data-do="gdadd" data-table="${table}">${ico('plus')}${esc(add)}</button>` : ''}</div>`;
 }
 
-/* ── 日历条 ── 60 个回合一条，拖出起止 */
+/* ── 日历条 ── 61 个回合一条，拖出起止 */
 function strip60(P, { at, from, to, marks = [], ro, labels = true, single = false } = {}) {
-  let out = ''; for (let r = 1; r <= 60; r++) { const on = r >= from && r <= to; out += `<i data-r="${r}" class="${on ? 'on' : ''}${marks.includes(r) ? ' mk' : ''}${r === 27 || r === 45 ? ' cut' : ''}" data-tip="第 ${r} 回合 · ${calendar.full(r)}"></i>`; }
-  return `<div class="cal${ro ? ' ro' : ''}" ${at ? `data-cal="${esc(at)}"` : ''} ${single ? 'data-single' : ''}><div class="cal-b">${out}</div>${labels ? `<div class="cal-l"><span style="flex:26">小学 2001–2007</span><span style="flex:18">初中 2007–2010</span><span style="flex:16">高中 2010–2013</span></div>` : ''}</div>`;
+  let out = ''; for (let r = 1; r <= 61; r++) { const on = r >= from && r <= to; out += `<i data-r="${r}" class="${on ? 'on' : ''}${marks.includes(r) ? ' mk' : ''}${r === 27 || r === 45 ? ' cut' : ''}" data-tip="第 ${r} 回合 · ${calendar.full(r)}"></i>`; }
+  return `<div class="cal${ro ? ' ro' : ''}" ${at ? `data-cal="${esc(at)}"` : ''} ${single ? 'data-single' : ''}><div class="cal-b">${out}</div>${labels ? `<div class="cal-l"><span style="flex:26">小学 2001–2007</span><span style="flex:18">初中 2007–2010</span><span style="flex:17">高中 2010–2013</span></div>` : ''}</div>`;
 }
 
 /* 上方出现或收起提示时，标题栏和内容区按名字对应，正在输入的框不会被换掉 */
@@ -335,7 +335,7 @@ class Page {
     /* 日历条：按住拖出一段 */
     root.addEventListener('pointerdown', e => {
       const c = e.target.closest('.cal[data-cal]:not(.ro)'), cell = e.target.closest('i[data-r]'); if (!c || !cell) return; e.preventDefault(); const key = c.dataset.cal, start = Number(cell.dataset.r), hook = P.def.cal?.[key] || P.def0.cal?.[key.split('|').at(-1)] || P.def0.cal?.[key]; if (!hook) return; const box = c.querySelector('.cal-b').getBoundingClientRect(); let last = 0;
-      const move = ev => { const r = Math.max(1, Math.min(60, Math.ceil((ev.clientX - box.left) / box.width * 60))); if (r === last) return; last = r; const a = c.hasAttribute('data-single') ? r : Math.min(start, r), b = c.hasAttribute('data-single') ? r : Math.max(start, r); try { P.s.edit('调整时间', 'cal' + key, () => hook(P, a, b, key)); } catch (x) { fail(x); } P.paint(); };
+      const move = ev => { const r = Math.max(1, Math.min(61, Math.ceil((ev.clientX - box.left) / box.width * 61))); if (r === last) return; last = r; const a = c.hasAttribute('data-single') ? r : Math.min(start, r), b = c.hasAttribute('data-single') ? r : Math.max(start, r); try { P.s.edit('调整时间', 'cal' + key, () => hook(P, a, b, key)); } catch (x) { fail(x); } P.paint(); };
       const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); }; addEventListener('pointermove', move); addEventListener('pointerup', up); move(e);
     });
   }

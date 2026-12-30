@@ -38,11 +38,13 @@ let pools = null; addEventListener('studio-story-change', () => { pools = null; 
 function index(P) { const doc = P.s.doc; if (pools?.doc === doc && pools.full === P.full) return pools; const pool = new Map(), direct = new Map(), put = (m, k, r) => { if (!m.has(k)) m.set(k, []); m.get(k).push(r); }; for (const r of Object.values({ ...P.full?.ActionEvtCfg, ...doc.actionEvents })) for (const e of r.evts || []) put(pool, Number(e), r); for (const r of Object.values({ ...P.full?.ActionCfg, ...doc.actions })) if (Number(r.evtId)) put(direct, Number(r.evtId), r); return pools = { doc, full: P.full, pool, direct }; }
 const poolsOf = (P, id) => index(P).pool.get(id) || [], directOf = (P, id) => index(P).direct.get(id) || [];
 /* 这类事件没有条件就永远不会自己发生 */
-const needsCondition = e => { if (Number(e.type) > 800 && Number(e.type) < 1000 || [36, 70].includes(Number(e.type))) return true; const t = window.StudentAgeEventTypes[Number(e.type)]; return t && !t.emptyIsTrue && (t.type || []).length > 0 && ![50, 51].includes(Number(e.type)); };
+const needsCondition = e => { if (Number(e.type) > 800 && Number(e.type) < 1000 || [36, 70].includes(Number(e.type))) return true; const t = window.StudentAgeEventTypes[Number(e.type)]; return t && !t.emptyIsTrue && (t.type || []).length > 0; };
 /* 游戏只对这些触发时机读取地点：人物站立的位置、打招呼的地点、路人与比赛 */
 const PLACED = [2, 20, 21, 522, 61, 63, 36, 12, 13, 14, 15, 16, 17];
 /* 由人物、物品或特定玩法直接取用的事件，游戏不计算触发概率 */
 const noRate = e => [2, 20, 21, 22, 36, 37, 62, 520, 522, 523].includes(Number(e.type));
+/* 触发概率。rate 大于 0 时按它；否则看旧的写法 probability，原版大半事件这样写（CommonEvtMgr.IsMatchProbability） */
+const chanceOf = e => { const r = Number(e.rate) || 0, p = Array.isArray(e.probability) ? e.probability.map(Number) : []; return r > 0 ? r : p.length === 1 ? p[0] || 0 : p.length === 2 && p[0] === 1 ? p[1] || 0 : 0; };
 const trouble = (P, e) => faults(P, e).map(x => x[1]);
 /* 自己不会发生、由别处播放的事件：选项和效果接过来的，行动、行程、结局带出的，对话被闲聊、送礼、目标等取用的。返回由谁带出，不属于此类时为 null。
    原版事件没有逐个去查，按同一规则归入此类。作者也可以自行指定（called），例如由插件播放的事件 */
@@ -59,7 +61,7 @@ function faults(P, e) {
 function lacking(P, e) {
   const k = kindOf(e), out = [], param = find(k)[1][3], who_ = t => out.push(['who', t]), cond = t => out.push(['cond', t]);
   if (e.studioEventBindingDraft) out.push(['when', '触发时机设置不完整，当前不会生效。']); if (param === 'PersonCfg' && !Number(e.npc)) who_('尚未选择人物。'); if ([2, 20, 21, 22, 520, 522, 523].includes(k) && Number(e.npc) > 0) { const who = P.s.doc.persons?.[e.npc] || P.s.ref('PersonCfg', e.npc); if (who && ![2, 3, 4].includes(Number(who.init?.[0]))) who_('该人物不可社交，没有人物面板，此类事件不会触发。'); } if (param === 'ItemCfg' && !Number(e.npc)) who_('尚未选择物品。'); const lack = { PersonStateCfg: '尚未选择状态。', ClubDailyCfg: '尚未选择活动类型。', SceneItem: '尚未选择场景物件。' }[param]; if (lack && !Number(e.npc)) who_(lack); if ([-900, -800].includes(k) && !mapOf(e)) who_('尚未选择地点。');
-  if (k === 22 && Number(e.mapId)) who_('“谈论话题时”不使用地点，设置地点后该事件不会触发。'); if (k === 110 && !B().giftsForEvent(P.s.doc, e).length) who_('尚未选择收礼人和礼物。'); if ((k === 4 || k === 11) && !actionsOf(P, e).length) who_('尚未选择行动。'); if ((e.condition || []).some(r => Number(r[0]) === 999 && Number(r[1]) === 999)) cond('触发条件包含“始终不满足”，该事件已停用。'); if (needsCondition(e) && !(e.condition || []).length) cond('未设置触发条件，也没有其他内容引出，该事件不会触发。没有要求时可添加“始终满足”。'); if (Number(e.rate) === 0 && e.rate !== null && !noRate(e)) out.push(['rate', '触发概率为 0，事件不会触发。']);
+  if (k === 22 && Number(e.mapId)) who_('“谈论话题时”不使用地点，设置地点后该事件不会触发。'); if (k === 110 && !B().giftsForEvent(P.s.doc, e).length) who_('尚未选择收礼人和礼物。'); if ((k === 4 || k === 11) && !actionsOf(P, e).length) who_('尚未选择行动。'); if ((e.condition || []).some(r => Number(r[0]) === 999 && Number(r[1]) === 999)) cond('触发条件包含“始终不满足”，该事件已停用。'); if (needsCondition(e) && !(e.condition || []).length) cond('未设置触发条件，也没有其他内容引出，该事件不会触发。没有要求时可添加“始终满足”。'); if (chanceOf(e) <= 0 && !noRate(e)) out.push(['rate', '触发概率为 0，事件不会触发。']);
   return out;
 }
 const linesOf = (P, e) => { const a = A(), shown = a.shownWith(Number(e.id)), inner = a.Timeline.internals(a.S.branchFolders); return (a.inOrder ? a.inOrder(shown) : a.S.order.filter(id => shown.has(id))).filter(id => !inner.has(Number(id)) && a.S.doc.talks[id]); };
@@ -97,7 +99,7 @@ function firstLine(P, row) { if ((row.talkId || [])[0]) return; const doc = P.s.
 /* ── 新建和复制 ── */
 function create(P, o = {}) {
   const s = P.s, type = Number.isInteger(o.type) ? o.type : 0, id = s.newId('EvtCfg'); s.edit('新建事件', () => { const S = A().S; S.doc.events[id] = { id, title: o.title || '', type, npc: Number(o.npc) || 0, mapId: 0, talkId: o.entry ? [o.entry] : [], rate: 1, maxcount: 1, effect: [], condition: o.condition || [] }; if (B().socialKinds[type] && type !== 11) social(P, S.doc.events[id], { kind: B().socialKinds[type] }); (S.localIds.events ??= []).push(id); S.event = id; S.selected = null; S.activeFolder = null; });
-  P.ui.source.main = 'mine'; P.ui.q = ''; P.ui.filter = ''; P.select(String(id)); requestAnimationFrame(() => P.root.querySelector('input.b-name')?.focus()); return id;
+  P.ui.source.main = 'mine'; P.ui.q = ''; P.ui.filter = ''; Flow().reveal(P, id); P.select(String(id)); requestAnimationFrame(() => P.root.querySelector('input.b-name')?.focus()); return id;
 }
 /* 复制事件：对话、选项、分支、演出、音乐一起复制，副本内部的引用都指向副本自己。原版事件复制后是一个新事件，不影响原版 */
 async function duplicate(P, e) {
@@ -112,7 +114,7 @@ async function duplicate(P, e) {
     const cue = doc.audioCues || {}; for (const part of ['sfx', 'nativeAudio', 'nativeSnapshot']) for (const [t, v] of Object.entries(cue[part] || {})) if (map[t]) cue[part][map[t]] = plain(v); if (Array.isArray(cue.bgm)) for (const g of cue.bgm.slice()) { const own = a.ids(g.talkIds).filter(t => map[t]); if (own.length) cue.bgm.push({ ...plain(g), id: crypto.randomUUID(), talkIds: own.map(t => map[t]) }); }
     for (const [list, ids] of [['events', [id]], ['talks', Object.values(map)], ['options', Object.values(omap)]]) (S.localIds[list] ??= []).push(...ids); S.order.push(...Object.values(map)); if (doc.eventGrades?.[e.id] !== undefined) doc.eventGrades[id] = doc.eventGrades[e.id]; doc.talkOwners = { ...doc.talkOwners, ...Object.fromEntries(Object.values(map).map(t => [t, [id]])) };
   });
-  Flow().adopted(P, id, Number(e.id)); P.ui.source.main = 'mine'; P.ui.pick = [id]; P.select(String(id)); toast(`已复制事件及 ${lines.length} 句对话。`);
+  Flow().adopted(P, id, Number(e.id)); P.ui.source.main = 'mine'; Flow().reveal(P, id); P.ui.pick = [id]; P.select(String(id)); toast(`已复制事件及 ${lines.length} 句对话。`);
 }
 const enter = (P, id, then) => { window.STUDIO_ENTER_EVENT(Number(id)).then(ok => { if (ok === false) return; return window.STUDIO_SHOW_STAGE().then(() => then?.()); }).catch(fail); };
 
@@ -155,7 +157,7 @@ const usual = D.usual = (rows, { who = 0, need = false } = {}) => {
   rows = Array.isArray(rows) ? rows : []; const has = (a, b) => rows.some(r => Number(r[0]) === a && (b === undefined || Number(r[1]) === b)), g = D.bench.gradesOf(rows), from = C.ofGrade(g?.length && g[0] ? g[0] : 7)[0];
   return [need && !rows.length && ['始终满足', [999, 1000]], !has(1, 12) && ['指定年级', [1, 12, 101, 7, 9]], !has(2) && ['指定回合', [2, 0, from]], !has(2) && ['从指定回合起', [2, 100, from]], !has(2, 4) && ['指定季节', [2, 4, 1]], who > 0 && !has(7, 1) && ['人物好感', [7, 1, Number(who), 50]], !has(4, 1) && ['主角属性', [4, 1, 101, 50]]].filter(Boolean);
 };
-D.events = Object.assign(D.events || {}, { WHEN, release, kindOf, find, say, trouble, passive, create, duplicate, enter: (P, id) => enter(P, id), linesOf, actionsOf });
+D.events = Object.assign(D.events || {}, { WHEN, release, kindOf, find, say, trouble, passive, chanceOf, create, duplicate, enter: (P, id) => enter(P, id), linesOf, actionsOf });
 const Flow = () => D.events;
 D.page('story', {
   store: async ctx => { await window.STUDIO_REFRESH_CURRENT_PROJECT?.(true); const s = D.docStore(ctx.project); await s.need('EvtCfg', 'MapCfg', 'ItemCfg', 'BookCfg', 'PersonStateCfg', 'ActionCfg', 'PersonAttrCfg'); return s; },
@@ -178,7 +180,7 @@ D.page('story', {
   /* 按设置事件的先后排列：何时触发、与谁、需要哪些条件、几次；其后是前后事件、归类与剧本 */
   edit(P, e, F) {
     const k = kindOf(e), via = passive(P, e), [group, it, label] = via ? ['round', CALLED, '回合流程'] : find(k), mine = P.s.mine('EvtCfg', e.id), bad = mine ? faults(P, e) : [], miss = at => bad.filter(x => x[0] === at).map(x => x[1]), g = WHEN.find(w => w[0] === (P.ui.when?.id === P.id ? P.ui.when.g : group)), here = g[0] === group;
-    const rate = e.rate === null || e.rate === undefined ? 1 : Number(e.rate), many = Number(e.maxcount) >= 9999, dis = F.ro ? 'disabled' : '', lines = (e.talkId || []).length, direct = B().canEditEventEffects(e) && (!lines || [36, 37, 38, 50, 51, 60].includes(k)), told = direct && (k === 50 || e.content), alone = [36, 37, 38, 50, 51, 60].includes(k);
+    const rate = chanceOf(e), many = Number(e.maxcount) >= 9999, dis = F.ro ? 'disabled' : '', lines = (e.talkId || []).length, direct = B().canEditEventEffects(e) && (!lines || [36, 37, 38, 50, 51, 60].includes(k)), told = direct && (k === 50 || e.content), alone = [36, 37, 38, 50, 51, 60].includes(k);
     const kinds = g[2].filter(x => x[0] !== 110 || k === 110).concat(here && !via && !g[2].includes(it) && !g[2].some(x => x[0] === k) ? [it] : [], g[0] === 'round' ? [CALLED] : []), effect = direct ? sr('effect', '触发效果', F.effect('effect', '', { quick: gains(Number(e.npc)) }), { tip: '不含对话的事件将直接执行以下效果' }) : (e.effect || []).length && !(e.studioSocial?.effects || []).length ? sr('effect', '旧效果', `<p class="sr-say">事件本身存在 ${(e.effect || []).length} 条旧效果，含对话的事件不会执行这些效果，需移至对话中才会生效。${F.ro ? '' : `<button type="button" class="text-button" data-do="put" data-at="${esc(F.at('effect'))}" data-v="[]">清除</button>`}</p>`) : '';
     /* 次数只在“指定次数”时填写。填到 1 时框仍留着，换到别的事件再回来才显示为“一次” */
     const count = Number(e.maxcount ?? 1), own = !many && (count !== 1 || P.ui.times === P.id), times = `<div class="fd" data-hot="${esc(F.at('maxcount'))}"><span class="seg">${[[1, '一次', !many && !own], [2147483647, '不限', many], [0, '指定次数', own]].map(([v, l, on]) => `<button type="button" data-do="ev-times" data-v="${v}" aria-pressed="${on}" ${dis}>${l}</button>`).join('')}</span>${own ? `<span class="nb"><input class="nb-i" data-set="${esc(F.at('maxcount'))}" data-kind="num" data-min="1" value="${count}" placeholder="次数" inputmode="decimal" aria-label="每局触发次数" ${dis}><small>次</small></span>` : ''}</div>`;
@@ -216,7 +218,8 @@ D.page('story', {
     async adopt(P) { const id = Number(P.id); await window.STUDIO_OVERRIDE_ORIGINAL_EVENT(id); P.s.stampKey = null; P.ui.source.main = 'mine'; P.select(String(id)); toast('已加入本模组，可修改对话内容与触发条件。'); },
     dup(P) { const e = P.s.get('EvtCfg', P.id); if (P.s.mine('EvtCfg', P.id)) return duplicate(P, e); return P.def.acts.adopt(P); },
   },
-  on: { npc(P, id, v) { const row = P.s.doc.events[id], k = kindOf(row); if ([2, 20, 22, 11].includes(k)) social(P, row, {}); if ([70, 71].includes(k)) A().configurePhone(row, Number(v), A().phoneHome(Number(v))); } },
+  on: { rate(P, id) { if (P.s.get('EvtCfg', id)?.probability?.length) P.s.set('EvtCfg', id, 'probability', []); },   // 改过概率后只按 rate，否则调到 0 时又会按旧的写法触发
+    npc(P, id, v) { const row = P.s.doc.events[id], k = kindOf(row); if ([2, 20, 22, 11].includes(k)) social(P, row, {}); if ([70, 71].includes(k)) A().configurePhone(row, Number(v), A().phoneHome(Number(v))); } },
   menu: P => P.s.mine('EvtCfg', P.id) && !P.readOnly ? [{ label: '复制事件和对话', icon: 'copy', run: () => duplicate(P, P.s.get('EvtCfg', P.id)) }, { label: '导出全部剧情', icon: 'download', run: () => A().exportAllStories(Object.keys(P.s.doc.events).map(Number)) }] : [{ label: '导出全部剧情', icon: 'download', run: () => A().exportAllStories(Object.keys(P.s.doc.events).map(Number)) }],
   dropRow(P) { const id = P.id, s = P.s; if (s.native('EvtCfg', id)) return window.STUDIO_RESTORE_ORIGINAL_EVENT(Number(id)).then(v => { if (v === 'same') return toast('该原版事件没有修改，无需恢复。', 'note'); P.id = P.firstOf(P.def); P.draw(); toast('已恢复为原版，可撤销。'); }); return Flow().erase(P, [Number(id)]); },
   bind(P) {

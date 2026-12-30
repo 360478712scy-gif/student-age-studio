@@ -596,6 +596,10 @@ def later(row, years):
         row[2:4] = [v + years for v in row[2:4]]
     elif at in ((1, 1), (1, 2), (1, 0)):
         row[2] += years
+    elif at == (1, 3):
+        row[2:4] = [v + years for v in row[2:4]]
+    elif at == (2, 12):
+        row[2] = (row[2] + years) % 2
     return row
 
 

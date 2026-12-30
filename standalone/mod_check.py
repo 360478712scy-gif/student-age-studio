@@ -14,6 +14,7 @@ import threading
 import event_callers
 import references
 from studio_logic import ALWAYS, NEEDS_CONDITION, NO_LINES, WHEN, Known, Tale, is_time, kind_text, reading
+from studio_logic import NEVER as OFF
 from bench_api import LINKS, _reach, label
 from original_dialogue import _ids
 
@@ -581,8 +582,10 @@ def _story(ctx, found):
             found('bad', 'OptionCfg', key, f'接续的事件 {row["nextEvtId"]} 已不存在。', kind='next_event')
     for key, row in events.items():
         starts, picks = _ids(row.get('talkId')), _ids(row.get('options'))
-        if not starts and not picks and row.get('type') not in (-2, -24):
-            found('warn', 'EvtCfg', key, '尚未编写对话，触发后没有内容。', kind='empty')
+        if not starts and not picks and row.get('type') not in (-2, -24) and OFF not in _list(row.get('condition')):
+            silent = row.get('type') in (50, 51)  # a notice and what only takes effect have no lines
+            if not silent or not str(row.get('content') or '').strip() and not row.get('effect'):
+                found('warn', 'EvtCfg', key, '尚未填写文字或效果，触发后没有内容。' if silent else '尚未编写对话，触发后没有内容。', kind='empty')
         for target in starts:
             links.setdefault(target, []).append(('EvtCfg', key, '首句对话'))
         if row.get('type') not in NO_PERSON and isinstance(row.get('npc'), int) and row['npc'] > 0:
@@ -923,6 +926,7 @@ def _demands(ctx, found):
         for ident in ctx.missing(table, idents):
             for place in idents[ident][:3]:
                 found('bad', *place, kind='gone_record')
+    counted = [t for some in references.templates()['condition'].values() for t in some if t.get('goal')]
     for table in ctx.names():
         story = table == 'EvtCfg'
         for name, title, kind in ctx.orders(table):
@@ -931,6 +935,9 @@ def _demands(ctx, found):
                 if not rows:
                     continue
                 (rounds, timed), end = when(rows), '不会触发。' if story else '永远不会满足。'
+                for r in rows if (table, name) != ('IntentCfg', 'demand') else ():
+                    if any(all(int(i) < len(r) and r[int(i)] == v for i, v in t['match'].items()) for t in counted):
+                        found('bad', table, key, ('' if story else f'“{title}”的') + f'条件“{ctx.say(r)}”从目标出现时开始计数，只能用作目标的完成要求，写在这里永远不成立。', kind='goal_only', field=title)
                 pair = _clash(rows) if len(rows) > 1 else None
                 if timed and not rounds:
                     found('bad', table, key, ('' if story else f'“{title}”的') + '时间条件互相矛盾，' + end + '（' + '；'.join(ctx.say(r) for r in rows if is_time(r)) + '）', kind='time_clash', field=title)
@@ -946,12 +953,13 @@ def _coming(ctx, found):
     import craft
     from studio_logic import span_text, when
     events, began, opening, still = ctx.rows('EvtCfg'), ctx.brought(), [], []
+    drawn = {e for r in ctx.rows('ActionEvtCfg').values() for e in _ids(r.get('evts'))}  # the turns of chance of an action ask it, those an action always plays do not
     for key, row in events.items():
         kind, shown = row.get('type') or 0, int(key) in began['shown']
         if type(kind) not in (int, float):
             continue
         started = shown or int(key) in began['queued']
-        if not started and kind not in FREE and not (row.get('rate') or 0) > 0 and not (_first(row, 'probability', 0) or 0) > 0:
+        if (not started and kind not in FREE or kind == 4 and int(key) in drawn) and not (row.get('rate') or 0) > 0 and not (_first(row, 'probability', 0) or 0) > 0:
             still.append((key, '触发概率为 0，不会触发。', 'no_chance'))
         if not started and kind != 4 and not (row.get('maxcount') or 0) >= 1:
             still.append((key, '最多触发次数为 0，不会触发。', 'no_turn'))
@@ -1144,7 +1152,7 @@ def _held_up(ctx, found, links, first):
         found('bad', 'EvtCfg', key, text, kind='ring' if '互相等待' in text else 'too_late' if '最早在' in text else 'waits_in_vain')
 
 
-NEVER = {'time_clash', 'own_event', 'clash', 'no_chance', 'no_turn', 'no_condition', 'crowded', 'ring', 'too_late', 'waits_in_vain', 'either'}  # an event of which one of these is said never comes
+NEVER = {'time_clash', 'own_event', 'clash', 'goal_only', 'no_chance', 'no_turn', 'no_condition', 'crowded', 'ring', 'too_late', 'waits_in_vain', 'either'}  # an event of which one of these is said never comes
 
 
 def never(store, project_id, api, changes):

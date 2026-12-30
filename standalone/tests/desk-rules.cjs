@@ -253,7 +253,7 @@ async function events(rows,{links=[],folders={},talks={},options={},width=1000}=
  w.take('EventFolderCfg',folders);w.take('EventNoteCfg',{});
  window.STUDIO_DOC={S:{doc,branchFolders:{},order:[],undo:[],project:{id:'m'}},Timeline:T,Branches:B,ids,eventRoots:lines.eventRoots,graphOrder:lines.graphOrder,deadEnd:lines.deadEnd,Remote:{ensure:async()=>{},hasText},
   deleteEvents(list,{before}){before();for(const id of list)delete rows[id];}};
- Object.assign(E,{release(){},linesOf:(_,e)=>[...lines.graphOrder(ids(e?.talkId))],trouble:()=>[],say:()=>'',kindOf:()=>0,find:()=>['round',[0,''],'']});
+ Object.assign(E,{release(){},linesOf:(_,e)=>[...lines.graphOrder(ids(e?.talkId))],trouble:()=>[],passive:()=>null,chanceOf:e=>e.rate,say:()=>'',kindOf:()=>0,find:()=>['round',[0,''],'']});
  const s={doc,w,native:()=>false,onChange(){},edit:(_,fn)=>fn(s)},root={clientWidth:width,querySelector:()=>({clientWidth:width}),querySelectorAll:()=>Object.keys(rows).map(ev=>({dataset:{ev}}))};
  const P={s,ui:{},id:null,ctx:{project:{id:'m'}},root,source:()=>'mine',name:(_,id)=>'#'+id,paint(){},draw(){},select(id){P.id=id;}};E.refresh(P,0);timers.splice(0).forEach(fn=>fn());await settle();
  return {E,P,D:window.Desk,lines:()=>w.now.EventFolderCfg,

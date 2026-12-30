@@ -55,7 +55,7 @@ function timeText(t) {
   if (t.year !== undefined) bits.push(t.year + '年' + (t.season || '')); else if (t.season) bits.push('每年' + t.season); return bits.join('，');
 }
 /* 拖出的一段：正好是整年级时按年级写 */
-function spanOf(a, b) { if (a <= 1 && b >= 60) return undefined; const g = C.grade(a), h = C.grade(b); return a === C.ofGrade(g)[0] && b === Math.min(60, C.ofGrade(h)[1]) ? { grade: g === h ? C.grades[g] : [C.grades[g], C.grades[h]] } : a === b ? { round: a } : { from: a, to: b }; }
+function spanOf(a, b) { if (a <= 1 && b >= 61) return undefined; const g = C.grade(a), h = C.grade(b); return a === C.ofGrade(g)[0] && b === Math.min(61, C.ofGrade(h)[1]) ? { grade: g === h ? C.grades[g] : [C.grades[g], C.grades[h]] } : a === b ? { round: a } : { from: a, to: b }; }
 /* 这一章可能出现的回合：自己的时间，减去前置章最早发生之前的部分 */
 const reached = new WeakMap();
 function reach(row, e) {
@@ -67,6 +67,12 @@ function reach(row, e) {
 /* ── 章与章 ── */
 const chapter = (row, v) => arr(row.events).find(e => e.key === String(v)) || arr(row.events).find(e => e.title && e.title === text(v));
 const optionOf = (row, v) => { const [key, ...rest] = String(v && typeof v === 'object' ? '' : v).split('.'), e = rest.length ? arr(row.events).find(x => x.key === key) : null; return e ? { e, c: arr(e.choices).find((c, i) => (c.key || String(i + 1)) === rest.join('.')) } : null; };
+/* 没有代号的选项按次序引用（c1.2）。删掉其中一个之前先补上代号，其他章里的引用一起换，否则会指到后一个选项上 */
+function fixKeys(list, e) {
+  const was = arr(e.choices).map((c, i) => c.key || String(i + 1)), taken = new Set(arr(e.choices).map(c => c.key).filter(Boolean)), to = new Map();
+  arr(e.choices).forEach((c, i) => { if (c.key) return; let n = i + 1; while (taken.has('o' + n)) n++; c.key = 'o' + n; taken.add(c.key); to.set(`${e.key}.${was[i]}`, `${e.key}.${c.key}`); });
+  const turn = v => Array.isArray(v) ? v.map(turn) : typeof v === 'string' && to.has(v) ? to.get(v) : v; for (const x of list) for (const k of ['after_option', 'condition']) if (x[k] !== undefined) x[k] = turn(x[k]);
+}
 const before = (row, e) => [...listed(e.after).map(v => chapter(row, v)), ...listed(e.after_option).map(v => optionOf(row, v)?.e), ...arr(row.events).filter(x => listed(x.then).some(v => chapter(row, v) === e))].filter(x => x && x !== e);
 /* 已经写成的事件；改动原版的章以原版编号为准 */
 /* 事件只是新建好，还没有一句话 */
@@ -306,7 +312,7 @@ const acts = {
     if (v !== null && v !== undefined) put(P, '修改章节', list => { list[i][k] = k === 'original' ? Number(v) : k === 'action' && list[i].action && typeof list[i].action === 'object' ? { ...list[i].action, action: named(P.s, spec, v) } : named(P.s, spec, v); if (k === 'original' && !text(list[i].title)) list[i].title = seek(P.s, 'EvtCfg', v).name; });
   },
   'ol-clear'(P, b) { put(P, '清除', list => { delete list[num(b.dataset.i)][b.dataset.k]; }); },
-  'ol-cut'(P, b) { const { k, n } = b.dataset; put(P, '移除', list => { const e = list[num(b.dataset.i)], rest = listed(e[k]).filter((_, j) => j !== num(n)); if (k === 'choices') { const c = e.choices[num(n)], to = c.to && chapter({ events: list }, c.to); if (to) { const left = listed(to.after_option).filter(v => v !== `${e.key}.${c.key}`); if (left.length) to.after_option = left.length === 1 ? left[0] : left; else delete to.after_option; } } if (rest.length) e[k] = k === 'choices' || rest.length > 1 ? rest : rest[0]; else delete e[k]; }); },
+  'ol-cut'(P, b) { const { k, n } = b.dataset; put(P, '移除', list => { const e = list[num(b.dataset.i)]; if (k === 'choices') fixKeys(list, e); const rest = listed(e[k]).filter((_, j) => j !== num(n)); if (k === 'choices') { const c = e.choices[num(n)], to = c.to && chapter({ events: list }, c.to); if (to) { const left = listed(to.after_option).filter(v => v !== `${e.key}.${c.key}`); if (left.length) to.after_option = left.length === 1 ? left[0] : left; else delete to.after_option; } } if (rest.length) e[k] = k === 'choices' || rest.length > 1 ? rest : rest[0]; else delete e[k]; }); },
   'ol-choice'(P, b) { const i = num(b.dataset.i); put(P, '添加选项', list => { const c = arr(list[i].choices), taken = new Set(c.map(x => x.key)); let n = c.length + 1; while (taken.has('o' + n)) n++; list[i].choices = [...c, { key: 'o' + n, text: '', leads: '' }]; }); [...P.root.querySelectorAll('.ol-ch textarea')].at(-2)?.focus({ preventScroll: true }); },
   async 'ol-to'(P, b) {
     const i = num(b.dataset.i), n = num(b.dataset.n), row = rowOf(P), me = row.events[i], c = me.choices[n], it = await menu(b, [{ label: '无', v: '', on: !c.to }, '-', ...row.events.filter(e => e !== me && !e.original).map(e => ({ label: e.title || '未命名', v: e.key, note: '第 ' + (row.events.indexOf(e) + 1) + ' 章', on: chapter(row, c.to) === e }))], { width: Math.max(200, b.offsetWidth), cls: 'dp-menu' }); if (!it) return;

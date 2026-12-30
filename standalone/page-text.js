@@ -7,8 +7,8 @@ const warn = (t, soft) => `<div class="alert${soft ? ' soft' : ''}">${ico('warn'
 /* ══ 条件开关 ══ 每个存档一份的开/关记录。名字存在模组的 StudentAgeStudio/switch-names.json */
 const TG = 'ToggleCfg', SN = 'SwitchNoteCfg';
 const uses = (P, id) => P.switches?.[id] || [], swName = (P, id) => D.titleOf(TG, P.s.get(TG, id), P.s, id);
-/* 只有这些条件会在对应事情发生时触发检查，其余条件写进来也不会自动开启 */
-const AUTO = new Set(['3,1', '3,2', '3,3', '3,4', '3,11', '3,12', '3,13', '8,1', '8,2', '13,1', '13,2']);
+/* 只有这些条件会在对应事情发生时触发检查（游戏调用 UpdateConditionData 时给出的代码，逐字比较），其余条件写进来也不会自动开启 */
+const AUTO = new Set('1,12 3,1 3,2 3,3 4,100 4,300 5,8 5,10 6,9 6,22 6,23 7,0 7,7 7,8 7,10 7,310 10,1 10,-3 10,3 10,4 10,9 10,10 10,100 12,1 12,3 12,7 13,1 13,12 34,4 34,5 35,1 38,1 42,2 42,3 42,200 60,1 60,2 60,3 60,4 60,6 60,40 200,5'.split(' '));
 const place = (u, i) => `<button type="button" class="sw-u" data-do="sw-go" data-i="${i}"><strong>${esc(u.label || D.tableLabel(u.table) + ' ' + u.id)}</strong><small>${esc([D.tableLabel(u.table) === u.table ? '' : D.tableLabel(u.table), u.field].filter(Boolean).join(' · '))}</small>${u.own ? '' : '<em class="tag">原版</em>'}</button>`;
 const loadSwitches = P => api('bench-switches?projectId=' + encodeURIComponent(P.ctx.project.id)).then(r => { P.switches = r.uses; P.paint(); }).catch(fail);
 D.page('switches', {
@@ -17,9 +17,9 @@ D.page('switches', {
   list: { unit: '开关', add: '新建开关', glyph: 'flag', name: (r, P) => swName(P, r.id), note: (r, P) => { const u = uses(P, r.id), a = u.filter(x => /on|off/.test(x.how)).length, b = u.length - a; return u.length ? `设置 ${a} 处，判断 ${b} 处` : arr(r.cond).length ? '自动开启' : '尚未使用'; }, sort: (a, b) => a.id - b.id, make: () => ({ cond: [] }), added: (P, id) => P.s.add(SN, { name: '新开关', note: '' }, id), removed: (P, id) => { if (P.s.mine(SN, id)) P.s.remove(SN, id); }, copied: (P, id, old) => P.s.add(SN, { ...(P.s.get(SN, old.id) || { note: '' }), name: swName(P, old.id) + '（副本）' }, id), empty: '新建开关后，可在效果中开启，在条件中判断。' },
   head: (P, r, F) => F.ro ? `<h2 class="b-name">${esc(swName(P, r.id))}</h2>` : `<input class="b-name" data-sw-name value="${esc(swName(P, r.id))}" placeholder="输入开关名称" aria-label="名称">`,
   edit(P, r, F) {
-    const odd = arr(r.cond).filter(c => !AUTO.has(c.slice(0, 2).map(Number).map(Math.abs).join(','))), all = arr(r.cond).length && odd.length === arr(r.cond).length;
+    const odd = arr(r.cond).filter(c => !AUTO.has(c.slice(0, 2).map(Number).join(','))), all = arr(r.cond).length && odd.length === arr(r.cond).length;
     return D.sr.all(D.sr('note', '备注', `<textarea rows="2" data-sw-note data-key="note${r.id}" placeholder="记录该开关的用途，仅在编辑器中显示" aria-label="备注" ${F.ro ? 'disabled' : ''}>${esc(P.s.get(SN, r.id)?.note || '')}</textarea>`),
-      D.sr('cond', '自动开启', F.cond('cond', '', { empty: '未设置时，仅由效果开启' }), { tip: '全部条件满足时自动开启。由效果关闭后，条件再次满足时会重新开启。', bad: all ? ['当前条件不会触发自动检查。需至少添加一条“触发过事件”“选择过选项”或“看过对话”类条件。'] : [] }));
+      D.sr('cond', '自动开启', F.cond('cond', '', { empty: '未设置时，仅由效果开启' }), { tip: '全部条件满足时自动开启。由效果关闭后，条件再次满足时会重新开启。', bad: all ? ['当前条件不会触发自动检查。需至少添加一条事情发生时会检查的条件，例如“触发过事件”“选择过选项”“看过对话”“持有物品”或“累计行动次数”。'] : [] }));
   },
   side(P, r) {
     const u = uses(P, r.id), group = (t, how, none) => { const list = u.map((x, i) => [x, i]).filter(([x]) => how.includes(x.how)); return D.sr(how[0], t, list.map(([x, i]) => place(x, i)).join('') || `<p class="sr-say">${none}</p>`); };

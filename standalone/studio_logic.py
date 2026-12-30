@@ -38,13 +38,26 @@ def _months(r):
     return {'春': [3, 4, 5], '秋': [9, 10, 11]}.get(season) or ({'夏': [6, 7, 8], '冬': [12, 1, 2]} if r < 27 else {'夏': [6], '暑假': [7, 8], '冬': [12], '寒假': [1, 2]}).get(season, [])
 
 
+def _month(r):
+    year, season = season_of(r)
+    return year, FIRST_MONTH[season]
+
+
+def _age(r):
+    year, month = _month(r)
+    return year - 1996 + (10 + month) / 12 if month < 3 else year - 1995 + (month - 2) / 12
+
+
+# The same rules as TIME in desk-store.js: whatever the window takes for a time is one here as well.
 TIME = {
+    (1, 0): lambda x, r: season_of(r)[0] == 1995 + x[2] and (x[3] + 1) % 12 + 1 in _months(r), (1, 1): lambda x, r: _age(r) >= x[2], (1, 2): lambda x, r: _age(r) <= x[2], (1, 3): lambda x, r: x[2] <= _age(r) <= x[3],
     (1, 12): lambda x, r: {0: grade_of(r) == x[3], 1: grade_of(r) >= x[3], -1: grade_of(r) <= x[3], 101: len(x) > 4 and x[3] <= grade_of(r) <= x[4]}.get(x[2], False),  # what the game does not know never holds
     (1, 20): lambda x, r: r < 27 if x[2] == 1 else x[2] == 2 and r >= 27, (2, 0): lambda x, r: r == x[2], (2, 100): lambda x, r: r >= x[2], (2, -100): lambda x, r: r < x[2],
     (2, 8): lambda x, r: ('假' in season_of(r)[1]) == (x[2] > 0), (2, 4): lambda x, r: season_of(r)[1] in SEASON.get(x[2], []), (2, -4): lambda x, r: season_of(r)[1] not in SEASON.get(x[2], []),
     (2, 3): lambda x, r: season_of(r)[0] == x[2] and season_of(r)[1] in SEASON.get(x[3], []), (2, 10): lambda x, r: season_of(r)[0] == x[2], (2, 20): lambda x, r: x[2] <= season_of(r)[0] <= x[3],
     (2, 1): lambda x, r: x[2] in _months(r), (2, 11): lambda x, r: season_of(r)[0] == x[2] and x[3] in _months(r),
     (2, 110): lambda x, r: season_of(r)[0] * 12 + FIRST_MONTH[season_of(r)[1]] >= x[2] * 12 + x[3],
+    (2, 30): lambda x, r: season_of(r)[0] * 12 + FIRST_MONTH[season_of(r)[1]] >= x[2] * 12 + {5: 1, 1: 3, 2: 6, 6: 7, 3: 9, 4: 12}.get(x[3], 1), (2, 12): lambda x, r: x[2] % 2 == season_of(r)[0] % 2,
 }
 
 
@@ -226,7 +239,7 @@ WHEN = {
     '生日派对': (37, None, False), '漫展': (36, None, False), '世博会': (38, None, False), '考试': (40, None, True), '学习': (42, None, False), '高考': (500, None, False), '由其他剧情引出': (0, None, False),
 }
 # The game never starts these without a condition; entering or leaving a place is played from its queue, which skips empty ones.
-NEEDS_CONDITION = {0, 1, 3, 10, 12, 14, 16, 40, 60, 61, 63, 70, 71, 80, 90, 101, 102, *range(801, 900), *range(901, 1000)}
+NEEDS_CONDITION = {0, 1, 3, 10, 12, 14, 16, 40, 50, 51, 60, 61, 63, 70, 71, 80, 90, 101, 102, *range(801, 900), *range(901, 1000)}
 ALWAYS, NEVER = [999, 1000], [999, 999]  # holds in any case; holds never, which is how an event is switched off
 NO_LINES = {36, 37, 38, 50, 51, 60}  # only these run the event's own effect
 KIND = {v[0]: k for k, v in reversed(list(WHEN.items()))}
